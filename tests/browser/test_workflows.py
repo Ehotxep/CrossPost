@@ -4,10 +4,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from datetime import datetime, timedelta, timezone
 
 from PIL import Image
@@ -104,6 +106,50 @@ main()
             for route in held:
                 route.abort()
             close_page(page, self.id())
+
+    def test_settings_publication_journal_lists_filters_and_explains_issues(self):
+        import sqlite3
+        from contextlib import closing
+
+        dest = {"key": "telegram:0", "name": "Telegram fixture", "state": "done",
+                "originals_pending": True, "note": "Файл сессии бота Telegram занят"}
+        with closing(sqlite3.connect(Path(self.tmp.name) / "posts.db")) as conn, conn:
+            pub_id = conn.execute(
+                "INSERT INTO publications(created,title,text,files,dests,draft) VALUES (?,?,?,?,?,?)",
+                ("2026-01-02T12:00:00+00:00", "Журнал: тестовая отправка", "hidden post body", "[]",
+                 json.dumps([dest]), "{}"),
+            ).lastrowid
+            conn.execute("INSERT INTO publication_events(pub_id,at,dest,state,message) VALUES (?,?,?,?,?)",
+                         (pub_id, "2026-01-02T12:01:00+00:00", dest["key"], "running", "Догружаю PNG"))
+        page = self.new_page()
+        try:
+            page.goto(self.base)
+            page.locator('#nav [data-view="settings"]').click()
+            page.get_by_role("button", name="Журнал публикаций", exact=True).click()
+            page.get_by_role("heading", name="Журнал публикаций").wait_for()
+            row = page.get_by_role("button", name=re.compile("Журнал: тестовая отправка"))
+            row.wait_for()
+            page.get_by_role("button", name="Старее", exact=True).click()
+            page.get_by_role("button", name="Новее", exact=True).wait_for()
+            self.assertFalse(row.count())
+            page.get_by_role("button", name="Только с проблемами").click()
+            row.click()
+            page.get_by_text("Файл сессии бота Telegram занят", exact=True).wait_for()
+            self.assertTrue(page.get_by_text("Опубликовано, PNG ждут досылки").is_visible())
+            self.assertTrue(page.get_by_text("Догружаю PNG", exact=False).is_visible())
+            self.assertFalse(page.get_by_text("hidden post body").count())
+            self.assertEqual(page.locator('[data-pa="journal-list-detail"]').count(), 1)
+            page.evaluate("() => CP.store.flush()")
+            page.reload()
+            page.locator('#nav [data-view="settings"]').click()
+            page.get_by_role("heading", name="Журнал публикаций").wait_for()
+            page.locator('[data-psec="telegram"]').click()
+            page.locator("#bottok").wait_for()
+        finally:
+            close_page(page, self.id())
+            with closing(sqlite3.connect(Path(self.tmp.name) / "posts.db")) as conn, conn:
+                conn.execute("DELETE FROM publication_events WHERE pub_id=?", (pub_id,))
+                conn.execute("DELETE FROM publications WHERE id=?", (pub_id,))
 
     def test_history_fetches_summary_only_once_per_open(self):
         page = self.new_page()
@@ -762,10 +808,38 @@ main()
         finally:
             close_page(page, self.id())
 
+    def test_missing_web_files_show_diagnostic_and_reload_after_restore(self):
+        from app import __version__, applog, server
+
+        with tempfile.TemporaryDirectory() as folder:
+            web = Path(folder) / "web"
+            shutil.copytree(ROOT / "app" / "web", web)
+            names = ("post-state.js", "publish.js", "app.js")
+            for name in names:
+                (web / name).unlink()
+            with patch.object(server, "WEB", web), patch.object(applog, "log"):
+                httpd, url = server.serve_in_background(None)
+                page = self.new_page()
+                try:
+                    page.goto(url)
+                    panel = page.get_by_role("alert")
+                    panel.wait_for()
+                    for name in names:
+                        self.assertIn(f"app/web/{name}", panel.inner_text())
+                        shutil.copyfile(ROOT / "app" / "web" / name, web / name)
+                    with page.expect_response(re.compile(r"/static/app\.js\?v=")) as response:
+                        page.get_by_role("button", name="Перезагрузить интерфейс").click()
+                    self.assertTrue(response.value.ok)
+                    self.assertTrue(response.value.url.endswith(f"?v={__version__}"))
+                finally:
+                    close_page(page, self.id())
+                    httpd.shutdown()
+                    httpd.server_close()
+
     def test_missing_publication_dependency_shows_original_error_without_error_loop(self):
         page = self.new_page()
         try:
-            page.route("**/static/post-state.js", lambda route: route.abort())
+            page.route(re.compile(r"/static/post-state\.js(?:\?|$)"), lambda route: route.abort())
             page.goto(self.base)
             panel = page.get_by_role("alert")
             panel.wait_for()

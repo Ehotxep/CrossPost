@@ -124,13 +124,15 @@ class BooruMeasurements(unittest.TestCase):
         published=self.now-timedelta(hours=1)
         dest={'state':'done','link':'https://floofgens.net/posts/1'}
         with db.tx() as c:c.execute('INSERT INTO publications VALUES (?,?,?,?,?,?,?,?)',(1,published.isoformat(),'Art','','sfw','[]',json.dumps([dest]),'{}'))
-        with patch.object(post_stats,'e6ai_stats',return_value={'error':'HTTP 403'}) as fetch:
-            BM.tick(now=self.now,min_gap=0)
-            fetch.assert_called_once()
-            self.assertEqual(db.query('SELECT * FROM booru_checkpoints'),[])
-        with patch.object(post_stats,'e6ai_stats') as fetch:
-            BM.tick(now=self.now+timedelta(minutes=1),min_gap=0)
-            fetch.assert_not_called()
+        with patch.object(post_stats, 'datetime', wraps=datetime) as clock:
+            clock.now.return_value = self.now
+            with patch.object(post_stats,'e6ai_stats',return_value={'error':'HTTP 403'}) as fetch:
+                BM.tick(now=self.now,min_gap=0)
+                fetch.assert_called_once()
+                self.assertEqual(db.query('SELECT * FROM booru_checkpoints'),[])
+            with patch.object(post_stats,'e6ai_stats') as fetch:
+                BM.tick(now=self.now+timedelta(minutes=1),min_gap=0)
+                fetch.assert_not_called()
 
     def test_saved_checkpoints_remain_readable_with_collection_disabled(self):
         published=self.now-timedelta(hours=24.5)

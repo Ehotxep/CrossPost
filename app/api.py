@@ -1314,12 +1314,13 @@ class Api:
         from app.publish import runner
         return runner.plan(draft)
 
+    def post_journal_list(self, offset: int = 0, problems_only: bool = False):
+        from app.publish import journal
+        return journal.publications(offset, problems_only)
+
     def post_journal(self, pub_id: int):
-        from app.publish import journal, runner
-        row = runner._pub_row(int(pub_id))
-        if not row:
-            raise ValueError("Публикация не найдена")
-        return {'pub_id': int(pub_id), 'events': journal.read(pub_id), 'dests': json.loads(row['dests'] or '[]')}
+        from app.publish import journal
+        return journal.detail(int(pub_id))
 
     def post_templates(self):
         from app.publish import templates

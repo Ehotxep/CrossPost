@@ -98,6 +98,8 @@
   // ---------------- загрузка данных ----------------
   async function load(view) {
     const s = S(), api = tagApi;
+    if (view === "settings" && s.platSec === "publication-journal")
+      return loadJournalPage(s.journalPage?.offset, s.journalPage?.problemsOnly, s.journalPageLog?.pub_id);
     try {
       if (view === "post") {
         if (!s.pub) s.pub = await api("pub_settings");
@@ -414,14 +416,61 @@
     if (!pubId) return "";
     const s=S(), log=s.publicationLog, current=log && log.pub_id===+pubId;
     const key=location+':'+(+pubId), open=s.journalOpen===key, bodyId='publication-journal-'+location+'-'+(+pubId);
-    const labels = {created:"Создано",queued:"В очереди",running:"Выполняется",done:"Готово",error:"Ошибка"};
     return `<section class="publication-journal"><button class="journal-toggle" data-pa="journal-toggle" data-id="${+pubId}" data-location="${location}" aria-expanded="${open}" aria-controls="${bodyId}"><span aria-hidden="true">${open?'⌄':'›'}</span> Журнал публикации</button>
       <div id="${bodyId}" class="journal-body" ${open?'':'hidden'}>${open?`
       <button class="btn small" data-pa="journal" data-id="${+pubId}" ${s.pubBusy==='journal'?'disabled':''}>Обновить журнал</button>
       ${s.pubBusy==='journal'?'<p class="muted small" role="status">Загружаю журнал…</p>':''}
       ${s.pubErr?.journal?`<p class="err small" role="alert">${esc(s.pubErr.journal)}</p>`:''}
-      ${current ? `<ul>${log.events.map(e => `<li><time>${esc(new Date(e.at).toLocaleString())}</time> · ${esc(log.dests.find(d => d.key === e.dest)?.name || "Публикация")} · <b>${esc(labels[e.state] || e.state)}</b>${e.message ? ": " + esc(labels[e.message] || e.message) : ""}</li>`).join("") || `<li>Для старой публикации подробные этапы не записаны.</li>`}</ul>
-      ${log.dests.map(d => `<p><b translate="no">${esc(d.name || d.key)}</b>: ${d.state === "done" ? "Опубликовано" : d.state === "running" ? "Публикуется…" : d.state === "queued" ? "В очереди" : d.state === "error" && d.outcome === "not_sent" ? "Подтверждён отказ — можно повторить" : "Проверьте результат на площадке"}${d.message ? " · " + esc(d.message) : ""}</p>`).join("")}` : ""}`:''}</div></section>`;
+      ${current ? journalDetailsHtml(log) : ""}`:''}</div></section>`;
+  }
+  function journalDetailsHtml(log) {
+    const labels = {created:"Создано",queued:"В очереди",running:"Выполняется",done:"Готово",error:"Ошибка"};
+    function result(d) {
+      if (d.state === "done") {
+        if (d.originals_pending) return "Опубликовано, PNG ждут досылки";
+        return d.outcome === "prepared" ? "Черновики готовы" : "Опубликовано";
+      }
+      if (d.state === "error") return d.outcome === "not_sent" ? "Можно повторить" : "Проверьте результат на площадке";
+      return labels[d.state] || d.state;
+    }
+    return `<ul>${log.dests.map(d => `<li><b translate="no">${esc(d.name || d.key)}</b> · ${esc(result(d))}
+      ${[...new Set([d.message, d.note].filter(Boolean))].map(text => `<div>${esc(text)}</div>`).join("")}</li>`).join("")}</ul>
+      <h3>Этапы отправки</h3><ul>${log.events.map(e => `<li><time>${esc(new Date(e.at).toLocaleString())}</time> · ${esc(log.dests.find(d => d.key === e.dest)?.name || e.dest || "Публикация")} · <b>${esc(labels[e.state] || e.state)}</b>${e.message ? ": " + esc(labels[e.message] || e.message) : ""}</li>`).join("") || "<li>Подробные этапы не записаны.</li>"}</ul>`;
+  }
+  async function loadJournalPage(offset = 0, problemsOnly = false, pubId = null) {
+    const s = S();
+    if (s.journalPageBusy) return;
+    s.journalPageBusy = true;
+    s.journalPageError = "";
+    const paint = () => { if (s.view === "settings" && s.platSec === "publication-journal") C().softRender(); };
+    try {
+      const page = await tagApi("post_journal_list", {offset, problems_only: problemsOnly});
+      s.journalPage = {...page, problemsOnly};
+      const selected = page.items.find(item => item.id === pubId);
+      s.journalPageLog = selected ? await tagApi("post_journal", {pub_id: selected.id}) : null;
+    } catch (err) {
+      s.journalPageError = err.message;
+    } finally {
+      s.journalPageBusy = false;
+      paint();
+    }
+  }
+  function journalSettingsHtml() {
+    const s = S(), page = s.journalPage, log = s.journalPageLog;
+    if (!page && !s.journalPageBusy && !s.journalPageError) void loadJournalPage();
+    const disabled = s.journalPageBusy ? "disabled" : "";
+    return `<section class="card setc"><div class="head"><h2>Журнал публикаций</h2></div>
+      <div class="row"><button class="btn small" data-pa="journal-list-refresh" ${disabled}>Обновить журнал</button>
+      <button class="btn small ${page?.problemsOnly ? "on" : ""}" aria-pressed="${!!page?.problemsOnly}" data-pa="journal-list-filter" ${disabled}>Только с проблемами</button></div>
+      ${s.journalPageError ? `<p class="err" role="alert">${esc(s.journalPageError)}</p>` : ""}
+      ${s.journalPageBusy ? '<p class="muted" role="status">Загружаю журнал…</p>' : ""}
+      ${page ? `<ul class="journal-entries">${page.items.map(item => `<li><button class="btn small ghost" aria-expanded="${log?.pub_id === item.id}" data-pa="journal-list-detail" data-id="${item.id}" ${disabled}>
+      <time>${esc(new Date(item.created).toLocaleString())}</time> · #${item.id}${item.title ? ` · <span translate="no">${esc(item.title)}</span>` : ""}${item.problems ? ` · <span class="err">Проблемы: ${item.problems}</span>` : ""}</button>
+      ${log?.pub_id === item.id ? `<div class="journal-body">${journalDetailsHtml(log)}</div>` : ""}</li>`).join("") || (page.problemsOnly ? "<li>Нет публикаций с проблемами.</li>" : "<li>Публикаций пока нет.</li>")}</ul>
+      <div class="row">
+      ${page.offset ? `<button class="btn small" data-pa="journal-list-prev" ${disabled}>Новее</button>` : ""}
+      ${page.has_more ? `<button class="btn small" data-pa="journal-list-next" ${disabled}>Старее</button>` : ""}
+      </div>` : ""}</section>`;
   }
   function backupsHtml() {
     const s = S(), state = s.backupState;
@@ -1783,6 +1832,7 @@
     return ["", ""];
   }
   function settingsHtml(sec) {
+    if (sec === "publication-journal") return journalSettingsHtml();
     const s = S(), p = s.pub;
     if (!p) return `<p class="muted">Загрузка…</p>`;
     const err = (k) => s.pubErr && s.pubErr[k] ? `<p class="err">${esc(s.pubErr[k])}</p>` : "";
@@ -2574,6 +2624,35 @@
         await loadHistoryPage(act==='history-prev'?Math.max(0,s.historyPage.offset-s.historyPage.limit):s.historyPage.next_offset||0);
       });return true;
 
+      case "journal-list-refresh": case "journal-list-filter": case "journal-list-prev": case "journal-list-next": {
+        const page = s.journalPage;
+        const filter = act === "journal-list-filter";
+        const offset = filter ? 0 : Math.max(0, (page?.offset || 0) +
+          (act === "journal-list-prev" ? -page.limit : act === "journal-list-next" ? page.limit : 0));
+        const loading = loadJournalPage(offset, filter ? !page?.problemsOnly : !!page?.problemsOnly,
+          act === "journal-list-refresh" ? s.journalPageLog?.pub_id : null);
+        C().softRender();
+        await loading;
+        return true;
+      }
+      case "journal-list-detail": {
+        const pubId = +a.dataset.id;
+        if (s.journalPageLog?.pub_id === pubId) s.journalPageLog = null;
+        else {
+          s.journalPageBusy = true;
+          s.journalPageError = "";
+          s.journalPageLog = null;
+          C().softRender();
+          try { s.journalPageLog = await api("post_journal", {pub_id: pubId}); }
+          catch (err) { s.journalPageError = err.message; }
+          finally { s.journalPageBusy = false; }
+        }
+        if (s.view === "settings" && s.platSec === "publication-journal") {
+          C().softRender();
+          document.querySelector(`[data-pa="journal-list-detail"][data-id="${pubId}"]`)?.focus({preventScroll:true});
+        }
+        return true;
+      }
       case 'journal-toggle': {
         const key=a.dataset.location+':'+(+a.dataset.id);
         const focus=()=>document.getElementById('publication-journal-'+a.dataset.location+'-'+(+a.dataset.id))?.previousElementSibling?.focus({preventScroll:true});

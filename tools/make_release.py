@@ -26,9 +26,16 @@ def version() -> str:
 
 
 def main() -> int:
+    sys.path.insert(0, str(ROOT))
+    from app.web_assets import read_page
+
+    _, missing = read_page(ROOT / "app" / "web")
+    if missing:
+        sys.exit("Отсутствуют файлы интерфейса: " + ", ".join(f"app/web/{name}" for name in missing))
     ver = version()
-    if f"## {ver}" not in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8"):
-        print(f"Предупреждение: в CHANGELOG.md нет раздела «## {ver}».")
+    base_version = ver.split("-experimental.", 1)[0]
+    if f"## {base_version}" not in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
+        print(f"Предупреждение: в CHANGELOG.md нет раздела «## {base_version}».")
     out = ROOT / "dist"
     out.mkdir(exist_ok=True)
     name = f"Crosspost-{ver}.zip"

@@ -3,6 +3,7 @@
 Слушает только 127.0.0.1. Каждый запуск получает случайный токен: без него API не ответит,
 поэтому посторонние сайты в браузере не смогут дёрнуть приложение.
 """
+import html
 import json
 import mimetypes
 import time
@@ -12,6 +13,8 @@ import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+
+from app import __version__, web_assets
 
 WEB = Path(__file__).resolve().parent / "web"
 
@@ -101,10 +104,30 @@ def make_server(api, port: int = 0):
                 except (ValueError, OSError):
                     return self._send(404, b'{"ok":false,"error":"not found"}')
             if path in ("/", "/index.html"):
-                from app import ui_state
-                html = ((WEB / "index.html").read_text(encoding="utf-8").replace("__TOKEN__", token)
-                        .replace("__UI_STATE__", ui_state.inline_js()))
-                return self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
+                page, missing = web_assets.read_page(WEB)
+                if missing:
+                    from app import applog
+                    detail = "\n".join(f"app/web/{name}" for name in missing)
+                    applog.log(f"Отсутствуют файлы интерфейса:\n{detail}", exc=False)
+                    page = f"""<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CrossPost</title>
+<main role="alert">
+<h1>Не удалось загрузить интерфейс</h1>
+<p>CrossPost {html.escape(__version__)}. Отсутствуют файлы:</p>
+<pre>{html.escape(detail)}</pre>
+<p>Если ошибка повторяется, пришлите этот текст. При восстановлении приложения сохраните папку данных.</p>
+<form method="get"><button>Перезагрузить интерфейс</button></form>
+</main>
+</html>"""
+                else:
+                    from app import ui_state
+                    page = web_assets.ASSET_URL.sub(
+                        lambda match: match[0][:-1] + f'?v={__version__}"', page)
+                    page = page.replace("__TOKEN__", token).replace("__UI_STATE__", ui_state.inline_js())
+                return self._send(200, page.encode("utf-8"), "text/html; charset=utf-8")
             if path.startswith("/media/"):  # превью постов; токен в адресе, т.к. <img> не шлёт заголовки
                 from urllib.parse import parse_qs, urlsplit
                 from app.paths import sub

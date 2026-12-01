@@ -24,6 +24,7 @@ from app.publish import e6ai as E6
 from app.publish import booru as B
 from app.publish import hashtags as HT
 from app.publish import prep, tg_bot, uploads
+from app.publish.tg_mt import BotSessionBusy
 from core.common import PlatformError, NotPublishedError
 from core.images import load_original
 from platforms import discord as D
@@ -585,7 +586,7 @@ def state() -> dict | None:
         return json.loads(json.dumps(_state)) if _state else None
 
 
-def _set(key=None, **kw):
+def _set(key=None, *, journal_event=True, **kw):
     event = None
     with _state_lock:
         if key is None:
@@ -593,7 +594,7 @@ def _set(key=None, **kw):
         else:
             for d in _state["dests"]:
                 if d["key"] == key:
-                    if any(k in kw and kw[k] != d.get(k) for k in ("state", "message", "note")):
+                    if journal_event and any(k in kw and kw[k] != d.get(k) for k in ("state", "message", "note")):
                         event = (_state.get("pub_id"), key, kw.get("state", d.get("state")),
                                  kw.get("message") or kw.get("note") or kw.get("state") or "")
                     d.update(kw)
@@ -607,9 +608,13 @@ def _set(key=None, **kw):
 
 
 def _save_pub():
-    with _state_lock:
-        st = json.loads(json.dumps(_state))
     with db.tx() as c:
+        with _state_lock:
+            st = json.loads(json.dumps(_state))
+        for d in st["dests"]:
+            if d.get("state") == "running" and d["key"].startswith("telegram:") and d.get("message_ids"):
+                # The post is confirmed even if the process stops while sending originals.
+                d.update(state="done", outcome="sent", message="")
         if st.get("pub_id"):
             c.execute("UPDATE publications SET dests=? WHERE id=?", (json.dumps(st["dests"], ensure_ascii=False), st["pub_id"]))
             if st.get("extend_draft"):   # досылка: запоминаем черновик с новыми площадками
@@ -746,7 +751,8 @@ def _retry_originals(key, d, tg, ch, media, res, report, max_wait=None) -> dict:
         attempt += 1
         pause = min(60, 2 ** min(attempt, 6))
         for left in range(pause, 0, -1):   # report каждую секунду — через него приходит «Отмена»
-            _set(key, message=f"обрыв при загрузке PNG — попытка {attempt + 1} через {left} с…")
+            _set(key, message=f"обрыв при загрузке PNG — попытка {attempt + 1} через {left} с…",
+                 journal_event=left == pause)
             report(message=f"{d['name']}: ждём перед повтором…")
             time.sleep(1)
         _set(key, message=f"догружаю PNG-оригиналы (попытка {attempt + 1})…")
@@ -757,12 +763,15 @@ def _retry_originals(key, d, tg, ch, media, res, report, max_wait=None) -> dict:
             r = {"ok": False, "note": mask_secrets(f"⚠ PNG не отправлены: {e}")}
         if r["ok"]:
             return dict(res, note=r["note"], originals_failed=False)
-        res = dict(res, note=r["note"])
-        _set(key, note=r["note"])
-        same = same + 1 if (r["note"] == last_note and not tg_bot.is_network_error(r["note"])) else 1
-        last_note = r["note"]
+        note = mask_secrets(r["note"])
+        res = dict(res, note=note)
+        if r.get("stop_retry"):
+            return dict(res, originals_failed=True)
+        _set(key, note=note)
+        same = same + 1 if (note == last_note and not tg_bot.is_network_error(note)) else 1
+        last_note = note
         if same >= tg_bot.PERMANENT_AFTER:   # одна и та же не сетевая ошибка: Telegram отказывает, повтор не поможет
-            return dict(res, originals_failed=True, note=r["note"] + " — это не обрыв связи, повторы остановлены; исправьте причину и нажмите «Дослать PNG»")
+            return dict(res, originals_failed=True, note=note + " — это не обрыв связи, повторы остановлены; исправьте причину и нажмите «Дослать PNG»")
 
 
 def _load_pub(pub_id: int) -> None:
@@ -806,26 +815,32 @@ def resend_originals(pub_id: int, report) -> None:
     if not originals:
         raise PlatformError("Файлы поста уже удалены (они хранятся неделю после публикации) — PNG придётся добавить вручную")
     _set(running=True)
-    for i, d in enumerate(todo):
-        key = d["key"]
-        _set(key, message="догружаю PNG-оригиналы…", progress=0.0)
-        report(message=f"{d['name']}: PNG…", progress=i / len(todo))
-        try:
-            chs = tg["channels"]
-            ch = chs[int(key.split(":")[1])]
-            res = tg_bot.send_originals_only(tg, ch, originals, d["chat_id"], int(d["message_ids"][0]),
-                                             lambda m, _k=key: _set(_k, message=m + "…"), oids)
-        except Exception as e:  # noqa: BLE001
-            res = {"ok": False, "note": mask_secrets(f"⚠ PNG не отправлены: {e}")}
-        if res["ok"]:
-            note = res["note"] + (f" · {len(lost)} файл(ов) уже удалено, их PNG нет" if lost else "")
-            _set(key, message="", originals_pending=False, note=note, progress=1.0)
-        else:
-            _set(key, message="", note=res["note"] + " — можно попробовать ещё раз")
+    try:
+        for i, d in enumerate(todo):
+            key = d["key"]
+            _set(key, message="догружаю PNG-оригиналы…", progress=0.0)
+            try:
+                report(message=f"{d['name']}: PNG…", progress=i / len(todo))
+                chs = tg["channels"]
+                ch = chs[int(key.split(":")[1])]
+                res = tg_bot.send_originals_only(tg, ch, originals, d["chat_id"], int(d["message_ids"][0]),
+                                                 lambda m, _k=key: _set(_k, message=m + "…"), oids)
+            except Cancelled:
+                _set(key, message="")
+                raise
+            except Exception as e:  # noqa: BLE001
+                res = {"ok": False, "note": mask_secrets(f"⚠ PNG не отправлены: {e}")}
+            if res["ok"]:
+                note = res["note"] + (f" · {len(lost)} файл(ов) уже удалено, их PNG нет" if lost else "")
+                _set(key, message="", originals_pending=False, note=note, progress=1.0)
+            else:
+                _set(key, message="", note=mask_secrets(res["note"]))
+            _save_pub()
+    finally:
+        _set(running=False)
         _save_pub()
-    _set(running=False)
-    _save_pub()
-    report(progress=1.0, message="PNG досланы")
+    pending = sum(bool(d.get("originals_pending")) for d in state()["dests"])
+    report(progress=1.0, message=f"PNG ещё не досланы: {pending}" if pending else "PNG досланы")
 
 
 def needs_verification(dest: dict) -> bool:
@@ -937,7 +952,8 @@ def _run(draft, report, only):
     def one(n, d):
             key = d["key"]
             files, kind = _sel(d.get("platform") or key.split(":")[0])
-            _set(key, state="running", message="готовлю файлы…", progress=0.0, outcome="unknown")
+            started = False
+            booru_uploading = False
 
             def prog(frac, _key=key):
                 frac = max(0.0, min(1.0, float(frac)))
@@ -957,6 +973,8 @@ def _run(draft, report, only):
             _retry.set_cancel_check(lambda: report())   # повторы загрузок внутри площадок останавливает «Отмена»
             try:
                 report(message=f"{d['name']}…")   # здесь же останавливает «Отмена», пока место ещё не началось
+                started = True
+                _set(key, state="running", message="готовлю файлы…", progress=0.0, outcome="unknown")
                 if not files:
                     raise PlatformError("для этой площадки нет файлов с подходящей меткой версии")
                 if kind == "mixed":
@@ -964,15 +982,25 @@ def _run(draft, report, only):
                 if key.startswith("telegram:") and key != "telegram:group":
                     tg = cfg["telegram"]
                     ch = tg["channels"][int(key.split(":")[1])]
-                    def on_posted(out, _key=key):   # пост вышел — ссылка сразу, оригиналы догружаются следом
+                    media = media_for("telegram", lambda m: _set(key, message=m + "…"))
+                    originals_pending = bool(media.get("originals") and ch.get("originals", "reply") != "none")
+
+                    def on_posted(out, _key=key):
                         _set(_key, link=out["link"], chat_id=out["chat_id"], message_ids=out["message_ids"],
                              **{k: v for k, v in out.items() if k.startswith("edit_")},
-                             message="пост вышел, догружаю PNG-оригиналы…")
-                        posted[_key].set()
+                             originals_pending=originals_pending,
+                             message="пост вышел, догружаю PNG-оригиналы…" if originals_pending else "пост вышел")
+                        try:
+                            _save_pub()
+                        except Exception:
+                            from app.applog import log as app_log
+                            app_log("Telegram: не удалось сохранить подтверждение отправки")
+                        finally:
+                            posted[_key].set()
                     try:
-                        res = tg_bot.publish_channel(tg, ch, media_for("telegram", lambda m: _set(key, message=m + "…")), signed_text(cfg, draft, "telegram"),
+                        res = tg_bot.publish_channel(tg, ch, media, signed_text(cfg, draft, "telegram"),
                                                      title_for(cfg, draft, "telegram"), mature, log, prog, on_posted)
-                    except (Cancelled, _Stop):
+                    except (Cancelled, _Stop, BotSessionBusy):
                         raise
                     except Exception as e:  # noqa: BLE001 — пост уже вышел, упали оригиналы: не ошибка, а «досылаем»
                         cur = next((x for x in state()["dests"] if x["key"] == key), {})
@@ -981,7 +1009,7 @@ def _run(draft, report, only):
                         res = {"link": cur["link"], "chat_id": cur["chat_id"], "message_ids": cur["message_ids"],
                                "note": mask_secrets(f"⚠ пост вышел, но PNG не отправлены: {e}"), "originals_failed": True}
                     if res.get("originals_failed"):
-                        res = _retry_originals(key, d, tg, ch, media_for("telegram"), res, report,
+                        res = _retry_originals(key, d, tg, ch, media, res, report,
                                                max_wait=UNATTENDED_WAIT if draft.get("_scheduled_run") else None)
                     _set(key, state="done", message="", link=res["link"], note=res["note"],
                          chat_id=res["chat_id"], message_ids=res["message_ids"],
@@ -1027,15 +1055,19 @@ def _run(draft, report, only):
                             path, _, _ = anim_file(key, log=lambda m: _set(key, message=m + "…"))
                             _set(key, message=f"загружаю на {E6.name(e6)}…")
                             try:
+                                booru_uploading = True
                                 res = E6.upload(e6, str(path), tags6, draft["rating"], sources, desc, parent, Path(f["name"]).stem + path.suffix)
                             except PlatformError as err:   # e6ai не принял формат — пробуем WebM
                                 from app.publish import media as M
                                 if not (E6.bad_format(str(err)) and path.suffix.lower() != ".webm" and M.ready()):
                                     raise
+                                booru_uploading = False
                                 path = M.to_webm(f["id"], f["path"], lambda m: _set(key, message=m + "…"))
                                 _set(key, message=f"загружаю WebM на {E6.name(e6)}…")
+                                booru_uploading = True
                                 res = E6.upload(e6, str(path), tags6, draft["rating"], sources, desc, parent, Path(f["name"]).stem + ".webm")
                         else:
+                            booru_uploading = True
                             res = E6.upload(e6, str(f["path"]), tags6, draft["rating"], sources, desc, parent)
                         if not res.get("duplicate"):   # через сутки сверим с правками модераторов
                             try:
@@ -1048,11 +1080,14 @@ def _run(draft, report, only):
                         post_refs.append({'post_id':res['post_id'], 'url':res['url'], 'sent_at':datetime.now(timezone.utc).isoformat(), 'duplicate':bool(res.get('duplicate'))})
                         _set(key, post_refs=list(post_refs))
                         _save_pub()   # Keep confirmed remote IDs even if a later image fails.
+                        booru_uploading = False
                         parent = parent or res["post_id"]
                         first = first or res["url"]
                         dup += res["duplicate"]
                         recovered += bool(res.get("recovered"))
-                        prog((i + 1) / len(files))
+                        if i + 1 < len(files):
+                            report()
+                            prog((i + 1) / len(files))
                     _set(key, state="done", message="", link=first or "",
                          note=(f"{len(files)} {'поста' if len(files) < 5 else 'постов'}, связаны как родитель/дети" if len(files) > 1 else "") + (f"; уже присутствуют на {E6.name(e6)}: {dup}" if dup else "") +
                               (f"; после обрыва найдены по хешу файла: {recovered}; проверьте теги, описание и родительский пост" if recovered else ""))
@@ -1186,9 +1221,16 @@ def _run(draft, report, only):
                     # площадок отказ последнего шага не исключает частичный успех.
                     safe = key.startswith(("telegram:", "discord:", "reddit:")) or key in ("bluesky", "joyreactor", "x") or (key=='deviantart' and bool(cfg['deviantart'].get('premium_download') or cfg['deviantart'].get('subscriber_only')))
                     _set(key, state="error", outcome="not_sent" if safe else "unknown", message=mask_secrets(str(e)))
-            except (Cancelled, _Stop):   # «Отмена»: если пост уже вышел — остаётся «дослать PNG», иначе место просто не отправлено
+            except (Cancelled, _Stop) as e:
                 if not _posted_but_failed(key, "отменено"):
-                    _set(key, state="error", message="Отменено — не отправлено")
+                    current = next(x for x in state()["dests"] if x["key"] == key)
+                    if current.get("post_refs"):
+                        _set(key, state="error", outcome="unknown", message="Отменено — часть файлов уже опубликована",
+                             link=current.get("link") or current["post_refs"][0]["url"])
+                    elif not started or isinstance(e, E6.UploadCancelled) or (key in B.PLATFORMS and not booru_uploading):
+                        _set(key, state="error", outcome="not_sent", message="Отменено — не отправлено")
+                    else:
+                        _set(key, state="error", outcome="unknown", message="Отменено — результат отправки неизвестен")
             except (PlatformError, ValueError, OSError, RuntimeError) as e:
                 if not _posted_but_failed(key, e):
                     _set(key, state="error", message=_friendly(key, mask_secrets(str(e))))
@@ -1197,8 +1239,10 @@ def _run(draft, report, only):
                     _set(key, state="error", message=mask_secrets(f"{type(e).__name__}: {e}"))
             else:
                 _set(key, progress=1.0)
+            finally:
+                _retry.set_cancel_check(None)
             current = next(x for x in state()["dests"] if x["key"] == key)
-            if needs_verification(current):
+            if needs_verification(current) and not current.get("post_refs"):
                 _set(key, note="⚠ Возможно, опубликовано. Проверьте площадку перед повтором.")
             if key in posted:
                 posted[key].set()   # и при ошибке — чтобы пересылка в группу не ждала вечно
@@ -1219,12 +1263,12 @@ def _run(draft, report, only):
         except PlatformError as e:   # без оригиналов пост в Telegram не выходит; остальные площадки идут как обычно
             for d in list(todo):
                 if d["key"].startswith("telegram:"):
-                    _set(d["key"], state="error", message=mask_secrets(str(e)))
+                    _set(d["key"], state="error", outcome="not_sent", message=mask_secrets(str(e)))
                     todo.remove(d)
             _save_pub()
         except Cancelled:
             for d in todo:
-                _set(d["key"], state="error", message="Отменено — не отправлено")
+                _set(d["key"], state="error", outcome="not_sent", message="Отменено — не отправлено")
             _set(running=False)
             _save_pub()
             raise

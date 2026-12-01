@@ -361,6 +361,9 @@ details.how > :not(summary) { margin-top: 8px; }
 .journal-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .journal-body { padding-top: 12px; overflow-wrap: anywhere; }
 .journal-body[hidden] { display: none; }
+.journal-entries { list-style: none; padding: 0; }
+.journal-entries > li + li { border-top: 1px solid var(--line); }
+.journal-entries > li > button { width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
 .post-tools-buttons, .post-draft-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .post-tools-buttons .on { border-color: var(--accent); background: var(--accent-soft); }
 .post-draft-status { margin-top: -8px; overflow-wrap: anywhere; }

@@ -1199,7 +1199,7 @@
   }
 
   // меню настроек: группа, пункты, когда группа видна (по включённым функциям)
-  const PSECS = [["Программа", [["app", "Общие"], ["features", "Функции"], ["worker", "Фоновая отправка"]], () => true],
+  const PSECS = [["Программа", [["app", "Общие"], ["features", "Функции"], ["worker", "Фоновая отправка"], ["publication-journal", "Журнал публикаций"]], () => true],
     ["Площадки", [["telegram", "Telegram"], ["discord", "Discord"], ["vk", "ВКонтакте"], ["bluesky", "Bluesky"], ["deviantart", "DeviantArt"], ["e6ai", "blep.art"], ["e621", "e621"], ["floofgens", "floofgens.net"], ["reddit", "Reddit"], ["joyreactor", "JoyReactor"], ["x", "X"]], () => true],
     ["Оформление поста", [["signatures", "Подписи"], ["hashtags", "Хэштеги"], ["translate", "Перевод", () => modOn("translation")]], () => modOn("crosspost")],
     ["Файлы", [["light", "JPEG-превью"], ["media", "Видео и GIF"], ["versions", "Умное таргетирование", () => modOn("targeting")], ["files", "Хранение файлов"]], () => modOn("crosspost")],
@@ -1301,7 +1301,7 @@
     if(e.target.id!=='settings-search')return;
     const q=e.target.value.trim().toLocaleLowerCase(),el=document.getElementById('settings-results');if(!el)return;
     el.hidden=!q;if(!q){el.innerHTML='';return;}
-    const words={telegram:'бот каналы токен bot token',discord:'вебхук webhook',vk:'вк группа',files:'резервная копия backup хранение',net:'vpn proxy прокси',worker:'очередь расписание автозапуск',app:'язык обновления версия',translate:'english английский языки',features:'модули включить функции'};
+    const words={telegram:'бот каналы токен bot token',discord:'вебхук webhook',vk:'вк группа',files:'резервная копия backup хранение',net:'vpn proxy прокси',worker:'очередь расписание автозапуск','publication-journal':'ошибки отправка сбои журнал',app:'язык обновления версия',translate:'english английский языки',features:'модули включить функции'};
     const rows=PSECS.flatMap(([group,items])=>items.map(([key,label])=>({key,label,group})));
     const visible=PSECS.filter(g=>g[2]()).flatMap(g=>g[1].filter(r=>!r[2]||r[2]()).map(r=>r[0]));
     el.innerHTML=rows.filter(r=>(r.label+' '+window.I18N.t(r.label)+' '+r.group+' '+(words[r.key]||'')).toLocaleLowerCase().includes(q)).map(r=>`<button class="btn small" data-view-link="settings" data-tab="${visible.includes(r.key)?r.key:'features'}">${r.group} · ${r.label}${visible.includes(r.key)?'':' · включите функцию'}</button>`).join('')||'<p class="muted">Настройки не найдены</p>';
@@ -1687,7 +1687,15 @@
     const mon = e.target.closest("[data-modon]");
     if (mon) { S.info.modules = await api("modules_set", { key: mon.dataset.modon, on: true }); S.plan = null; await window.Pub.load("settings"); render(); return; }
     const ps = e.target.closest("[data-psec]");
-    if (ps) { S.platSec = ps.dataset.psec; store.set("platSec", S.platSec); render(); window.scrollTo(0, 0); await loadTg(false); return; }
+    if (ps) {
+      S.platSec = ps.dataset.psec; store.set("platSec", S.platSec); render(); window.scrollTo(0, 0);
+      if (S.platSec === "publication-journal") await window.Pub.load("settings");
+      else {
+        if (!S.pub) { await window.Pub.load("settings"); render(); }
+        await loadTg(false);
+      }
+      return;
+    }
     const link = e.target.closest("[data-view-link]");
     if (link) { e.preventDefault(); S.view = link.dataset.viewLink === "platforms" ? "settings" : link.dataset.viewLink; store.set("view", S.view);
       if (link.dataset.tab) { S.platSec = link.dataset.tab; store.set("platSec", S.platSec); }

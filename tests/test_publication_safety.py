@@ -120,6 +120,146 @@ class PublicationSafety(unittest.TestCase):
                 retry.post('https://example.invalid/create', idempotent=False)
             self.assertEqual(request.call_count, 1)
 
+    def test_booru_cancellation_distinguishes_known_unsent_from_partial_or_unknown(self):
+        from app.jobs import Cancelled
+
+        runner = self.runner
+        cfg = runner.S.load()
+        for key in ("e6ai", "floofgens"):
+            cfg[key].update(enabled=True, username="test", api_key="test")
+        draft = {"rating": "sfw", "signature": False}
+        files = [
+            {"id": str(i), "path": Path(self.tmp.name) / f"{i}.png", "name": f"{i}.png", "kind": "image"}
+            for i in range(2)
+        ]
+        confirmed = {"post_id": 1, "url": "https://example.invalid/posts/1", "duplicate": True}
+        for responses, expected, message in (
+            ([runner.E6.UploadCancelled()], "not_sent", "Отменено — не отправлено"),
+            ([Cancelled()], "unknown", "Отменено — результат отправки неизвестен"),
+            ([confirmed, runner.E6.UploadCancelled()], "unknown", "Отменено — часть файлов уже опубликована"),
+        ):
+            with self.subTest(message=message):
+                cancel = threading.Event()
+
+                def upload(*args, **kwargs):
+                    result = next(response)
+                    if isinstance(result, BaseException):
+                        cancel.set()
+                        raise result
+                    return result
+
+                def report(progress=None, message=None):
+                    if cancel.is_set() and progress != 1.0:
+                        raise Cancelled()
+
+                response = iter(responses)
+                runner._state.update(dests=[
+                    dict(key=key, platform=key, name=key, state="queued") for key in ("e6ai", "floofgens")
+                ], draft=draft, running=True)
+                with patch.object(runner.S, "load", return_value=cfg), \
+                     patch.object(runner, "_files", return_value=files), \
+                     patch.object(runner, "e6_tags", return_value=[]), \
+                     patch.object(runner, "_save_pub"), \
+                     patch.object(runner.E6, "upload", side_effect=upload) as send:
+                    runner._run(draft, report, only=None)
+                first, next_dest = runner.state()["dests"]
+                self.assertEqual(first["message"], message)
+                self.assertEqual(first["outcome"], expected)
+                self.assertEqual(next_dest["outcome"], "not_sent")
+                self.assertEqual(next_dest["message"], "Отменено — не отправлено")
+                self.assertEqual(send.call_count, len(responses))
+                if confirmed in responses:
+                    self.assertEqual(first["link"], confirmed["url"])
+
+    def test_confirmed_telegram_post_is_saved_before_png_upload(self):
+        from types import SimpleNamespace
+
+        runner = self.runner
+        cfg = runner.S.load()
+        cfg["telegram"]["channels"] = [{"id": "-1001", "originals": "comments"}]
+        draft = {"rating": "sfw", "signature": False}
+        file = {"id": "fixture", "path": Path(self.tmp.name) / "image.png", "name": "image.png", "kind": "image"}
+        runner._state.update(created="2026-01-01T00:00:00+00:00", title="", text="", rating="sfw",
+                             files=[], draft=draft, running=True,
+                             dests=[dict(key="telegram:0", platform="telegram", name="Telegram", state="queued")])
+        runner._save_pub()
+        pub_id = runner.state()["pub_id"]
+        confirmed = {"chat_id": "-1001", "link": "https://t.me/c/1/42", "message_ids": [42], "note": ""}
+
+        def publish(*args):
+            args[-1](confirmed)
+            saved = json.loads(runner._pub_row(pub_id)["dests"])[0]
+            self.assertEqual(saved["state"], "done")
+            self.assertEqual(saved["message_ids"], [42])
+            self.assertTrue(saved["originals_pending"])
+            return confirmed
+
+        with patch.object(runner.S, "load", return_value=cfg), \
+             patch.object(runner, "_files", return_value=[file]), \
+             patch.object(runner.prep, "get_light", return_value=SimpleNamespace()), \
+             patch.object(runner, "load_original", return_value=SimpleNamespace()), \
+             patch.object(runner.tg_bot, "publish_channel", side_effect=publish):
+            runner._run(draft, Mock(), only=None)
+        saved = json.loads(runner._pub_row(pub_id)["dests"])[0]
+        self.assertEqual(saved["state"], "done")
+        self.assertFalse(saved["originals_pending"])
+
+    def test_png_session_conflict_stops_retry_and_preserves_post(self):
+        runner = self.runner
+        sent = {"link": "https://t.me/c/1/42", "chat_id": "-1001", "message_ids": [42], "originals_failed": True}
+        dest = {"key": "telegram:0", "name": "Telegram", **sent}
+        runner._state.update(dests=[dest])
+        refusal = {"ok": False, "note": "Файл сессии занят", "stop_retry": True}
+        with patch.object(runner.time, "sleep"), \
+             patch.object(runner.tg_bot, "send_originals_only", return_value=refusal) as send:
+            result = runner._retry_originals(dest["key"], dest, {}, {}, {}, sent, Mock())
+        send.assert_called_once()
+        self.assertTrue(result["originals_failed"])
+        self.assertEqual(result["message_ids"], [42])
+        self.assertEqual(result["note"], refusal["note"])
+
+    def test_booru_adapter_cancellation_after_rate_limit_is_known_unsent(self):
+        from app.jobs import Cancelled
+        from core import retry
+
+        adapter = self.runner.E6
+        image = Path(self.tmp.name) / "rate-limit.png"
+        image.write_bytes(b"fixture")
+        cfg = {"username": "test", "api_key": "test", "base": "https://example.invalid"}
+        response = Mock(status_code=429, headers={}, json=Mock(return_value={}))
+        cancel = Mock(side_effect=[None, Cancelled()])
+        retry.set_cancel_check(cancel)
+        try:
+            with patch.object(retry.requests, "request", return_value=response) as request:
+                with self.assertRaises(adapter.UploadCancelled):
+                    adapter.upload(cfg, image, [], "sfw")
+            request.assert_called_once()
+        finally:
+            retry.set_cancel_check(None)
+
+    def test_png_comment_send_lock_does_not_fall_back_to_channel(self):
+        import asyncio
+        from sqlite3 import OperationalError
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from app.publish.tg_mt import MtBot
+
+        client = Mock()
+        client.get_input_entity = AsyncMock(return_value="channel")
+        client._get_comment_data = AsyncMock(return_value=("discussion", 17))
+        client.send_file = AsyncMock(side_effect=OperationalError("database is locked"))
+        service = Mock()
+        service._run.side_effect = lambda coroutine, *args, **kwargs: asyncio.run(coroutine)
+        bot = MtBot(service, "123:test")
+        with patch.object(bot, "_client", AsyncMock(return_value=client)), \
+             patch.object(bot, "_upload_resumable", AsyncMock(return_value="file")):
+            result = bot.send_originals({}, "comments", [SimpleNamespace(data=b"png", name="a.png")],
+                                        "-1001", 42, [], Mock())
+        self.assertFalse(result["ok"])
+        self.assertTrue(result["stop_retry"])
+        client.send_file.assert_awaited_once_with("discussion", ["file"], force_document=True,
+                                                  silent=True, reply_to=17)
+
     def test_manual_retry_requires_confirmation_for_unknown_and_legacy_errors(self):
         dests = [dict(key=key, state='error', **extra) for key, extra in (
             ('discord:0', {'outcome': 'not_sent'}),

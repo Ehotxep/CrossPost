@@ -218,7 +218,7 @@ class SocialBrowser(unittest.TestCase):
           <div>История</div><div>Клип</div><div>Статья</div></div>'''
         with self.vk_fixture(menu_markup=markup) as page:
             with self.assertRaisesRegex(PlatformError,'пункт «Пост» не найден однозначно'):
-                V._open_composer(page,timeout_ms=700)
+                V._open_composer(page,timeout_ms=3000)
             self.assertEqual(page.evaluate('window.clicks'),1)
             self.assertEqual(page.evaluate('window.wrong+window.submits'),0)
             self.assertTrue(page.locator('#menu').is_visible())

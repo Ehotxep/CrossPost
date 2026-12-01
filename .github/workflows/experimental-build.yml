@@ -1,3 +1,4 @@
+# A new workflow file starts the run counter for 0.2.18 at 1.
 name: Experimental build
 
 on:
@@ -45,5 +46,9 @@ jobs:
           BUILD_ATTEMPT: ${{ github.run_attempt }}
         run: |
           tag="experimental-${BUILD_ID}-${BUILD_ATTEMPT}"
-          printf '%s\n' 'Экспериментальная сборка для проверки. Возможны ошибки; перед установкой сохраните резервную копию данных. Стабильная версия обновляется отдельно.' > notes.md
-          gh release create "$tag" dist/*.zip dist/*.zip.sha256 --target "$COMMIT_SHA" --prerelease --title "Экспериментальная сборка ${GITHUB_RUN_NUMBER}" --notes-file notes.md
+          version=$(python -c 'from tools.make_release import version; print(version())')
+          base_version=${version%%-experimental.*}
+          awk -v heading="## $base_version" '$0 == heading { section = 1; next } /^## / { section = 0 } section' CHANGELOG.md > notes.md
+          test -s notes.md
+          printf '%s\n' 'Экспериментальная сборка для проверки. Возможны ошибки; перед установкой сохраните резервную копию данных. Стабильная версия обновляется отдельно.' >> notes.md
+          gh release create "$tag" dist/*.zip dist/*.zip.sha256 --target "$COMMIT_SHA" --prerelease --title "CrossPost $version" --notes-file notes.md

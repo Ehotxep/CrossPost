@@ -5,6 +5,7 @@
 """
 import json
 import re
+import threading
 
 import app.publish  # noqa: F401  (путь к platforms/)
 from core.common import PlatformError, NotPublishedError, PublicationUnknown
@@ -166,19 +167,21 @@ def forward_to_topic(token: str, group_id: str, topic: int, from_chat, message_i
 
 TG_SERVICE = None    # TgService приложения (задаёт api.py) — нужен для MTProto
 _mt_cache = {}
+_mt_lock = threading.Lock()
 
 
 def _mt(token):
     from app.publish.tg_mt import MtBot
-    if token not in _mt_cache:
-        for old in _mt_cache.values():
-            try:
-                old.run(old.close(), 10)
-            except Exception:
-                pass
-        _mt_cache.clear()
-        _mt_cache[token] = MtBot(TG_SERVICE, token)
-    return _mt_cache[token]
+    with _mt_lock:
+        if token not in _mt_cache:
+            for old in _mt_cache.values():
+                try:
+                    old.run(old.close(), 10)
+                except Exception:
+                    pass
+            _mt_cache.clear()
+            _mt_cache[token] = MtBot(TG_SERVICE, token)
+        return _mt_cache[token]
 
 
 def bot_me(token: str, transport: str) -> dict:

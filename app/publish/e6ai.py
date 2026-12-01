@@ -9,10 +9,15 @@ import os
 
 import requests
 
+from app.jobs import Cancelled
 from core.common import PlatformError, PublicationUnknown
 
 RATING = {"sfw": "s", "erotic": "q", "explicit": "e"}
 MIN_TAGS = 4
+
+
+class UploadCancelled(Cancelled):
+    """Отмена до запроса создания поста или после подтверждённого отказа."""
 
 
 def base(cfg) -> str:
@@ -118,6 +123,10 @@ def upload(cfg, path, tags, rating: str, sources=(), description: str = "", pare
             r = retry.post(f"{base(cfg)}/uploads.json", idempotent=False, what=f"{name(cfg)}: публикация", data=data,
                            files={"upload[file]": (filename or os.path.basename(path), f)},
                            auth=(cfg["username"], cfg["api_key"]), headers=_ua(cfg), timeout=600, allow_redirects=False)
+        except Cancelled as error:
+            # retry.post checks cancellation before a request or while waiting
+            # after a connect timeout or explicit rate-limit refusal.
+            raise UploadCancelled() from error
         except PublicationUnknown as error:
             recovered = _find_uploaded_file(cfg, digest)
             if recovered:

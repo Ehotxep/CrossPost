@@ -20,6 +20,10 @@ def _bio(data: bytes, name: str):
     return f
 
 
+class BotSessionBusy(PlatformError):
+    """SQLite-сессия бота недоступна из-за блокировки."""
+
+
 def _locked(e) -> bool:
     return "database is locked" in str(e) or "database is locked" in str(getattr(e, "__cause__", "") or "")
 
@@ -141,10 +145,13 @@ class MtBot:
                 pass
             if fn and retry:
                 return self.tg._run(fn(), timeout, user=False)
-            raise PlatformError("Файл сессии бота Telegram был занят вторым подключением. Подключение пересоздано — "
-                                "нажмите «Повторить неудачные»") from e
+            raise BotSessionBusy("Файл сессии бота Telegram занят. Закройте другие окна CrossPost и проверьте комментарии перед повтором.") from e
 
     async def _reset(self):
+        async with self._client_lock():
+            await self._disconnect()
+
+    async def _disconnect(self):
         for c in self._made:
             try:
                 await c.disconnect()
@@ -153,17 +160,20 @@ class MtBot:
         self._made = []
         self.client = None
 
-    async def _client(self):
+    def _client_lock(self):
         if self._lock is None:
-            self._lock = asyncio.Lock()   # создаётся в потоке событий Telegram — там же, где работают все корутины
-        async with self._lock:   # две картинки заливаются одновременно — клиент всё равно создаётся один
+            self._lock = asyncio.Lock()
+        return self._lock
+
+    async def _client(self):
+        async with self._client_lock():   # две картинки заливаются одновременно — клиент всё равно создаётся один
             return await self._client_locked()
 
     async def _client_locked(self):
         import json as _json
         sig = _json.dumps((self.tg.net() or {}).get("proxy") or {}, sort_keys=True)
         if self.client is not None and getattr(self, "_net_sig", sig) != sig:   # прокси сменился (вручную или запасной) — новый клиент
-            await self._reset()
+            await self._disconnect()
         self._net_sig = sig
         if self.client is not None:
             if not self.client.is_connected():
@@ -186,10 +196,14 @@ class MtBot:
         c = TelegramClient(str(sess), int(keys["api_id"]), keys["api_hash"], device_model="Crosspost", app_version="0.3",
                            **client_kwargs(self.tg.net()))
         self._made.append(c)
-        await asyncio.wait_for(c.connect(), 40)
-        if not await c.is_user_authorized():
-            await c.sign_in(bot_token=self.token)
-        marker.write_text(bot_id)
+        try:
+            await asyncio.wait_for(c.connect(), 40)
+            if not await c.is_user_authorized():
+                await c.sign_in(bot_token=self.token)
+            marker.write_text(bot_id)
+        except (Exception, asyncio.CancelledError):
+            await self._disconnect()
+            raise
         self.client = c
         return c
 
@@ -392,6 +406,8 @@ class MtBot:
                             await send(peer, files[k:k + 10], reply_to=first.id)
                         out["note"] = f"{len(files)} PNG ответом на пост"
                 except Exception as e:  # noqa: BLE001 — пост уже вышел, повторять нельзя
+                    if _locked(e):
+                        raise
                     out["note"] = f"⚠ пост вышел, но PNG не отправлены: {e} — их можно дослать кнопкой «Дослать PNG»"
                     out["originals_failed"] = True
             return out
@@ -415,23 +431,18 @@ class MtBot:
                 files.append(await self._upload_resumable(c, f"re:{chat_id}:{first_id}:{i}", o.data, o.name))
             note = f"{len(files)} PNG ответом на пост"
             sent = self.resent.setdefault((str(chat_id), first_id), {})   # пачка → как ушла; уже ушедшая при повторе не дублируется
+            target, reply_to = peer, first_id
+            if mode == "comments":
+                from telethon.errors import MsgIdInvalidError
+                try:
+                    target, reply_to = await c._get_comment_data(peer, first_id)
+                    note = f"{len(files)} PNG в комментариях"
+                except MsgIdInvalidError:
+                    note = f"{len(files)} PNG ответом на пост (комментарии недоступны)"
             for k in range(0, len(files), 10):
-                chunk = files[k:k + 10]
                 if k in sent:
-                    note = sent[k]
                     continue
-                if mode == "comments":
-                    try:
-                        await c.send_file(peer, chunk, force_document=True, silent=silent, comment_to=first_id)
-                        note = sent[k] = f"{len(files)} PNG в комментариях"
-                        continue
-                    except OSError:
-                        raise
-                    except Exception as e:  # noqa: BLE001 — у канала нет обсуждения/копии: отвечаем в самом канале
-                        if "ConnectionError" in type(e).__name__ or "Timeout" in type(e).__name__:
-                            raise
-                        note = f"{len(files)} PNG ответом на пост (комментарии недоступны)"
-                await c.send_file(peer, chunk, force_document=True, silent=silent, reply_to=first_id)
+                await c.send_file(target, files[k:k + 10], force_document=True, silent=silent, reply_to=reply_to)
                 sent[k] = note
             self.resent.pop((str(chat_id), first_id), None)
             for i in range(len(originals)):
@@ -439,6 +450,8 @@ class MtBot:
             return {"note": note, "ok": True}
         try:
             return self.run(go(), 4 * 3600)
+        except BotSessionBusy as e:
+            return {"note": str(e), "ok": False, "stop_retry": True}
         except Exception as e:  # noqa: BLE001
             return {"note": f"⚠ PNG не отправлены: {e}", "ok": False}
 
@@ -461,7 +474,9 @@ class MtBot:
         try:
             full = await c(functions.channels.GetFullChannelRequest(channel=peer))
             linked = getattr(full.full_chat, "linked_chat_id", None)
-        except Exception:
+        except Exception as e:
+            if _locked(e):
+                raise
             return None
         if not linked:
             return None
@@ -478,8 +493,9 @@ class MtBot:
             r = await c(functions.messages.GetDiscussionMessageRequest(peer=peer, msg_id=msg_id))
             if r.messages:
                 return await c.get_input_entity(int(f"-100{catcher[0]}")) if catcher else r.chats[0], r.messages[0].id
-        except Exception:
-            pass
+        except Exception as e:
+            if _locked(e):
+                raise
         if not catcher:
             return None
         linked, _, seen = catcher
