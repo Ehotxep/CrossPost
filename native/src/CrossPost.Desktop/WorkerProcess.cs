@@ -12,6 +12,9 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
+    private const int ProtocolVersion = 9;
+    private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
+
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
     private static string PipeName => "CrossPost.Native.v1." + Convert.ToHexString(SHA256.HashData(
         Encoding.UTF8.GetBytes(App.DataFolder.ToUpperInvariant())))[..24];
@@ -49,7 +52,7 @@ internal static class WorkerProcess
             {
                 Start(); nextLaunch = DateTimeOffset.UtcNow.AddSeconds(2);
             }
-            var reply = await RequestAsync("protocol|6", 1000);
+            var reply = await RequestAsync(ProtocolCommand, 1000);
             if (reply == "ok") return;
             if (reply == "error")
                 throw new InvalidOperationException("Работает Worker предыдущей версии. Остановите очередь на вкладке «Очередь», затем нажмите «Запустить очередь». Новое задание ещё не добавлено.");
@@ -57,6 +60,12 @@ internal static class WorkerProcess
         }
         throw new InvalidOperationException("Фоновый процесс не подтвердил запуск. Проверьте worker-error.log в папке данных.");
     }
+    public static async Task RequireCompatibleIfRunningAsync()
+    {
+        if (IsRunning && await RequestAsync(ProtocolCommand, 1000) != "ok" && IsRunning)
+            throw new InvalidOperationException("Остановите прежний фоновый процесс на вкладке «Очередь» перед изменением темы Telegram.");
+    }
+
     public static async Task<bool> CommandAsync(string command, int timeoutMilliseconds = 2000) =>
         await RequestAsync(command, timeoutMilliseconds) == "ok";
     private static async Task<string?> RequestAsync(string command, int timeoutMilliseconds)
@@ -114,13 +123,13 @@ internal static class WorkerProcess
                     if (command.StartsWith("cancel|", StringComparison.Ordinal) && Guid.TryParse(command[7..], out var id) && id == activeId)
                     { active?.Cancel(); return true; }
                 }
-                return command is "ping" or "protocol|6";
+                return command == "ping" || command == ProtocolCommand;
             });
             try
             {
                 var store = new Store(App.DataFolder); await store.InitializeAsync(recoverUnfinished: false);
                 await store.RecoverQueueAsync();
-                await store.SaveDocumentAsync("worker-info", new WorkerInfo(Environment.ProcessId, DateTimeOffset.UtcNow, 6));
+                await store.SaveDocumentAsync("worker-info", new WorkerInfo(Environment.ProcessId, DateTimeOffset.UtcNow, ProtocolVersion));
                 var runner = new QueueRunner(store);
                 while (!stopping.IsCancellationRequested && !Volatile.Read(ref draining))
                 {
@@ -142,10 +151,10 @@ internal static class WorkerProcess
                                     return new DiscordClient(http, endpoint, job.Options.Chat, job.Options.Spoiler, job.Options.SuppressEmbeds);
                                 }
                                 if (job.Options.Platform != "telegram") throw new QueuePausedException("Неизвестный тип назначения.");
-                                if (job.Options.Demo) return new DemoTelegram();
+                                if (job.Options.Demo) return new DemoTelegram(job.Options.SendTelegramPngOriginals);
                                 var secret = SecretVault.Load();
                                 if (TelegramClient.BotId(secret) != job.BotId) throw new QueuePausedException("Изменился бот Telegram. Проверьте назначение.");
-                                return new TelegramClient(http, secret);
+                                return new TelegramClient(http, secret, job.Options.TelegramTopicId, job.Options.SendTelegramPngOriginals, job.Options.Spoiler);
                             }
                             if (job.Options.Platform == "bluesky")
                             {
@@ -168,12 +177,12 @@ internal static class WorkerProcess
                             if (job.Options.Platform != "telegram") throw new QueuePausedException("Площадка задания не поддерживается этой версией.");
                             var options = await store.ReadDocumentAsync<AppOptions>("options") ?? new();
                             if (!DestinationRouting.Accepts(options.RatingRule, job.Draft.ContentLabel)) throw new QueuePausedException("Рейтинг не подходит каналу Telegram.");
-                            if (job.Options.Demo) return new DemoTelegram();
+                            if (job.Options.Demo) return new DemoTelegram(job.Options.SendTelegramPngOriginals);
                             if (options.Demo) throw new QueuePausedException("Включён деморежим. Реальное задание приостановлено.");
                             var token = SecretVault.Load();
                             if (TelegramClient.BotId(token) != job.BotId)
                                 throw new QueuePausedException("Выбран другой бот. Верните нужного бота и включите задание вручную.");
-                            return (IPublisher)new TelegramClient(http, token);
+                            return (IPublisher)new TelegramClient(http, token, job.Options.TelegramTopicId, job.Options.SendTelegramPngOriginals, job.Options.Spoiler);
                         }, operation.Token, id => { lock (gate) { activeId = id; } });
                         if (!ran)
                         {
@@ -240,7 +249,17 @@ internal static class WorkerProcess
             foreach (var id in additional)
             {
                 var post = await WaitFor(id);
-                if (post.Options?.DestinationId.Length is not > 0 || post.Draft.ContentLabel != "explicit") throw new InvalidOperationException("Worker lost destination identity or rating");
+                if (post.Options?.DestinationId.Length is not > 0 || post.Draft.ContentLabel != "explicit")
+                    throw new InvalidOperationException("Worker lost destination identity or rating");
+                if (post.Platform == "telegram")
+                {
+                    if (post.Options.TelegramTopicId != 77 || !post.Options.SendTelegramPngOriginals)
+                        throw new InvalidOperationException("Worker lost the queued Telegram topic or originals setting");
+                    var expected = post.Draft.Images.Count(path => Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase));
+                    if (expected > 0 && (post.Delivery.TelegramOriginals?.State != TelegramOriginalsState.Sent ||
+                        post.Delivery.TelegramOriginals.MessageIds.Length != expected))
+                        throw new InvalidOperationException("Worker did not confirm the demo PNG replies");
+                }
             }
             var batch = await store.ReadDocumentAsync<Guid[]>("batch-worker-smoke-ids") ?? throw new InvalidOperationException("Linked batch missing");
             var expectedTexts = await store.ReadDocumentAsync<Dictionary<string,string>>("batch-worker-smoke-texts") ?? throw new InvalidOperationException("Expected text variants missing");

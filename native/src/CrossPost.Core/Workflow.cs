@@ -22,15 +22,52 @@ public sealed class Workflow(Store store)
             });
         }
         catch (OperationCanceledException)
-        { result = latest with { State = DeliveryState.Unknown, Error = "Отправка прервана. Проверьте канал перед повтором." }; }
+        { result = latest.Interrupted("Отправка прервана. Проверьте канал перед повтором."); }
         catch (Exception)
-        { result = latest with { State = DeliveryState.Unknown, Error = "Результат отправки неизвестен. Проверьте канал перед повтором." }; }
+        { result = latest.Interrupted("Результат отправки неизвестен. Проверьте канал перед повтором."); }
         publication = publication with { Delivery = result, EditText = result.SentText ?? publication.EditText };
         try { await store.SavePublicationAsync(publication); }
         catch (Exception error)
         { throw new InvalidOperationException("Результат не сохранён в истории. Не отправляйте повторно до проверки канала.", error); }
         return publication;
     }
+    public static bool CanResendTelegramOriginals(Publication? publication) => publication is
+    {
+        Demo: false,
+        Platform: "telegram",
+        Options: { SendTelegramPngOriginals: true },
+        Delivery:
+        {
+            State: DeliveryState.Partial,
+            MediaMessageId: > 0,
+            TelegramOriginals: { State: TelegramOriginalsState.Refused, Count: > 0, MessageIds.Length: 0 }
+        }
+    };
+
+    public async Task<Publication> ResendTelegramOriginalsAsync(HttpClient http, string token, Guid id, CancellationToken ct)
+    {
+        var botId = TelegramClient.BotId(token);
+        ct.ThrowIfCancellationRequested();
+        var (pending, files) = await store.BeginTelegramOriginalsRetryAsync(id, botId);
+        Delivery result;
+        try
+        {
+            var client = new TelegramClient(http, token, pending.Options!.TelegramTopicId);
+            result = await client.ResendOriginalsAsync(pending.Delivery, files, ct);
+        }
+        catch (Exception)
+        {
+            result = pending.Delivery.Interrupted("Проверьте ответы к посту.");
+        }
+
+        var finished = pending with { Delivery = result };
+        try { await store.FinishTelegramOriginalsRetryAsync(finished); }
+        catch (Exception error)
+        { throw new InvalidOperationException("Результат досылки не сохранён. Проверьте ответы к посту.", error); }
+
+        return finished;
+    }
+
     public async Task<(Publication Publication, EditResult Result)> EditAsync(IPublisher publisher, Publication publication, string text, CancellationToken ct)
     {
         // Persist attempted edit before network I/O so a restart cannot conceal uncertainty.

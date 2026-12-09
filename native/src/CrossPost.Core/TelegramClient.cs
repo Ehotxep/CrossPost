@@ -5,7 +5,10 @@ using System.Text.RegularExpressions;
 
 namespace CrossPost.Core;
 
-public sealed class TelegramClient(HttpClient http, string token) : IPublisher
+public sealed record TelegramDestinationAccess(string Name, bool? CanSendText, bool? CanSendPhotos, bool? CanSendDocuments);
+
+public sealed class TelegramClient(HttpClient http, string token, int? topicId = null, bool sendPngOriginals = false,
+    bool spoilerNsfw = false) : IPublisher
 {
     private sealed class ApiFailure(string message, bool unknown) : Exception(message)
     { public bool Unknown { get; } = unknown; }
@@ -48,8 +51,57 @@ public sealed class TelegramClient(HttpClient http, string token) : IPublisher
         }
         catch (ApiFailure error) { throw new InvalidOperationException(error.Message); }
     }
-    private static (string Chat, long Id, string? Link) Message(JsonElement message)
+    public async Task<TelegramDestinationAccess> CheckDestinationAsync(string chat, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(chat)) throw new InvalidOperationException("Укажите адрес канала или группы Telegram.");
+        try
+        {
+            using var chatRequest = Form(("chat_id", chat));
+            var info = await CallAsync("getChat", chatRequest, ct);
+            var type = info.GetProperty("type").GetString();
+            if (type is not ("channel" or "group" or "supergroup"))
+                throw new InvalidOperationException("Проверка предназначена для каналов и групп Telegram.");
+            if (topicId.HasValue && !Allowed(info, "is_forum"))
+                throw new InvalidOperationException("У чата нет форума. Проверьте группу или очистите ID темы.");
+
+            using var botRequest = Form();
+            var bot = await CallAsync("getMe", botRequest, ct);
+            using var memberRequest = Form(("chat_id", info.GetProperty("id").GetInt64().ToString(CultureInfo.InvariantCulture)),
+                ("user_id", bot.GetProperty("id").GetInt64().ToString(CultureInfo.InvariantCulture)));
+            var member = await CallAsync("getChatMember", memberRequest, ct);
+            var name = info.TryGetProperty("title", out var title) ? title.GetString() ?? chat : chat;
+            TelegramDestinationAccess Uniform(bool? allowed) => new(name, allowed, allowed, allowed);
+            TelegramDestinationAccess Permissions(JsonElement source) => new(name, Allowed(source, "can_send_messages"),
+                Allowed(source, "can_send_photos"), Allowed(source, "can_send_documents"));
+            return member.GetProperty("status").GetString() switch
+            {
+                "creator" => Uniform(true),
+                "administrator" => Uniform(type != "channel" || Allowed(member, "can_post_messages")),
+                "member" when type != "channel" && info.TryGetProperty("permissions", out var permissions) =>
+                    Permissions(permissions),
+                "member" when type != "channel" => Uniform(null),
+                "restricted" when type != "channel" && Allowed(member, "is_member") => Permissions(member),
+                "member" or "restricted" or "left" or "kicked" => Uniform(false),
+                _ => Uniform(null)
+            };
+        }
+        catch (ApiFailure error)
+        {
+            throw new InvalidOperationException(error.Unknown ? "Telegram не подтвердил сведения о правах бота." : error.Message);
+        }
+        catch (Exception error) when (error is KeyNotFoundException or FormatException)
+        { throw new InvalidOperationException("Telegram вернул неполные сведения о правах бота."); }
+    }
+
+    private static bool Allowed(JsonElement source, string property) =>
+        source.ValueKind == JsonValueKind.Object && source.TryGetProperty(property, out var value) &&
+        value.ValueKind == JsonValueKind.True;
+
+    private (string Chat, long Id, string? Link) Message(JsonElement message)
+    {
+        if (topicId is { } expected && (!message.TryGetProperty("message_thread_id", out var topic)
+            || topic.ValueKind != JsonValueKind.Number || !topic.TryGetInt32(out var actual) || actual != expected))
+            throw new ApiFailure("Telegram не подтвердил отправку в выбранную тему. Проверьте группу перед повтором.", true);
         var id = message.GetProperty("message_id").GetInt64();
         var chat = message.GetProperty("chat");
         var chatId = chat.GetProperty("id").GetInt64().ToString(CultureInfo.InvariantCulture);
@@ -63,15 +115,19 @@ public sealed class TelegramClient(HttpClient http, string token) : IPublisher
     {
         draft = draft.ForPlatform("telegram"); draft.Validate();
         if (string.IsNullOrWhiteSpace(chat)) throw new InvalidOperationException("Укажите канал Telegram.");
+        if (topicId is <= 0) throw new InvalidOperationException("Для темы Telegram укажите положительный числовой ID.");
         BotId(token);
         ct.ThrowIfCancellationRequested();
+        var thread = topicId?.ToString(CultureInfo.InvariantCulture);
         var images = draft.Images;
+        var spoiler = spoilerNsfw && draft.ContentLabel is ("erotic" or "explicit");
         var confirmed = new Delivery(DeliveryState.Sending, chat);
         try
         {
-            if (images.Length == 0 || draft.PlainText.Length > 1024)
+            if (images.Length == 0 || draft.PlainText.Length > PublishLimits.TelegramCaption)
             {
-                using var body = Form(("chat_id", chat), ("text", draft.Html), ("parse_mode", "HTML"));
+                (string Key, string Value)[] fields = [("chat_id", chat), ("text", draft.Html), ("parse_mode", "HTML")];
+                using var body = Form(thread is null ? fields : [.. fields, ("message_thread_id", thread)]);
                 var message = Message(await CallAsync("sendMessage", body, ct));
                 confirmed = new(images.Length == 0 ? DeliveryState.Sent : DeliveryState.Sending,
                     message.Chat, message.Id, Kind: "text", Link: message.Link);
@@ -82,6 +138,7 @@ public sealed class TelegramClient(HttpClient http, string token) : IPublisher
             ct.ThrowIfCancellationRequested();
             using var photo = new MultipartFormDataContent();
             photo.Add(new StringContent(confirmed.ChatId), "chat_id");
+            if (thread is not null) photo.Add(new StringContent(thread), "message_thread_id");
             var separateText = confirmed.EditMessageId.HasValue;
             for (var index = 0; index < images.Length; index++)
             {
@@ -91,6 +148,7 @@ public sealed class TelegramClient(HttpClient http, string token) : IPublisher
             }
             if (images.Length == 1)
             {
+                if (spoiler) photo.Add(new StringContent("true"), "has_spoiler");
                 if (!separateText)
                 {
                     photo.Add(new StringContent(draft.Html), "caption");
@@ -101,8 +159,9 @@ public sealed class TelegramClient(HttpClient http, string token) : IPublisher
             {
                 var media = images.Select((_, index) =>
                 {
-                    var item = new Dictionary<string, string>
+                    var item = new Dictionary<string, object>
                     { ["type"] = "photo", ["media"] = "attach://photo" + index };
+                    if (spoiler) item["has_spoiler"] = true;
                     if (index == 0 && !separateText)
                     { item["caption"] = draft.Html; item["parse_mode"] = "HTML"; }
                     return item;
@@ -119,9 +178,17 @@ public sealed class TelegramClient(HttpClient http, string token) : IPublisher
             if (posted.Length != images.Length || posted.Select(p => p.Id).Distinct().Count() != posted.Length
                 || posted.Any(p => p.Chat != posted[0].Chat))
                 throw new ApiFailure("Telegram вернул неполное подтверждение альбома. Проверьте канал перед повтором.", true);
-            confirmed = confirmed with { State = DeliveryState.Sent };
+            var originals = sendPngOriginals ? images.Where(Draft.IsPng).ToArray() : [];
+            if (originals.Length == 0)
+            {
+                confirmed = confirmed with { State = DeliveryState.Sent };
+                if (checkpoint is not null) await checkpoint(confirmed);
+                return confirmed;
+            }
+
+            confirmed = confirmed with { TelegramOriginals = new(TelegramOriginalsState.Pending, originals.Length, []) };
             if (checkpoint is not null) await checkpoint(confirmed);
-            return confirmed;
+            return await SendOriginalsAsync(confirmed, originals, thread, ct);
         }
         catch (ApiFailure error)
         {
@@ -142,6 +209,54 @@ public sealed class TelegramClient(HttpClient http, string token) : IPublisher
         {
             return confirmed with { State = confirmed.EditMessageId.HasValue ? DeliveryState.Partial : DeliveryState.Refused,
                 Error = "Не удалось прочитать изображение." };
+        }
+    }
+    internal Task<Delivery> ResendOriginalsAsync(Delivery post, string[] files, CancellationToken ct) =>
+        SendOriginalsAsync(post, files, topicId?.ToString(CultureInfo.InvariantCulture), ct);
+
+    private async Task<Delivery> SendOriginalsAsync(Delivery post, string[] files, string? thread, CancellationToken ct)
+    {
+        var originals = post.TelegramOriginals!;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            using var body = new MultipartFormDataContent();
+            body.Add(new StringContent(post.ChatId), "chat_id");
+            body.Add(new StringContent(JsonSerializer.Serialize(new { message_id = post.MediaMessageId, allow_sending_without_reply = false })), "reply_parameters");
+            body.Add(new StringContent("true"), "disable_notification");
+            if (thread is not null) body.Add(new StringContent(thread), "message_thread_id");
+            var album = files.Length > 1;
+            for (var index = 0; index < files.Length; index++)
+                body.Add(new StreamContent(File.OpenRead(files[index])), album ? $"file{index}" : "document", Path.GetFileName(files[index]));
+            if (album)
+            {
+                var media = files.Select((_, index) => new { type = "document", media = $"attach://file{index}" });
+                body.Add(new StringContent(JsonSerializer.Serialize(media)), "media");
+            }
+
+            var response = await CallAsync(album ? "sendMediaGroup" : "sendDocument", body, ct);
+            var sent = album ? response.EnumerateArray().Select(Message).ToArray() : [Message(response)];
+            var ids = sent.Where(message => message.Chat == post.ChatId && message.Id > 0)
+                .Select(message => message.Id).Distinct().ToArray();
+            originals = originals with { MessageIds = ids };
+            if (sent.Length != files.Length || ids.Length != files.Length)
+                throw new ApiFailure("Telegram вернул неполное подтверждение документов. Проверьте ответы к посту.", true);
+            return post with { State = DeliveryState.Sent, Error = "", TelegramOriginals = originals with { State = TelegramOriginalsState.Sent } };
+        }
+        catch (ApiFailure error)
+        {
+            return post with { State = DeliveryState.Partial,
+                TelegramOriginals = originals with { State = error.Unknown ? TelegramOriginalsState.Unknown : TelegramOriginalsState.Refused },
+                Error = "Пост опубликован. PNG: " + error.Message };
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            return post with { State = DeliveryState.Partial, TelegramOriginals = originals with { State = TelegramOriginalsState.Refused },
+                Error = "Пост опубликован. Отправка PNG отменена или не удалось прочитать файл." };
+        }
+        catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException)
+        {
+            return (post with { TelegramOriginals = originals }).Interrupted("Проверьте ответы к посту.");
         }
     }
     public async Task<EditResult> EditAsync(Publication publication, string text, CancellationToken ct)
@@ -165,7 +280,7 @@ public sealed class TelegramClient(HttpClient http, string token) : IPublisher
     }
 }
 
-public sealed class DemoTelegram : IPublisher
+public sealed class DemoTelegram(bool sendPngOriginals = false) : IPublisher
 {
     private static int _next = 100;
     public Task<string> CheckAsync(CancellationToken ct) => Task.FromResult("@CrossPostDemo");
@@ -174,12 +289,15 @@ public sealed class DemoTelegram : IPublisher
     {
         draft = draft.ForPlatform("telegram"); draft.Validate();
         await Task.Delay(600, ct);
-        var separateText = draft.Images.Length == 0 || draft.PlainText.Length > 1024;
+        var separateText = draft.Images.Length == 0 || draft.PlainText.Length > PublishLimits.TelegramCaption;
         var textId = separateText ? (long?)Interlocked.Increment(ref _next) : null;
         var ids = draft.Images.Select(_ => (long)Interlocked.Increment(ref _next)).ToArray();
         var editId = textId ?? ids[0];
+        var pngCount = sendPngOriginals ? draft.Images.Count(Draft.IsPng) : 0;
+        var originals = pngCount > 0 ? new TelegramOriginalsDelivery(TelegramOriginalsState.Sent, pngCount,
+            Enumerable.Range(0, pngCount).Select(_ => (long)Interlocked.Increment(ref _next)).ToArray()) : null;
         var delivery = new Delivery(DeliveryState.Sent, "demo-channel", editId,
-            ids.Length == 0 ? null : ids[0], separateText ? "text" : "caption", MediaMessageIds: ids);
+            ids.Length == 0 ? null : ids[0], separateText ? "text" : "caption", MediaMessageIds: ids, TelegramOriginals: originals);
         if (checkpoint is not null) await checkpoint(delivery);
         return delivery;
     }

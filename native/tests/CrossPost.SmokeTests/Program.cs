@@ -38,6 +38,9 @@ await Run("draft and history survive restart; interrupted send becomes unknown",
     }
     finally { Directory.Delete(folder, true); }
 });
+await DraftCollectionChecks.RunAsync(Run, Check);
+await PublicationTemplateChecks.RunAsync(Run, Check);
+await TranslationChecks.RunAsync(Run, Check);
 await Run("demo makes no network requests and supports edits", async () =>
 {
     var demo = new DemoTelegram(); var draft = new Draft("Demo", "Body");
@@ -53,12 +56,360 @@ await Run("text is HTML escaped and confirmed message ID is recorded", async () 
         Check(request.RequestUri!.AbsolutePath.EndsWith("/sendMessage"), "Wrong method");
         var body = WebUtility.UrlDecode(await request.Content!.ReadAsStringAsync(ct));
         Check(body.Contains("&lt;b&gt;") && body.Contains("parse_mode=HTML"), "Unescaped input");
+        Check(!body.Contains("message_thread_id"), "Existing channels gained a topic");
         return Message(42);
     });
     using var http = new HttpClient(handler);
     var delivery = await new TelegramClient(http, token).SendAsync("@test_channel", new Draft("<b>", "Body"), CancellationToken.None);
     Check(delivery.State == DeliveryState.Sent && delivery.EditMessageId == 42 && delivery.ChatId == "-100777", "Confirmation lost");
     Check(handler.Calls == 1, "Unexpected retry");
+});
+await Run("Telegram topic covers text, photo and album; a mismatched reply stops the send", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var images = await MakeImages(folder, 2);
+        object Posted(long id, int topic = 77) => new { message_id = id, message_thread_id = topic, chat = new { id = -100777L } };
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Expect(string method, object result) =>
+            async (request, ct) =>
+            {
+                Check(request.RequestUri!.AbsolutePath.EndsWith("/" + method), "Wrong Telegram method");
+                var content = request.Content!;
+                if (content is MultipartFormDataContent parts)
+                {
+                    var field = parts.Single(p => p.Headers.ContentDisposition?.Name?.Trim('"') == "message_thread_id");
+                    Check(await field.ReadAsStringAsync(ct) == "77", "Wrong multipart topic");
+                }
+                else Check((await content.ReadAsStringAsync(ct)).Split('&').Contains("message_thread_id=77"), "Missing text topic");
+                return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { ok = true, result })) };
+            };
+        var handler = new ScriptedHandler(
+            Expect("sendMessage", Posted(51)), Expect("sendPhoto", Posted(52)),
+            Expect("sendMessage", Posted(53)), Expect("sendMediaGroup", new[] { Posted(54), Posted(55) }),
+            Expect("sendMessage", Posted(56, 78)));
+        using var http = new HttpClient(handler);
+        var publisher = new TelegramClient(http, token, 77);
+        const string chat = "-100777";
+        var ct = CancellationToken.None;
+        Check((await publisher.SendAsync(chat, new Draft("Text"), ct)).State == DeliveryState.Sent, "Topic text not sent");
+        Check((await publisher.SendAsync(chat, new Draft("Photo", ImagePath: images[0]), ct)).State == DeliveryState.Sent, "Topic photo not sent");
+        var album = new Draft("", new string('a', 1100), images[0], [images[1]]);
+        var result = await publisher.SendAsync(chat, album, ct);
+        Check(result.State == DeliveryState.Sent && result.EditMessageId == 53 && result.AllMediaMessageIds.SequenceEqual([54L, 55L]),
+            "Topic album checkpoints lost");
+        Check((await publisher.SendAsync(chat, album, ct)).State == DeliveryState.Unknown, "Wrong topic accepted");
+        Check(handler.Calls == 5, "Media upload continued after topic mismatch");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("queued Telegram PNGs retain names and bytes, and reply after the durable photo checkpoint", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        var first = Path.Combine(folder, "original.png");
+        var jpeg = Path.Combine(folder, "preview.jpg");
+        var last = Path.Combine(folder, "second.PNG");
+        await File.WriteAllBytesAsync(first, [7, 8, 9]);
+        await File.WriteAllBytesAsync(jpeg, [1, 2]);
+        await File.WriteAllBytesAsync(last, [4, 5, 6]);
+        var now = DateTimeOffset.UtcNow;
+        var job = await new QueuePlanner(store).AddAsync(new Draft("Post", ImagePath: first, AdditionalImagePaths: [jpeg, last]),
+            new(false, "-100777", TelegramTopicId: 77, SendTelegramPngOriginals: true), "123", now);
+        File.Delete(first); File.Delete(last);
+
+        HttpResponseMessage Posted(params long[] ids) => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            {
+                ok = true, result = ids.Select(id => new { message_id = id, message_thread_id = 77, chat = new { id = -100777L } })
+            }))
+        };
+        var handler = new ScriptedHandler(
+            (_, _) => Task.FromResult(Posted(91, 92, 93)),
+            async (request, ct) =>
+            {
+                var saved = await new Store(folder).PublicationAsync(job.Id);
+                Check(saved?.Delivery.AllMediaMessageIds.SequenceEqual([91L, 92L, 93L]) == true &&
+                    saved.Delivery.TelegramOriginals?.State == TelegramOriginalsState.Pending, "Photo was not checkpointed before reply");
+                Check(request.RequestUri!.AbsolutePath.EndsWith("/sendMediaGroup"), "Originals should be grouped as documents");
+                var parts = ((MultipartFormDataContent)request.Content!).ToDictionary(part => part.Headers.ContentDisposition!.Name!.Trim('"'));
+                using var reply = JsonDocument.Parse(await parts["reply_parameters"].ReadAsStringAsync(ct));
+                Check(reply.RootElement.GetProperty("message_id").GetInt64() == 91 &&
+                    !reply.RootElement.GetProperty("allow_sending_without_reply").GetBoolean(), "PNG would not reply to the photo");
+                Check(await parts["message_thread_id"].ReadAsStringAsync(ct) == "77", "Reply left the forum topic");
+                using var media = JsonDocument.Parse(await parts["media"].ReadAsStringAsync(ct));
+                Check(media.RootElement.GetArrayLength() == 2 && media.RootElement.EnumerateArray().All(item =>
+                    item.GetProperty("type").GetString() == "document"), "PNG files were re-encoded as photos or included the JPEG");
+                Check(parts["file0"].Headers.ContentDisposition!.FileName!.Trim('"') == "original.png" &&
+                    parts["file1"].Headers.ContentDisposition!.FileName!.Trim('"') == "second.PNG", "PNG names changed");
+                Check((await parts["file0"].ReadAsByteArrayAsync(ct)).SequenceEqual(new byte[] { 7, 8, 9 }) &&
+                    (await parts["file1"].ReadAsByteArrayAsync(ct)).SequenceEqual(new byte[] { 4, 5, 6 }), "PNG bytes changed");
+                return Posted(94, 95);
+            });
+        using var http = new HttpClient(handler);
+        await new QueueRunner(store).RunNextAsync(now, queued =>
+            Task.FromResult<IPublisher>(new TelegramClient(http, token, queued.Options.TelegramTopicId, queued.Options.SendTelegramPngOriginals)),
+            CancellationToken.None);
+        var result = await store.PublicationAsync(job.Id);
+        Check(result?.Delivery.State == DeliveryState.Sent && result.Delivery.EditMessageId == 91 &&
+            result.Delivery.TelegramOriginals?.MessageIds.SequenceEqual([94L, 95L]) == true, "Originals changed the post's identity or lost their confirmation");
+        Check(handler.Calls == 2, "Unexpected duplicate Telegram send");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("a failed PNG reply preserves the published post and is never retried", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var image = Path.Combine(folder, "original.png"); await File.WriteAllTextAsync(image, "test");
+        foreach (var expected in new[] { TelegramOriginalsState.Refused, TelegramOriginalsState.Unknown })
+        {
+            var handler = new ScriptedHandler((_, _) => Task.FromResult(Message(61)), (request, _) =>
+            {
+                Check(request.RequestUri!.AbsolutePath.EndsWith("/sendDocument"), "Single PNG should be a document");
+                if (expected == TelegramOriginalsState.Unknown) throw new HttpRequestException("Response lost");
+                return Task.FromResult(Refused());
+            });
+            using var http = new HttpClient(handler);
+            var result = await new TelegramClient(http, token, sendPngOriginals: true)
+                .SendAsync("@test_channel", new Draft("Post", ImagePath: image), CancellationToken.None);
+            Check(result.State == DeliveryState.Partial && result.MediaMessageId == 61 &&
+                result.TelegramOriginals?.State == expected && handler.Calls == 2, "Failed reply lost the confirmed post or was retried");
+        }
+
+        var store = new Store(folder); await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var draft = new Draft("Post", ImagePath: image);
+        var options = new AppOptions(false, "-100777", SendTelegramPngOriginals: true);
+        var job = await new QueuePlanner(store).AddAsync(draft, options, "123", now);
+        Check((await store.ClaimDueAsync(now))?.Id == job.Id, "Recovery job was not claimed");
+        await store.SavePublicationAsync(new Publication(job.Id, now, draft, false, "123",
+            new(DeliveryState.Sending, "-100777", EditMessageId: 61, MediaMessageId: 61,
+                TelegramOriginals: new(TelegramOriginalsState.Pending, 1, [])), draft.PlainText, QueueId: job.Id));
+        var reopened = new Store(folder);
+        await reopened.RecoverQueueAsync();
+        var recovered = await reopened.PublicationAsync(job.Id);
+        Check(recovered?.Delivery.State == DeliveryState.Partial && recovered.Delivery.MediaMessageId == 61 &&
+            recovered.Delivery.TelegramOriginals?.State == TelegramOriginalsState.Unknown, "Interrupted reply lost the published post");
+        Check((await reopened.QueueAsync()).Single().State == QueueState.Partial &&
+            await reopened.ClaimDueAsync(now) is null, "Interrupted reply was requeued");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("history retries only PNG against the saved post and atomically records the result", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        var image = Path.Combine(folder, "original.png"); await File.WriteAllBytesAsync(image, [7, 8, 9]);
+        var now = DateTimeOffset.UtcNow;
+        var job = await new QueuePlanner(store).AddAsync(new Draft("Post", ImagePath: image), new(false, "@test_channel",
+            TelegramTopicId: 77, SendTelegramPngOriginals: true), "123", now);
+        HttpResponseMessage Posted(long id) => new(HttpStatusCode.OK)
+        {
+            Content = new StringContent(JsonSerializer.Serialize(new
+            { ok = true, result = new { message_id = id, message_thread_id = 77, chat = new { id = -100777L } } }))
+        };
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new ScriptedHandler(
+            (_, _) => Task.FromResult(Posted(61)),
+            (_, _) => Task.FromResult(Refused()),
+            async (request, ct) =>
+            {
+                Check(request.RequestUri!.AbsolutePath.EndsWith("/sendDocument"), "Resend attempted to create another post");
+                var parts = ((MultipartFormDataContent)request.Content!).ToDictionary(part => part.Headers.ContentDisposition!.Name!.Trim('"'));
+                Check(await parts["chat_id"].ReadAsStringAsync(ct) == "-100777" &&
+                    await parts["message_thread_id"].ReadAsStringAsync(ct) == "77", "Original chat or topic was lost");
+                using var reply = JsonDocument.Parse(await parts["reply_parameters"].ReadAsStringAsync(ct));
+                Check(reply.RootElement.GetProperty("message_id").GetInt64() == 61 &&
+                    !reply.RootElement.GetProperty("allow_sending_without_reply").GetBoolean(), "Wrong reply target");
+                entered.SetResult();
+                await release.Task.WaitAsync(ct);
+                return Posted(62);
+            });
+        using var http = new HttpClient(handler);
+        var workflow = new Workflow(store);
+        var ct = CancellationToken.None;
+        await new QueueRunner(store).RunNextAsync(now, _ => Task.FromResult<IPublisher>(
+            new TelegramClient(http, token, 77, sendPngOriginals: true)), ct);
+        var original = await store.PublicationAsync(job.Id);
+        Check(Workflow.CanResendTelegramOriginals(original), "Known refusal not eligible");
+        var wrongBotRejected = false;
+        try { await workflow.ResendTelegramOriginalsAsync(http, "456:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", job.Id, ct); }
+        catch (InvalidOperationException) { wrongBotRejected = true; }
+        Check(wrongBotRejected && handler.Calls == 2, "A different bot was allowed to resend");
+
+        var retry = workflow.ResendTelegramOriginalsAsync(http, token, job.Id, ct);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var checkpoint = await new Store(folder).PublicationAsync(job.Id);
+            Check(checkpoint?.Delivery.TelegramOriginals?.State == TelegramOriginalsState.Pending, "Retry was not checkpointed before I/O");
+            var duplicateRejected = false;
+            try { await new Workflow(new Store(folder)).ResendTelegramOriginalsAsync(http, token, job.Id, ct); }
+            catch (InvalidOperationException) { duplicateRejected = true; }
+            Check(duplicateRejected && handler.Calls == 3, "Concurrent retry sent a duplicate");
+        }
+        finally { release.SetResult(); }
+        var finished = await retry;
+        Check(finished.Delivery.State == DeliveryState.Sent && finished.Delivery.MediaMessageId == 61 &&
+            finished.Delivery.TelegramOriginals?.MessageIds.SequenceEqual([62L]) == true,
+            "Retry changed the original post or lost the document confirmation");
+        Check((await store.QueueAsync()).Single().State == QueueState.Completed &&
+            !Workflow.CanResendTelegramOriginals(await store.PublicationAsync(job.Id)), "Queue and history disagree after resend");
+        var steps = await new Store(folder).PublicationEventsAsync(job.Id);
+        Check(steps.Select(step => step.Message).SequenceEqual([
+            "Началась отправка.",
+            "Пост подтверждён. Начинается отправка PNG-оригиналов.",
+            "Пост опубликован. PNG не отправлены.",
+            "Началась досылка PNG к сохранённому посту.",
+            "Подтверждены PNG: 1 из 1."
+        ]), "Journal lost the failure or the successful retry");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("desktop restart leaves an interrupted PNG retry unresolved in history and queue", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        var image = Path.Combine(folder, "original.png"); await File.WriteAllTextAsync(image, "test");
+        var now = DateTimeOffset.UtcNow;
+        var job = await new QueuePlanner(store).AddAsync(new Draft("Post", ImagePath: image),
+            new(false, "-100777", SendTelegramPngOriginals: true), "123", now);
+        var claimed = await store.ClaimDueAsync(now);
+        Check(claimed?.Id == job.Id, "Test job was not claimed");
+        await store.SavePublicationAsync(new Publication(job.Id, now, job.Draft, false, "123",
+            new(DeliveryState.Partial, "-100777", EditMessageId: 61, MediaMessageId: 61,
+                TelegramOriginals: new(TelegramOriginalsState.Pending, 1, [])), job.Draft.PlainText,
+            QueueId: job.Id, Options: job.Options));
+        await store.FinishQueueAsync(claimed! with { State = QueueState.Partial, Error = "Earlier refusal" });
+
+        var reopened = new Store(folder); await reopened.InitializeAsync();
+        var result = await reopened.PublicationAsync(job.Id);
+        var queue = (await reopened.QueueAsync()).Single();
+        Check(result?.Delivery.TelegramOriginals?.State == TelegramOriginalsState.Unknown &&
+            result.Delivery.MediaMessageId == 61 && !Workflow.CanResendTelegramOriginals(result), "Interrupted retry is unsafe to repeat");
+        Check(queue.State == QueueState.Partial && queue.Error == result!.Delivery.Error &&
+            await reopened.ClaimDueAsync(now) is null, "Interrupted retry left stale queue information or was requeued");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("journal paginates recent sends, filters failures and does not invent old events", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var draft = new Draft("secret post content");
+        for (var i = 0; i <= Store.PublicationJournalPageSize; i++)
+            await store.SavePublicationAsync(new Publication(Guid.NewGuid(), now.AddSeconds(i), draft, true,
+                "demo", new(i == 0 ? DeliveryState.Unknown : DeliveryState.Sent, "demo", Error: "private diagnostic"),
+                draft.PlainText));
+        var first = await store.PublicationJournalAsync(false);
+        var last = await store.PublicationJournalAsync(false, Store.PublicationJournalPageSize);
+        var problems = await store.PublicationJournalAsync(true);
+        Check(first.HasMore && first.Items.Length == Store.PublicationJournalPageSize &&
+            !last.HasMore && last.Items.Single().Id == problems.Items.Single().Id, "Journal pagination or issue filter failed");
+
+        var old = last.Items.Single();
+        var events = await store.PublicationEventsAsync(old.Id);
+        Check(events.Count == 1 && events.All(item => !item.Message.Contains("private") && !item.Message.Contains("secret")),
+            "Raw post data leaked into journal events");
+        using (var database = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder
+            { DataSource = Path.Combine(folder, "prototype.db"), Pooling = false }.ToString()))
+        {
+            await database.OpenAsync();
+            using var delete = database.CreateCommand();
+            delete.CommandText = "DELETE FROM publication_events WHERE publication_id=$id";
+            delete.Parameters.AddWithValue("$id", old.Id.ToString());
+            await delete.ExecuteNonQueryAsync();
+        }
+        await store.SavePublicationAsync(old with { Revision = old.Revision + 1, EditState = "Изменено" });
+        Check((await store.PublicationEventsAsync(old.Id)).Count == 0 && (await store.PublicationJournalAsync(true)).Items.Length == 1,
+            "An old record disappeared or acquired an invented delivery event");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("Telegram spoilers follow the saved rating in photos and every album item", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var images = await MakeImages(folder, 2);
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Photo(bool expected) =>
+            async (request, ct) =>
+            {
+                var media = (MultipartFormDataContent)request.Content!;
+                var field = media.SingleOrDefault(part => part.Headers.ContentDisposition?.Name?.Trim('"') == "has_spoiler");
+                Check(expected ? field is not null && await field.ReadAsStringAsync(ct) == "true" : field is null,
+                    "Wrong spoiler value for single photo");
+                return Message(65);
+            };
+        var handler = new ScriptedHandler(
+            Photo(true),
+            async (request, ct) =>
+            {
+                var media = ((MultipartFormDataContent)request.Content!).Single(part => part.Headers.ContentDisposition?.Name?.Trim('"') == "media");
+                using var album = JsonDocument.Parse(await media.ReadAsStringAsync(ct));
+                Check(album.RootElement.EnumerateArray().All(item => item.GetProperty("has_spoiler").GetBoolean()),
+                    "Album must include a JSON boolean spoiler for every photo");
+                return Album(66, 67);
+            },
+            Photo(false), Photo(false));
+        using var http = new HttpClient(handler);
+        var ct = CancellationToken.None;
+        var tg = new TelegramClient(http, token, spoilerNsfw: true);
+        var draft = new Draft("Art", ImagePath: images[0], ContentLabel: "erotic");
+        foreach (var (client, post) in new[]
+        {
+            (tg, draft),
+            (tg, draft with { AdditionalImagePaths = [images[1]], ContentLabel = "explicit" }),
+            (tg, draft with { ContentLabel = "sfw" }),
+            (new TelegramClient(http, token), draft with { ContentLabel = "explicit" })
+        })
+            Check((await client.SendAsync("@test_channel", post, ct)).State == DeliveryState.Sent, "Telegram fixture did not confirm send");
+        Check(handler.Calls == 4, "Unexpected number of requests");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("Telegram access check reads permissions without creating a post", async () =>
+{
+    Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> Reply(string method, object result, string? fields = null) =>
+        async (request, ct) =>
+        {
+            Check(request.RequestUri!.AbsolutePath.EndsWith("/" + method), "Access check used a write method");
+            if (fields is not null) Check((await request.Content!.ReadAsStringAsync(ct)).Contains(fields), "Wrong chat or bot identity");
+            return new(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(new { ok = true, result })) };
+        };
+    var forum = new { id = -100777L, type = "supergroup", is_forum = true, title = "Forum" };
+    var channel = new { id = -100888L, type = "channel", title = "Channel" };
+    var handler = new ScriptedHandler(
+        Reply("getChat", forum), Reply("getMe", new { id = 123L }),
+        Reply("getChatMember", new { status = "restricted", is_member = true, can_send_messages = true, can_send_photos = false, can_send_documents = true },
+            "chat_id=-100777&user_id=123"),
+        Reply("getChat", channel), Reply("getMe", new { id = 123L }),
+        Reply("getChatMember", new { status = "administrator", can_post_messages = false }),
+        Reply("getChat", channel));
+    using var http = new HttpClient(handler);
+    var topic = new TelegramClient(http, token, topicId: 17);
+    var ct = CancellationToken.None;
+    var limited = await topic.CheckDestinationAsync("@art_forum", ct);
+    Check(limited is { Name: "Forum", CanSendText: true, CanSendPhotos: false, CanSendDocuments: true }, "Forum permissions were overstated");
+    var denied = await new TelegramClient(http, token).CheckDestinationAsync("@art_channel", ct);
+    Check(denied is { CanSendText: false, CanSendPhotos: false, CanSendDocuments: false }, "Channel admin without send rights was accepted");
+    var rejected = false;
+    try { await topic.CheckDestinationAsync("@art_channel", ct); }
+    catch (InvalidOperationException error) when (error.Message.Contains("нет форума")) { rejected = true; }
+    Check(rejected && handler.Calls == 7, "Topic on a non-forum chat was accepted or probed further");
 });
 await Run("long photo caption retains separate editable text ID", async () =>
 {

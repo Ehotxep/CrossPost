@@ -10,17 +10,23 @@ public partial class MainWindow
     private bool _settingTexts;
     private string _variantPlatform = "telegram";
     private string SelectedTextLanguage => MainLanguageBoth?.IsChecked == true ? "both" : MainLanguageEnglish?.IsChecked == true ? "en" : "ru";
-    private async Task InitializeTextsAsync(Draft draft)
+    private async Task InitializeTextsAsync(Draft draft) => LoadDraftTexts(draft, await ConfiguredTextPlatformsAsync());
+    private async Task<string[]> ConfiguredTextPlatformsAsync() =>
+        await _store.ReadDocumentAsync<string[]>("custom-text-platforms") ?? [];
+
+    private void LoadDraftTexts(Draft draft, string[] configuredPlatforms)
     {
         _settingTexts = true;
         try
         {
+            AddSignature.IsChecked = draft.IncludeSignature;
+            LoadDraftHashtags(draft.Hashtags);
             EnglishTitleInput.Text = draft.EnglishTitle; EnglishBodyInput.Text = draft.EnglishText;
             MainLanguageRu.IsChecked = draft.Language == "ru"; MainLanguageBoth.IsChecked = draft.Language == "both"; MainLanguageEnglish.IsChecked = draft.Language == "en";
             EnglishEditor.IsExpanded = true;
             _platformTexts.Clear(); foreach (var pair in draft.PlatformTexts ?? []) _platformTexts[pair.Key] = pair.Value;
             // Restore availability from the draft too, so saved custom text is never silently discarded.
-            _customTextPlatforms = (await _store.ReadDocumentAsync<string[]>("custom-text-platforms") ?? []).ToHashSet();
+            _customTextPlatforms = configuredPlatforms.ToHashSet();
             foreach (var pair in _platformTexts.Where(pair => pair.Value.Enabled)) _customTextPlatforms.Add(pair.Key);
             CustomTelegram.IsChecked = _customTextPlatforms.Contains("telegram"); CustomDiscord.IsChecked = _customTextPlatforms.Contains("discord"); CustomBluesky.IsChecked = _customTextPlatforms.Contains("bluesky");
         }
@@ -90,12 +96,5 @@ public partial class MainWindow
         await _store.SaveDocumentAsync("custom-text-platforms", _customTextPlatforms.ToArray());
         LoadPlatformTextEditor(); await SaveDraftAsync(); UpdatePreview(); RenderTargetSummary();
         StatusLabel.Text = "Отдельные тексты настроены. Уже созданные задания очереди не меняются.";
-    }
-    private void ClearDraftTexts()
-    {
-        _settingTexts = true;
-        try { EnglishTitleInput.Clear(); EnglishBodyInput.Clear(); MainLanguageRu.IsChecked = true; _platformTexts.Clear(); EnglishEditor.IsExpanded = true; }
-        finally { _settingTexts = false; }
-        LoadPlatformTextEditor();
     }
 }

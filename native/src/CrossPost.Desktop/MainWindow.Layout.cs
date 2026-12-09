@@ -28,8 +28,8 @@ public partial class MainWindow
     }
     private void SelectSettingsCategory(string category)
     {
-        var pages = new[] { ("general",SettingsGeneralPanel,SettingsGeneralNav), ("texts",SettingsTextsPanel,SettingsTextsNav), ("migration",SettingsMigrationPanel,SettingsMigrationNav), ("destinations",SettingsDestinationsPanel,SettingsDestinationsNav),
-            ("telegram",SettingsTelegramPanel,SettingsTelegramNav), ("discord",SettingsDiscordPanel,SettingsDiscordNav), ("bluesky",SettingsBlueskyPanel,SettingsBlueskyNav) };
+        var pages = new[] { ("general",SettingsGeneralPanel,SettingsGeneralNav), ("texts",SettingsTextsPanel,SettingsTextsNav), ("translation",SettingsTranslationPanel,SettingsTranslationNav), ("migration",SettingsMigrationPanel,SettingsMigrationNav), ("destinations",SettingsDestinationsPanel,SettingsDestinationsNav),
+            ("journal",SettingsJournalPanel,SettingsJournalNav), ("signatures",SettingsSignaturesPanel,SettingsSignaturesNav), ("hashtags",SettingsHashtagsPanel,SettingsHashtagsNav), ("telegram",SettingsTelegramPanel,SettingsTelegramNav), ("discord",SettingsDiscordPanel,SettingsDiscordNav), ("bluesky",SettingsBlueskyPanel,SettingsBlueskyNav) };
         foreach (var (key,panel,button) in pages)
         {
             panel.Visibility = category==key ? Visibility.Visible : Visibility.Collapsed;
@@ -37,8 +37,12 @@ public partial class MainWindow
         }
         SettingsContentScroll.ScrollToTop();
     }
-    private void ShowSettingsCategory(object sender,RoutedEventArgs e)
-    { if (sender is Button { Tag: string category }) SelectSettingsCategory(category); }
+    private async void ShowSettingsCategory(object sender,RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string category }) return;
+        SelectSettingsCategory(category);
+        if (category == "journal") await Guard(() => LoadPublicationJournalAsync(0));
+    }
     private void ShowTextSettings(object sender,RoutedEventArgs e)
     { SelectSettingsCategory("texts"); SwitchView(SettingsView); }
     private void RefreshWorkerBadge()

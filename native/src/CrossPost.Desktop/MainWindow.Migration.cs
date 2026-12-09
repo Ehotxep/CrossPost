@@ -79,7 +79,16 @@ public partial class MainWindow
             MigrationChannels.ItemsSource = settings.Channels; MigrationWebhooks.ItemsSource = settings.DiscordDestinations;
             MigrationChannels.SelectedIndex = settings.Channels.Length == 1 ? 0 : -1;
             MigrationWebhooks.SelectedIndex = settings.DiscordDestinations.Length == 1 ? 0 : -1;
-            MigrationTelegram.IsChecked = MigrationDiscord.IsChecked = MigrationBluesky.IsChecked = false;
+            if (settings.Channels.Length > 0 || settings.TelegramTopics.Length > 0)
+                MigrationSummary.Text += $"\nTelegram: каналов {settings.Channels.Length}, тем {settings.TelegramTopics.Length}.";
+            if (settings.TelegramNotes.Length > 0) MigrationSummary.Text += "\n" + string.Join("\n", settings.TelegramNotes);
+            if (settings.DiscordDestinations.Length > 0)
+                MigrationSummary.Text += $"\nDiscord: webhook для переноса — {settings.DiscordDestinations.Length}.";
+            MigrationSignatures.IsEnabled = settings.Signatures.Count > 0;
+            MigrationHashtags.IsEnabled = settings.Hashtags is not null;
+            if (settings.UnsupportedDiscordWebhooks > 0)
+                MigrationSummary.Text += $"\nСсылок Discord, которые не удалось распознать: {settings.UnsupportedDiscordWebhooks}. Они сохранены в защищённой копии.";
+            MigrationTelegram.IsChecked = MigrationDiscord.IsChecked = MigrationBluesky.IsChecked = MigrationSignatures.IsChecked = MigrationHashtags.IsChecked = false;
         }
         catch (Exception error) when (error is IOException or CryptographicException or System.Text.Json.JsonException)
         { MigrationSummary.Text += "\nКопия недоступна для чтения. Настройки не изменены; выберите исходную папку и повторите перенос."; }
@@ -88,65 +97,91 @@ public partial class MainWindow
     private async Task ApplyMigrationSettingsAsync(CancellationToken ct)
     {
         if (_migration is null) throw new InvalidOperationException("Сначала создайте копию Python-профиля.");
-        if (!(MigrationTelegram.IsChecked == true || MigrationDiscord.IsChecked == true || MigrationBluesky.IsChecked == true))
-            throw new InvalidOperationException("Выберите площадки для переноса.");
-        if (WorkerProcess.IsRunning || (await _store.QueueAsync()).Any(j => j.State is QueueState.Pending or QueueState.Running or QueueState.Paused))
+        var connections = MigrationTelegram.IsChecked == true || MigrationDiscord.IsChecked == true || MigrationBluesky.IsChecked == true;
+        if (!connections && MigrationSignatures.IsChecked != true && MigrationHashtags.IsChecked != true)
+            throw new InvalidOperationException("Выберите подключения, подписи или хэштеги для переноса.");
+        if (connections && (WorkerProcess.IsRunning || (await _store.QueueAsync()).Any(j => j.State is QueueState.Pending or QueueState.Running or QueueState.Paused)))
             throw new InvalidOperationException("Перед заменой подключений остановите нативную очередь и завершите или отмените её незавершённые задания.");
         using var archive = await EncryptedProfileArchive.OpenAsync(_migration.Archive, UnwrapMigrationKey, ct);
         var settings = await PythonProfile.SettingsAsync(archive, ct);
         var documents = new Dictionary<string, object>(); var secrets = new Dictionary<string, string>();
         var replace = MigrationReplace.IsChecked == true;
+        var destinations = _destinations;
         if (MigrationTelegram.IsChecked == true)
         {
-            if (MigrationChannels.SelectedItem is not MigrationDestination channel) throw new InvalidOperationException("Выберите канал Telegram.");
-            if (!replace && (_options.Chat.Length > 0 || SecretVault.Exists("telegram"))) throw new InvalidOperationException("Telegram уже настроен. Для замены установите флажок разрешения.");
-            _ = TelegramClient.BotId(settings.TelegramToken);
-            documents["options"] = settings.Telegram with { Chat = channel.Id, RatingRule = channel.RatingRule }; secrets["telegram"] = settings.TelegramToken;
+            if (!replace && (_options.Chat.Length > 0 || SecretVault.Exists("telegram")))
+                throw new InvalidOperationException("Telegram уже настроен. Для замены установите флажок разрешения.");
+            var (primary, additional) = PythonProfile.PlanTelegramMigration(settings,
+                MigrationChannels.SelectedItem as MigrationDestination, destinations);
+            documents["options"] = primary;
+            destinations = additional;
+            secrets["telegram"] = settings.TelegramToken;
         }
         if (MigrationDiscord.IsChecked == true)
         {
-            if (MigrationWebhooks.SelectedItem is not MigrationDestination selected || !int.TryParse(selected.Id, out var index)) throw new InvalidOperationException("Выберите webhook Discord.");
-            if (!replace && (_discord.WebhookId.Length > 0 || SecretVault.Exists("discord"))) throw new InvalidOperationException("Discord уже настроен. Для замены установите флажок разрешения.");
-            var secret = settings.Webhooks[index]; var endpoint = DiscordEndpoint.Parse(secret);
-            documents["discord-options"] = settings.Discord with { WebhookId = endpoint.Id, Name = selected.Name, RatingRule = selected.RatingRule }; secrets["discord"] = secret;
+            if (!replace && (_discord.WebhookId.Length > 0 || SecretVault.Exists("discord")))
+                throw new InvalidOperationException("Discord уже настроен. Для замены установите флажок разрешения.");
+            var (primary, additional, webhooks) = PythonProfile.PlanDiscordMigration(settings,
+                MigrationWebhooks.SelectedItem as MigrationDestination, destinations);
+            documents["discord-options"] = primary;
+            destinations = additional;
+            foreach (var (key, url) in webhooks) secrets[key] = url;
         }
+        if (!ReferenceEquals(destinations, _destinations)) documents["destinations"] = destinations;
         if (MigrationBluesky.IsChecked == true)
         {
             if (!replace && (_bluesky.Handle.Length > 0 || SecretVault.Exists("bluesky"))) throw new InvalidOperationException("Bluesky уже настроен. Для замены установите флажок разрешения.");
             documents["bluesky-options"] = settings.Bluesky; secrets["bluesky"] = "";
         }
+        if (MigrationSignatures.IsChecked == true)
+        {
+            var signatures = new Dictionary<string, PublicationSignature>(_publicationSignatures);
+            foreach (var (platform, signature) in settings.Signatures) signatures[platform] = signature;
+            documents["publication-signatures"] = signatures;
+        }
+
+        if (MigrationHashtags.IsChecked == true && settings.Hashtags is { } hashtags)
+            documents["publication-hashtags"] = hashtags;
+
         ct.ThrowIfCancellationRequested();
         MainContent.IsEnabled = false;
         await _store.BackupAsync("before-python-settings");
+        if (connections)
+        {
+            // Do not retain previously selected targets after the credentials have changed.
+            documents["publish-targets"] = Array.Empty<string>();
+            documents["selected-destinations"] = Array.Empty<string>();
+        }
         await MigrationSettingsCommit.ApplyAsync(_store, documents, secrets);
-        _options = await _store.ReadDocumentAsync<AppOptions>("options") ?? new();
-        PrimaryTelegramRating.SelectedIndex = RatingIndex(_options.RatingRule);
-        DemoInput.IsChecked = _options.Demo; ChatInput.Text = _options.Chat; TokenInput.Password = SecretVault.Load();
-        await InitializeDiscordAsync(); await InitializeBlueskyAsync(CurrentDraft);
-        TargetTelegram.IsChecked = TargetDiscord.IsChecked = TargetBluesky.IsChecked = false;
-        _extraSelected.Clear(); RefreshDestinations();
+        if (connections)
+        {
+            _options = await _store.ReadDocumentAsync<AppOptions>("options") ?? new();
+            await InitializeDestinationsAsync();
+            DemoInput.IsChecked = _options.Demo; ChatInput.Text = _options.Chat;
+            PrimaryTelegramSpoiler.IsChecked = _options.Spoiler;
+            PrimaryTelegramPngOriginals.IsChecked = _options.SendTelegramPngOriginals; TokenInput.Password = SecretVault.Load();
+            await InitializeDiscordAsync(); await InitializeBlueskyAsync(CurrentDraft);
+            TargetTelegram.IsChecked = TargetDiscord.IsChecked = TargetBluesky.IsChecked = false;
+            _extraSelected.Clear(); RefreshDestinations();
+        }
+        if (MigrationSignatures.IsChecked == true) await InitializeSignaturesAsync();
+        if (MigrationHashtags.IsChecked == true) await InitializeHashtagsAsync();
         ApplyMode(); UpdatePreview();
+        MigrationSignatures.IsChecked = MigrationHashtags.IsChecked = false;
         MigrationReplace.IsChecked = false;
-        StatusLabel.Text = "Выбранные настройки перенесены в деморежиме. Проверьте подключения в настройках площадок перед реальной отправкой.";
+        StatusLabel.Text = connections
+            ? "Выбранные подключения перенесены в деморежиме. Проверьте их перед реальной отправкой."
+            : "Настройки текста перенесены. Уже запланированные публикации сохраняют прежний текст.";
     }
     private async void OpenMigrationDraft(object sender, RoutedEventArgs e)
     {
         if (_busy || MigrationItems.SelectedItem is not MigrationItem item) return;
-        var explanation = string.Join("\n\n", item.Warnings) + "\n\nТекущий черновик будет заменён. Открыть выбранную запись?";
+        var explanation = string.Join("\n\n", item.Warnings.Append("Открыть выбранную запись? Текущий черновик будет сохранён."));
         if (MessageBox.Show(this, explanation, "Проверка перенесённого черновика", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         await RunOperation(async _ =>
         {
-            MainContent.IsEnabled = false; _draftTimer.Stop(); _loaded = false;
-            try
-            {
-                var draft = item.Draft; TitleInput.Text = draft.Title; BodyInput.Text = draft.Text;
-                _images.Clear(); _images.AddRange(draft.Images); _alts.Clear(); _alts.AddRange(Enumerable.Range(0, draft.Images.Length).Select(draft.AltFor));
-                RefreshImages(); await InitializeBlueskyAsync(draft); await InitializeTextsAsync(draft);
-                TargetTelegram.IsChecked = TargetDiscord.IsChecked = TargetBluesky.IsChecked = false;
-        _extraSelected.Clear(); RefreshDestinations();
-            }
-            finally { _loaded = true; }
-            await SaveDraftAsync(); ApplyMode(); UpdatePreview(); SwitchView(ComposeView);
+            MainContent.IsEnabled = false;
+            await ChangeEditorDraftAsync(new(item.Draft, [], []));
             StatusLabel.Text = "Черновик открыт для проверки. Выберите площадки и проверьте предпросмотр.";
         });
     }

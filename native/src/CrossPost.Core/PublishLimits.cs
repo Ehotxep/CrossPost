@@ -3,6 +3,7 @@ namespace CrossPost.Core;
 public static class PublishLimits
 {
     public const int TelegramText = 4096;
+    internal const int TelegramCaption = 1024;
     public const int DiscordText = 2000;
     public const long TelegramImage = 10L * 1024 * 1024;
     public const long DiscordImage = 20L * 1024 * 1024;

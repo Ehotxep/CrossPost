@@ -17,6 +17,112 @@ internal static class TextChecks
             Check(both.ForPlatform("telegram").SameContent(both) && both.PlatformTexts is null, "Resolving twice duplicates text");
             return Task.CompletedTask;
         });
+        await run("signatures respect platform, language and rating, and stay fixed in queued text", async () =>
+        {
+            var settings = new Dictionary<string, PublicationSignature>
+            {
+                ["telegram"] = new(Safe: "Подпись", Mature: "Тег 18+", EnglishSafe: "English signature"),
+                ["discord"] = new(Safe: "Discord signature", Mature: "Discord 18+"),
+                ["bluesky"] = new(false, Safe: "Disabled")
+            };
+            var source = Source() with { Signatures = settings };
+            var bilingual = (source with { Language = "both" }).ForPlatform("telegram");
+            Check(bilingual.PlainText.EndsWith("English description\n\nПодпись") &&
+                bilingual.ForPlatform("telegram").PlainText == bilingual.PlainText, "Bilingual suffix duplicated or was misplaced");
+            Check((source with { Language = "en" }).ForPlatform("telegram").PlainText.EndsWith("English signature") &&
+                (source with { Language = "en", ContentLabel = "erotic" }).ForPlatform("telegram").PlainText.EndsWith("English description"),
+                "English signature ignored its 18+ variant");
+            Check((source with { Language = "en", ContentLabel = "explicit" }).ForPlatform("discord").PlainText.EndsWith("Discord 18+") &&
+                !(source with { IncludeSignature = false }).ForPlatform("telegram").PlainText.Contains("Подпись") &&
+                !source.ForPlatform("bluesky").PlainText.Contains("Disabled"), "Fallback or opt-out failed");
+            Check(new Draft(Signatures: settings).ForPlatform("telegram").PlainText.Length == 0,
+                "Signature created an otherwise empty post");
+            var folder = Path.Combine(Path.GetTempPath(), "crosspost-signature-" + Guid.NewGuid());
+            try
+            {
+                var store = new Store(folder); await store.InitializeAsync();
+                var job = await new QueuePlanner(store).AddAsync(source, new(), "demo", DateTimeOffset.UtcNow);
+                settings["telegram"] = new(Safe: "Changed");
+                var saved = (await new Store(folder).QueueAsync()).Single();
+                Check(saved.Id == job.Id && saved.Draft.Signatures is null &&
+                    saved.Draft.ForPlatform("telegram").PlainText.EndsWith("Подпись"), "Queue rerendered a saved signature");
+
+                var longPost = new Draft(Text: new string('x', 4094), Signatures: settings);
+                var rejected = false;
+                try { longPost.Validate("telegram"); }
+                catch (InvalidOperationException) { rejected = true; }
+                Check(rejected, "Signature bypassed destination text limit");
+            }
+            finally { Directory.Delete(folder, true); }
+        });
+        await run("hashtags follow platform and rating, deduplicate, and preserve the queued text", async () =>
+        {
+            var source = new Draft("Art #Fox", "Пример #Лиса\nhttps://example.invalid/#from_url", ContentLabel: "erotic",
+                Signatures: new() { ["telegram"] = new(Mature: "Подпись #studio") },
+                HashtagSettings: new(AtEnd: true, Constant: "#FOX, #лиса; #studio, #from_url #NEW #new",
+                    Safe: "sfw", Erotic: "nsfw", Explicit: "explicit", Discord: false));
+            var composed = source.ForPlatform("telegram");
+            Check(composed.Text.EndsWith("#nsfw #from_url #new\n\nПодпись #studio") &&
+                !composed.Text.Contains("#fox") && !composed.Text.Contains("#лиса"),
+                "Duplicate or wrong-rating tags were appended, or a URL fragment suppressed a tag");
+            Check(source.ForPlatform("discord").Text == source.Text, "Disabled platform got hashtags");
+            Check((source with { Hashtags = "" }).ForPlatform("telegram").Text == source.Text + "\n\nПодпись #studio",
+                "Explicit empty list did not suppress generated tags");
+            var manual = source with { Hashtags = "#ТЕСТ, round-trip, #тест", HashtagSettings = new(AtEnd: false, Constant: "unused") };
+            Check(manual.ForPlatform("telegram").Text.StartsWith("#тест #round_trip\n") &&
+                !manual.ForPlatform("telegram").Text.Contains("unused"), "Manual tags did not replace the defaults");
+            Check(BlueskyText.Build(manual.ForPlatform("bluesky").PlainText).Facets.Length == 5,
+                "Rendered Unicode hashtags did not become Bluesky facets");
+            var tooLong = new Draft("Art", Hashtags: new string('я', 65));
+            var rejected = false;
+            try { tooLong.Validate("bluesky"); } catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "Tag beyond Bluesky's limit was silently sent as plain text");
+
+            var folder = Path.Combine(Path.GetTempPath(), "crosspost-tags-" + Guid.NewGuid());
+            try
+            {
+                var store = new Store(folder); await store.InitializeAsync();
+                await new QueuePlanner(store).AddAsync(source, new(), "demo", DateTimeOffset.UtcNow);
+                var saved = (await new Store(folder).QueueAsync()).Single();
+                Check(saved.Draft.Hashtags is null && saved.Draft.HashtagSettings is null &&
+                    saved.Draft.ForPlatform("telegram").PlainText == composed.PlainText, "Queue reapplied or lost hashtags");
+                Check(new Draft(Hashtags: "tag").ForPlatform("telegram").PlainText.Length == 0, "Tags produced an empty post");
+            }
+            finally { Directory.Delete(folder, true); }
+        });
+        await run("preflight shows exact destination text and validation without changing the draft", async () =>
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "crosspost-preview-" + Guid.NewGuid());
+            Directory.CreateDirectory(folder);
+            try
+            {
+                var image = Path.Combine(folder, "original.png");
+                await File.WriteAllBytesAsync(image, [1, 2, 3]);
+                var draft = new Draft("Заголовок", new string('я', 1100), ImagePath: image,
+                    PlatformTexts: new() { ["bluesky"] = new(true, EnglishTitle: "Art", EnglishText: "[Link](https://example.invalid)", Language: "en"),
+                        ["discord"] = new(Language: "en") },
+                    Signatures: new() { ["telegram"] = new(Safe: "Подпись") }, Hashtags: "#Лиса");
+                var telegram = PublicationPreview.Build(draft, new(SendTelegramPngOriginals: true));
+                Check(telegram.Error is null && telegram.ImageCount == 1 && telegram.Media.Contains("отдельным сообщением") &&
+                    telegram.Media.Contains("PNG ответом") && telegram.Text == draft.ForPlatform("telegram").PlainText &&
+                    telegram.Text.EndsWith("Подпись"), "Telegram preflight lost text, PNG distinction or media format");
+                var invalidTopic = PublicationPreview.Build(draft, new(TelegramTopicId: 0));
+                Check(invalidTopic.Error?.Contains("положительный числовой ID") == true && invalidTopic.Text == telegram.Text,
+                    "Telegram preflight did not catch an invalid topic or hid the preview text");
+
+                var bluesky = PublicationPreview.Build(draft, new(Platform: "bluesky"));
+                Check(bluesky.Error is null && bluesky.Language == "English" && bluesky.Text == "Art\n\n#лиса\nLink" &&
+                    bluesky.TextCount == PublishLimits.Count(bluesky.Text, "bluesky"),
+                    "Bluesky preview differs from published text or counts");
+                Check(PublicationPreview.Build(draft, new(Platform: "discord")).Error?.Contains("английский") == true,
+                    "Missing translation was not reported for the affected platform");
+                File.Delete(image);
+                var missingFile = PublicationPreview.Build(draft, new(Platform: "bluesky"));
+                Check(missingFile.Error?.Contains("не найдено") == true && missingFile.Text == bluesky.Text &&
+                    draft.Hashtags == "#Лиса", "A file error hid the preview text or mutated the draft");
+            }
+            finally { Directory.Delete(folder, true); }
+        });
         await run("per-platform language and optional custom texts resolve independently without fallback", () =>
         {
             var source = Source() with { PlatformTexts = new() { ["telegram"] = new(Language:"ru"), ["discord"] = new(Language:"both"),

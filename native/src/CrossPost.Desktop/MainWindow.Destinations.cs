@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Text.RegularExpressions;
 using System.Windows;
@@ -50,8 +51,9 @@ public partial class MainWindow
     private void NewDestination(object sender, RoutedEventArgs e) { if (!_busy) ResetDestinationEditor(); }
     private void ResetDestinationEditor()
     {
-        _editingDestination = null; DestinationSettingsList.SelectedItem = null; DestinationName.Clear(); DestinationAddress.Clear(); DestinationSecret.Clear();
+        _editingDestination = null; DestinationSettingsList.SelectedItem = null; DestinationName.Clear(); DestinationAddress.Clear(); DestinationTopic.Clear(); DestinationSecret.Clear();
         DestinationPlatform.SelectedIndex = 0; DestinationDemo.IsChecked = DestinationEnabled.IsChecked = true;
+        DestinationPngOriginals.IsChecked = DestinationTelegramSpoiler.IsChecked = false;
         DestinationSpoiler.IsChecked = false; DestinationEmbeds.IsChecked = true; DestinationRating.SelectedIndex = 0;
         DestinationEditorHeading.Text = "Новое назначение"; UpdateDestinationEditorVisibility();
     }
@@ -70,11 +72,33 @@ public partial class MainWindow
         _editingDestination = profile.Id; DestinationEditorHeading.Text = "Изменить назначение";
         DestinationName.Text = profile.Name; DestinationPlatform.SelectedIndex = profile.Options.Platform == "discord" ? 1 : 0;
         DestinationAddress.Text = profile.Options.Platform == "telegram" ? profile.Options.Chat : "";
+        DestinationTopic.Text = profile.Options.TelegramTopicId?.ToString(CultureInfo.InvariantCulture) ?? "";
+        DestinationPngOriginals.IsChecked = profile.Options.SendTelegramPngOriginals;
+        DestinationTelegramSpoiler.IsChecked = profile.Options.Platform == "telegram" && profile.Options.Spoiler;
         DestinationSecret.Password = profile.Options.Platform == "discord" ? SecretVault.LoadDestination(profile.Id) : "";
         DestinationDemo.IsChecked = profile.Options.Demo; DestinationEnabled.IsChecked = profile.Enabled;
         DestinationSpoiler.IsChecked = profile.Options.Spoiler; DestinationEmbeds.IsChecked = profile.Options.SuppressEmbeds;
         DestinationRating.SelectedIndex = RatingIndex(profile.Options.RatingRule); UpdateDestinationEditorVisibility();
     }
+    private int? ReadDestinationTopic()
+    {
+        var topic = DestinationTopic.Text.Trim();
+        if (topic.Length == 0) return null;
+        if (!int.TryParse(topic, NumberStyles.None, CultureInfo.InvariantCulture, out var value) || value <= 0)
+            throw new InvalidOperationException("Укажите положительный числовой ID темы Telegram или оставьте поле пустым.");
+        return value;
+    }
+
+    private async void CheckAdditionalTelegramDestination(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (DestinationDemo.IsChecked != false)
+        {
+            StatusLabel.Text = "ДЕМО: проверку Telegram можно запустить после отключения деморежима в форме.";
+            return;
+        }
+        await ShowTelegramAccessAsync(DestinationAddress.Text.Trim(), SecretVault.Load(), ReadDestinationTopic(), ct);
+    });
+
     private async void SaveDestination(object sender, RoutedEventArgs e) => await RunOperation(SaveDestinationAsync);
     private async Task SaveDestinationAsync(CancellationToken ct)
     {
@@ -84,10 +108,12 @@ public partial class MainWindow
         var platform = DestinationPlatform.SelectedIndex == 1 ? "discord" : "telegram";
         var demo = DestinationDemo.IsChecked != false; var rating = RatingRule(DestinationRating);
         var chat = DestinationAddress.Text.Trim(); var credential = ""; var secret = DestinationSecret.Password.Trim();
+        int? topicId = null;
         if (platform == "telegram")
         {
+            topicId = ReadDestinationTopic();
             if (demo && chat.Length == 0) chat = "demo-" + id;
-            else if (!Regex.IsMatch(chat, @"^(?:@[A-Za-z][A-Za-z0-9_]{3,}|-?[1-9]\d{0,30})$")) throw new InvalidOperationException("Укажите @имя или числовой ID канала Telegram.");
+            else if (!Regex.IsMatch(chat, @"^(?:@[A-Za-z][A-Za-z0-9_]{3,}|-?[1-9]\d{0,30})$")) throw new InvalidOperationException("Укажите @имя или числовой ID канала или группы Telegram.");
             if (!demo) credential = TelegramClient.BotId(SecretVault.Load());
         }
         else if (secret.Length > 0)
@@ -98,9 +124,13 @@ public partial class MainWindow
         }
         else if (!demo) throw new InvalidOperationException("Укажите webhook Discord.");
         else chat = "demo-" + id;
-        var options = new AppOptions(demo, chat, platform, DestinationSpoiler.IsChecked == true, DestinationEmbeds.IsChecked != false, DestinationId: id, RatingRule: rating);
-        if (_destinations.Any(p => p.Id != id && p.Options.Platform == platform && p.Options.Chat == chat && p.Options.Demo == demo)) throw new InvalidOperationException("Такое назначение уже есть в списке.");
-        if (!demo && ((platform == "telegram" && !_options.Demo && _options.Chat == chat) || (platform == "discord" && !_discord.Demo && _discord.ChannelId == chat))) throw new InvalidOperationException("Это назначение уже используется как основное подключение.");
+        var spoiler = platform == "telegram" ? DestinationTelegramSpoiler.IsChecked == true : DestinationSpoiler.IsChecked == true;
+        var options = new AppOptions(demo, chat, platform, spoiler, DestinationEmbeds.IsChecked != false, DestinationId: id, RatingRule: rating, TelegramTopicId: topicId,
+            SendTelegramPngOriginals: platform == "telegram" && DestinationPngOriginals.IsChecked == true);
+        if (_destinations.Any(p => p.Id != id && p.Options.Platform == platform && p.Options.Chat == chat && p.Options.TelegramTopicId == topicId && p.Options.Demo == demo)) throw new InvalidOperationException("Такое назначение уже есть в списке.");
+        if (!demo && ((platform == "telegram" && !_options.Demo && _options.Chat == chat && _options.TelegramTopicId == topicId) || (platform == "discord" && !_discord.Demo && _discord.ChannelId == chat))) throw new InvalidOperationException("Это назначение уже используется как основное подключение.");
+        if (_destinations.FirstOrDefault(p => p.Id == id)?.Options.TelegramTopicId != topicId)
+            await WorkerProcess.RequireCompatibleIfRunningAsync();
         var profile = new DestinationProfile(id, name, options, credential, DestinationEnabled.IsChecked != false);
         var updated = _destinations.Where(p => p.Id != id).Append(profile).ToArray();
         ct.ThrowIfCancellationRequested(); MainContent.IsEnabled = false;
@@ -119,7 +149,7 @@ public partial class MainWindow
             MainContent.IsEnabled = false;
             var updated = _destinations.Where(p => p.Id != id).ToArray();
             await _store.SaveDocumentAsync("destinations", updated); SecretVault.DeleteDestination(id);
-            _destinations = updated; _extraSelected.Remove(id); await _store.SaveDocumentAsync("selected-destinations", _extraSelected.ToArray());
+            _destinations = updated; _extraSelected.Remove(id); await SaveDraftAsync();
             RefreshDestinations(); ResetDestinationEditor(); RenderTargetSummary(); StatusLabel.Text = "Назначение удалено.";
         });
     }

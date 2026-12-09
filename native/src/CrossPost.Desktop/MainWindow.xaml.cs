@@ -16,7 +16,9 @@ public record HistoryRow(Publication Record)
 {
     public string CreatedText => Record.Created.ToLocalTime().ToString("dd.MM.yyyy HH:mm");
     public string Title => Record.EditText.Split('\n')[0] is { Length: > 0 } title ? title : "Изображение";
-    public string Mode => (Record.Demo ? "ДЕМО • " : "") + PublishLimits.Name(Record.Platform) + (Record.Options?.DestinationName is { Length: > 0 } name ? " • " + name : "");
+    public string Mode => (Record.Demo ? "ДЕМО • " : "") + PublishLimits.Name(Record.Platform)
+        + (Record.Options?.DestinationName is { Length: > 0 } name ? " • " + name : "")
+        + (Record.Options?.TelegramTopicId is { } topic ? $" • тема {topic}" : "");
     public string Status => Record.Delivery.State switch
     {
         DeliveryState.Sent => "Отправлено", DeliveryState.Refused => "Не отправлено",
@@ -32,7 +34,6 @@ public partial class MainWindow : Window
     private readonly Store _store = new(App.DataFolder);
     private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(90) };
     private readonly DispatcherTimer _draftTimer = new() { Interval = TimeSpan.FromMilliseconds(750) };
-    private readonly SemaphoreSlim _draftLock = new(1, 1);
     private AppOptions _options = new();
     private readonly List<string> _images = [];
     private bool _loaded, _busy, _closing, _closeAuthorized;
@@ -100,7 +101,8 @@ public partial class MainWindow : Window
         };
         Closing += OnClosing;
     }
-    private Draft CurrentDraft => new(TitleInput.Text, BodyInput.Text, _images.FirstOrDefault(), _images.Skip(1).ToArray(), _alts.ToArray(), SelectedBlueskyLabel, EnglishTitleInput.Text, EnglishBodyInput.Text, SelectedTextLanguage, new(_platformTexts));
+    private Draft CurrentDraft => new(TitleInput.Text, BodyInput.Text, _images.FirstOrDefault(), _images.Skip(1).ToArray(), _alts.ToArray(), SelectedBlueskyLabel, EnglishTitleInput.Text, EnglishBodyInput.Text, SelectedTextLanguage, new(_platformTexts), AddSignature.IsChecked == true, new(_publicationSignatures),
+        Hashtags: ManualHashtags.IsChecked == true ? DraftHashtags.Text : null, HashtagSettings: _hashtagSettings);
     private async Task RunSmokeChecksAsync()
     {
         // Executed only with --smoke-test and an explicitly isolated data directory.
@@ -128,7 +130,15 @@ public partial class MainWindow : Window
             throw new InvalidOperationException("WPF album history selection failed");
         var edited = await workflow.EditAsync(new DemoTelegram(), sent, "Изменённая подпись", CancellationToken.None);
         if (!edited.Result.Confirmed) throw new InvalidOperationException("WPF demo edit failed");
+        App.TraceSmoke("draft collection and editor switching");
+        await RunDraftCollectionSmokeAsync();
         SwitchView(HistoryView); UpdateLayout(); SwitchView(SettingsView); UpdateLayout(); SwitchView(QueueView); UpdateLayout(); SwitchView(ComposeView);
+        App.TraceSmoke("publication journal");
+        SwitchView(SettingsView); SelectSettingsCategory("journal");
+        await LoadPublicationJournalAsync(0);
+        if (!SettingsJournalPanel.IsVisible || JournalList.Items.Cast<HistoryRow>().All(row => row.Record.Id != sent.Id))
+            throw new InvalidOperationException("Publication journal is missing the finished demo post");
+        SwitchView(ComposeView); SelectSettingsCategory("general");
         App.TraceSmoke("Python profile migration and DPAPI recovery");
         await RunMigrationSmokeAsync();
         App.TraceSmoke("multiple destinations and rating rules");
@@ -142,6 +152,8 @@ public partial class MainWindow : Window
         App.TraceSmoke("Python design reference and calendar interactions");
         await RunPythonDesignSmokeAsync();
         await CapturePopulatedViewsAsync();
+        App.TraceSmoke("translation settings and editor persistence");
+        await RunTranslationSmokeAsync();
         App.TraceSmoke("bilingual and custom text controls");
         await RunTextSmokeAsync();
         App.TraceSmoke("schedule linked batch after window exit");
@@ -166,19 +178,26 @@ public partial class MainWindow : Window
         await MigrationSettingsCommit.RecoverAsync(_store);
         _options = await _store.ReadDocumentAsync<AppOptions>("options") ?? new();
         if (App.SmokeTest) _options = _options with { Demo = true };
-        var draft = await _store.ReadDocumentAsync<Draft>("draft") ?? new();
+        var editor = await _store.ReadEditorDraftAsync();
+        var draft = editor.Draft;
         TitleInput.Text = draft.Title; BodyInput.Text = draft.Text; _images.AddRange(draft.Images);
         _alts.AddRange(Enumerable.Range(0, draft.Images.Length).Select(draft.AltFor));
         RefreshImages();
         DemoInput.IsChecked = _options.Demo; ChatInput.Text = _options.Chat;
+        PrimaryTelegramSpoiler.IsChecked = _options.Spoiler;
+        PrimaryTelegramPngOriginals.IsChecked = _options.SendTelegramPngOriginals;
         TokenInput.Password = SecretVault.Load();
         await InitializeDiscordAsync();
         await InitializeBlueskyAsync(draft);
         await InitializeTextsAsync(draft);
+        await InitializeTranslationAsync();
+        await InitializeSignaturesAsync();
+        await InitializeHashtagsAsync();
         await InitializeMigrationAsync();
         await InitializeDestinationsAsync();
-        var targets = await _store.ReadDocumentAsync<string[]>("publish-targets") ?? ["telegram"];
-        TargetTelegram.IsChecked = targets.Contains("telegram"); TargetDiscord.IsChecked = targets.Contains("discord"); TargetBluesky.IsChecked = targets.Contains("bluesky");
+        LoadDraftDestinations(editor);
+        _activeSavedDraft = editor.SavedId is { } id ? await _store.ReadSavedDraftAsync(id) : null;
+        UpdateActiveDraftLabel();
         _loaded = true;
         UpdatePreview(); ApplyMode();
         await LoadHistoryAsync();
@@ -255,22 +274,6 @@ public partial class MainWindow : Window
         if (!_loaded) return;
         UpdatePreview(); _draftTimer.Stop(); _draftTimer.Start();
     }
-    private async Task SaveDraftAsync()
-    {
-        var draft = CurrentDraft;
-        await _draftLock.WaitAsync();
-        try { await _store.SaveDocumentAsync("draft", draft); await _store.SaveDocumentAsync("publish-targets", SelectedPlatformNames()); await _store.SaveDocumentAsync("selected-destinations", _extraSelected.ToArray()); }
-        finally { _draftLock.Release(); }
-    }
-    private async void SaveDraftClick(object sender, RoutedEventArgs e) => await Guard(async () =>
-    { await SaveDraftAsync(); StatusLabel.Text = "Черновик сохранён."; });
-    private async void ClearDraft(object sender, RoutedEventArgs e)
-    {
-        if (_busy) return;
-        if (MessageBox.Show("Очистить текущий черновик?", "CrossPost", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
-        TitleInput.Clear(); BodyInput.Clear(); ClearDraftTexts(); _images.Clear(); _alts.Clear(); BlueskyRating.SelectedIndex = 0; RefreshImages(); UpdatePreview();
-        await Guard(SaveDraftAsync);
-    }
     private void ValidateImages(Draft candidate, bool allowPreparation = false)
     {
         candidate.Validate(CurrentOptions.Platform, allowPreparation);
@@ -329,7 +332,8 @@ public partial class MainWindow : Window
         if (_busy) return;
         await Guard(async () =>
         {
-            var options = new AppOptions(DemoInput.IsChecked != false, ChatInput.Text.Trim(), RatingRule: RatingRule(PrimaryTelegramRating));
+            var options = new AppOptions(DemoInput.IsChecked != false, ChatInput.Text.Trim(), Spoiler: PrimaryTelegramSpoiler.IsChecked == true,
+                RatingRule: RatingRule(PrimaryTelegramRating), SendTelegramPngOriginals: PrimaryTelegramPngOriginals.IsChecked == true);
             if (!options.Demo)
             {
                 TelegramClient.BotId(TokenInput.Password.Trim());
@@ -350,7 +354,7 @@ public partial class MainWindow : Window
         if (_busy) return;
         _busy = true; _operation = new CancellationTokenSource();
         ComposeActions.IsEnabled = false;
-        SendButton.IsEnabled = EditButton.IsEnabled = false;
+        SendButton.IsEnabled = EditButton.IsEnabled = ResendPngButton.IsEnabled = false;
         BusyBar.Visibility = CancelButton.Visibility = Visibility.Visible;
         try { await action(_operation.Token); }
         catch (OperationCanceledException) { StatusLabel.Text = "Операция отменена."; }
@@ -361,6 +365,7 @@ public partial class MainWindow : Window
             _busy = false; _operation.Dispose(); _operation = null;
             SendButton.IsEnabled = true; ComposeActions.IsEnabled = true;
             EditButton.IsEnabled = CanEdit(_selected);
+            ResendPngButton.IsEnabled = Workflow.CanResendTelegramOriginals(_selected);
             BusyBar.Visibility = CancelButton.Visibility = Visibility.Collapsed;
         }
     }
@@ -369,6 +374,25 @@ public partial class MainWindow : Window
         StatusLabel.Text = _options.Demo ? "Проверка демонстрационного режима…" : "Проверка Telegram…";
         StatusLabel.Text = "Бот доступен: " + await Client(_options.Demo).CheckAsync(ct);
     });
+    private async void CheckPrimaryTelegramDestination(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (DemoInput.IsChecked != false)
+        {
+            StatusLabel.Text = "ДЕМО: проверку Telegram можно запустить после отключения деморежима в форме.";
+            return;
+        }
+        await ShowTelegramAccessAsync(ChatInput.Text.Trim(), TokenInput.Password.Trim(), null, ct);
+    });
+
+    private async Task ShowTelegramAccessAsync(string chat, string token, int? topic, CancellationToken ct)
+    {
+        StatusLabel.Text = "Проверяю права бота в Telegram…";
+        var access = await new TelegramClient(_http, token, topic).CheckDestinationAsync(chat, ct);
+        static string Permission(bool? value) => value switch { true => "разрешено", false => "запрещено", _ => "не подтверждено" };
+        StatusLabel.Text = $"{access.Name} · текст: {Permission(access.CanSendText)} · фото: {Permission(access.CanSendPhotos)} · документы: {Permission(access.CanSendDocuments)}."
+            + (topic.HasValue ? $" Существование темы {topic} проверяется при отправке." : "");
+    }
+
     private async void SendPost(object sender, RoutedEventArgs e) => await EnqueueTargetsAsync(DateTimeOffset.UtcNow, true);
     private async Task LoadHistoryAsync()
     {
@@ -384,8 +408,20 @@ public partial class MainWindow : Window
         EditInput.Text = _selected?.EditText ?? "";
         EditInput.IsReadOnly = _selected?.Platform == "bluesky";
         EditButton.IsEnabled = !_busy && CanEdit(_selected);
+        var canResendPng = Workflow.CanResendTelegramOriginals(_selected);
+        ResendPngButton.IsEnabled = !_busy && canResendPng;
+        ResendPngButton.Visibility = canResendPng ? Visibility.Visible : Visibility.Collapsed;
+        var originals = _selected?.Delivery.TelegramOriginals;
+        var originalsSummary = originals?.State switch
+        {
+            TelegramOriginalsState.Pending => "\nPNG: ожидают отправки",
+            TelegramOriginalsState.Sent => $"\nPNG: отправлено {originals.MessageIds.Length} из {originals.Count}",
+            TelegramOriginalsState.Refused => "\nPNG: не отправлены",
+            TelegramOriginalsState.Unknown => "\nPNG: проверьте ответы к посту",
+            _ => ""
+        };
         HistoryDetails.Text = _selected is null ? "Выберите запись." :
-            $"{new HistoryRow(_selected).Mode} • {_selected.Delivery.ChatId} • {new HistoryRow(_selected).Status}\nИзображений: {(_selected.Platform is "discord" or "bluesky" ? _selected.Delivery.AttachmentIds?.Length ?? 0 : _selected.Delivery.AllMediaMessageIds.Length)} • ID сообщения: {_selected.Delivery.RemoteMessageId ?? _selected.Delivery.EditMessageId?.ToString()}\n{_selected.Delivery.Error}\n{_selected.EditState}\nЯзык: {Draft.LanguageName(_selected.Options?.TextLanguage ?? "ru")}" + (_selected.Platform == "bluesky" ? "\nBluesky не поддерживает редактирование опубликованного поста." : "");
+            $"{new HistoryRow(_selected).Mode} • {_selected.Delivery.ChatId} • {new HistoryRow(_selected).Status}\nИзображений: {(_selected.Platform is "discord" or "bluesky" ? _selected.Delivery.AttachmentIds?.Length ?? 0 : _selected.Delivery.AllMediaMessageIds.Length)} • ID сообщения: {_selected.Delivery.RemoteMessageId ?? _selected.Delivery.EditMessageId?.ToString()}\n{_selected.Delivery.Error}\n{_selected.EditState}\nЯзык: {Draft.LanguageName(_selected.Options?.TextLanguage ?? "ru")}" + originalsSummary + (_selected.Platform == "bluesky" ? "\nBluesky не поддерживает редактирование опубликованного поста." : "");
     }
     private async void EditPost(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
@@ -396,6 +432,25 @@ public partial class MainWindow : Window
         await LoadHistoryAsync();
         StatusLabel.Text = updated.Result.Confirmed ? (selected.Demo ? "ДЕМО: изменение сохранено." : "Изменение сохранено на площадке.") : updated.Result.Error;
     });
+    private async void ResendTelegramPng(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (_selected is not { } post || !Workflow.CanResendTelegramOriginals(post)) return;
+        var options = post.Options!;
+        var enabled = options.DestinationId.Length == 0 ? !_options.Demo :
+            _destinations.Any(profile => profile.Id == options.DestinationId && profile.Enabled && !profile.Options.Demo);
+        if (!enabled)
+            throw new InvalidOperationException("Включите реальную отправку для исходного назначения Telegram.");
+
+        var address = DestinationRouting.Address(options with { Chat = post.Delivery.ChatId });
+        if (MessageBox.Show(this, $"Отправить PNG ответом на сохранённое сообщение Telegram?\n{address}",
+            "Дослать PNG", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+        var updated = await new Workflow(_store).ResendTelegramOriginalsAsync(_http, SecretVault.Load(), post.Id, ct);
+        await LoadHistoryAsync();
+        StatusLabel.Text = updated.Delivery.TelegramOriginals?.State == TelegramOriginalsState.Sent
+            ? "PNG досланы ответом на пост." : updated.Delivery.Error;
+    });
+
     private void CancelOperation(object sender, RoutedEventArgs e) => _operation?.Cancel();
     private void OpenPost(object sender, RoutedEventArgs e)
     {

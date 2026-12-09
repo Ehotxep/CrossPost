@@ -2,10 +2,25 @@ namespace CrossPost.Core;
 
 public record DestinationProfile(string Id, string Name, AppOptions Options, string CredentialId, bool Enabled = true)
 {
-    public override string ToString() => $"{PublishLimits.Name(Options.Platform)} · {Name} · {DestinationRouting.RatingName(Options.RatingRule)} · {(Options.Demo ? "ДЕМО" : Options.Chat)}";
+    public override string ToString() => $"{PublishLimits.Name(Options.Platform)} · {Name} · {DestinationRouting.RatingName(Options.RatingRule)} · {DestinationRouting.Address(Options)}";
 }
 public static class DestinationRouting
 {
+    public static (string Platform, string Chat, int? Topic) Key(AppOptions options) =>
+        (options.Platform, options.Chat, options.TelegramTopicId);
+
+    internal static void ValidateTopic(AppOptions options)
+    {
+        if (options.TelegramTopicId is { } topic && (options.Platform != "telegram" || topic <= 0))
+            throw new InvalidOperationException("Для темы Telegram укажите положительный числовой ID.");
+    }
+
+    public static string Address(AppOptions options)
+    {
+        var chat = options.Demo ? "ДЕМО" : options.Chat;
+        return options.TelegramTopicId is { } topic ? $"{chat} · тема {topic}" : chat;
+    }
+
     public static bool Accepts(string rule, string label)
     {
         if (label is not ("sfw" or "erotic" or "explicit")) throw new InvalidOperationException("Выберите рейтинг публикации.");
@@ -23,6 +38,7 @@ public static class DestinationRouting
         var profile = profiles.SingleOrDefault(p => p.Id == job.Options.DestinationId);
         if (profile is null || !profile.Enabled) throw new QueuePausedException("Назначение удалено или отключено. Проверьте задание.");
         if (profile.Options.Platform != job.Options.Platform || profile.Options.Chat != job.Options.Chat
+            || profile.Options.TelegramTopicId != job.Options.TelegramTopicId
             || profile.CredentialId != job.BotId && !job.Options.Demo)
             throw new QueuePausedException("Настройки назначения изменились. Сохранённое задание не перенаправляется автоматически.");
         if (!Accepts(profile.Options.RatingRule, job.Draft.ContentLabel)) throw new QueuePausedException("Рейтинг поста больше не подходит назначению.");

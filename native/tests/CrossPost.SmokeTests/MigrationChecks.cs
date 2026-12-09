@@ -92,9 +92,9 @@ internal static class MigrationChecks
                 var source = Path.Combine(root, "python"); Directory.CreateDirectory(Path.Combine(source, "uploads", "0123456789abcdef"));
                 await File.WriteAllBytesAsync(Path.Combine(source, "uploads", "0123456789abcdef", "original.png"), [1, 2, 3]);
                 await File.WriteAllTextAsync(Path.Combine(source, "publish.json"), """
-                    {"modules":{"translation":true},"telegram":{"bot_token":"123:private-token","spoiler_nsfw":true,"channels":[{"id":"-1001","title":"One","rating":"sfw"},{"id":"-1002","title":"Two"}]},"discord":{"webhooks":[{"url":"private-webhook","name":"Art"}]},"bluesky":{"handle":"test.bsky.social"},"text_lang":{"discord":"en"},"platform_texts_enabled":{"telegram":true,"discord":true},"unknown":{"api_key":"unknown-secret"}}
+                    {"modules":{"translation":true},"telegram":{"bot_token":"123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","transport":"mtproto","spoiler_nsfw":true,"channels":[{"id":"https://t.me/c/1/42","title":"One","rating":"sfw","originals":"reply"},{"id":2,"title":"Two","rating":"nsfw","originals":"comments"},{"id":"@third","title":"Three","originals":"none"},{"id":"@bad","rating":"unknown"}],"group":{"id":"-100777","title":"Forum","sfw_topic":17,"nsfw_topic":"18","nsfw_topic_title":"Adult"}},"discord":{"webhooks":[{"url":"https://discord.com/api/webhooks/123/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Art"},{"url":"https://discordapp.com/api/webhooks/456/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Other","rating":"nsfw"},{"url":"https://discord.com/api/webhooks/456/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Duplicate"},{"url":"https://example.invalid/private-webhook","name":"Unsupported"}]},"bluesky":{"handle":"test.bsky.social"}, "hashtags":{"position":"end","constant":["fox","красная-лиса"],"rating_tags":{"sfw":"sfw","erotic":"nsfw","explicit":"explicit"},"use":{"discord":false}},"signatures":{"use":{"discord":false},"platforms":{"telegram":{"sfw":"Подпись","en":{"nsfw":"English 18+"}},"discord":{"sfw":"Disabled"}}},"text_lang":{"discord":"en"},"platform_texts_enabled":{"telegram":true,"discord":true},"unknown":{"api_key":"unknown-secret"}}
                     """);
-                const string draft = """{"title":"Русское название","text":"Текст","rating":"explicit","variants":{"en":{"title":"English","text":"Body"}},"platform_texts":{"telegram":{"enabled":true,"title":"Telegram","text":"Custom"},"discord":{"enabled":true,"title":"Custom English","text":"Custom body"}},"files":["0123456789abcdef","fedcba9876543210"],"alts":{"0123456789abcdef":"Accessible description"}}""";
+                const string draft = """{"title":"Русское название","text":"Текст","rating":"explicit","signature":false,"hashtags":["Loona_(helluva_boss)","Красная-лиса"],"variants":{"en":{"title":"English","text":"Body"}},"platform_texts":{"telegram":{"enabled":true,"title":"Telegram","text":"Custom"},"discord":{"enabled":true,"title":"Custom English","text":"Custom body"}},"files":["0123456789abcdef","fedcba9876543210"],"alts":{"0123456789abcdef":"Accessible description"}}""";
                 await File.WriteAllTextAsync(Path.Combine(source, "ui.json"), "{\"draft\":" + draft + "}");
                 await File.WriteAllTextAsync(Path.Combine(source, "templates.json"), "{\"items\":[{\"name\":\"Template\",\"draft\":" + draft + "}]}");
                 using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path.Combine(source, "posts.db"), Pooling = false }.ToString()))
@@ -105,16 +105,60 @@ internal static class MigrationChecks
                 }
                 using var archive = await EncryptedProfileArchive.CreateAsync(source, Path.Combine(root, "archive"), Wrap);
                 var settings = await PythonProfile.SettingsAsync(archive);
-                Check(settings.Channels.Length == 2 && settings.Channels[0].RatingRule == "sfw" && settings.TelegramToken == "123:private-token" && settings.Telegram.Demo && settings.Discord.Demo && settings.Bluesky.Demo, "Settings lost or real mode enabled");
-                Check(settings.Webhooks.Single() == "private-webhook" && settings.DiscordDestinations.Single().Name == "Art", "Webhook selection lost");
+                Check(settings.Channels.Length == 3 && settings.Channels[0].RatingRule == "sfw" &&
+                    settings.TelegramToken == "123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" && settings.Telegram.Demo &&
+                    settings.Discord.Demo && settings.Bluesky.Demo, "Settings lost or real mode enabled");
+                var existing = new DestinationProfile("native", "Edited in Native",
+                    new(false, "@THIRD", RatingRule: "sfw", DestinationId: "native"), "987");
+                var (primary, additional) = PythonProfile.PlanTelegramMigration(settings, settings.Channels[0], [existing]);
+                Check(primary.Demo && primary.Chat == "-1001" && primary.RatingRule == "sfw" && primary.SendTelegramPngOriginals,
+                    "Primary channel normalization, rating or PNG reply mode was lost");
+                Check(additional.Count(profile => profile.Id == existing.Id && profile == existing) == 1,
+                    "An existing native destination was replaced or duplicated");
+                var second = additional.Single(profile => profile.Options.Chat == "-1002");
+                Check(second.Options.Demo && second.Options.RatingRule == "nsfw" && !second.Options.SendTelegramPngOriginals &&
+                    second.CredentialId == "123", "PNG comments were converted to replies or the channel changed");
+                var topics = additional.Where(profile => profile.Options.TelegramTopicId is not null).ToArray();
+                Check(topics.Length == 2 && topics.All(profile => !profile.Enabled && profile.Options.Demo &&
+                    profile.Options.Chat == "-100777" && !profile.Options.SendTelegramPngOriginals) &&
+                    topics.Single(profile => profile.Options.TelegramTopicId == 17).Options.RatingRule == "sfw" &&
+                    topics.Single(profile => profile.Options.TelegramTopicId == 18).Options.RatingRule == "nsfw",
+                    "Forum topics were dropped or activated as direct posts");
+                Check(PythonProfile.PlanTelegramMigration(settings, settings.Channels[0], additional).Additional.SequenceEqual(additional),
+                    "Reimport duplicated destinations or changed IDs");
+                Check(settings.TelegramNotes.Any(note => note.Contains("MTProto")) &&
+                    settings.TelegramNotes.Any(note => note.Contains("комментариях")), "Unsupported routing differences were hidden");
+                var topicsOnly = PythonProfile.PlanTelegramMigration(settings with { Channels = [] }, null, []);
+                Check(topicsOnly.Primary.Chat == "" && topicsOnly.Additional.All(profile => profile.Options.TelegramTopicId is not null),
+                    "An import containing only topics enabled sending to the root group");
+                Check(settings.DiscordDestinations.Length == 2 && settings.UnsupportedDiscordWebhooks == 1 &&
+                    settings.DiscordDestinations[0].Name == "Art", "Webhook validation or deduplication failed");
+                Check(settings.Signatures["telegram"].Safe == "Подпись" &&
+                    settings.Signatures["telegram"].EnglishMature == "English 18+" &&
+                    !settings.Signatures["discord"].Enabled, "Python signature modes were lost");
+                Check(settings.Hashtags is { AtEnd: true, Discord: false, Constant: "fox красная_лиса", Explicit: "explicit" },
+                    "Python hashtag settings were lost");
+                var discord = PythonProfile.PlanDiscordMigration(settings, settings.DiscordDestinations[0], additional);
+                var extraWebhook = discord.Additional.Single(profile => profile.Options.Platform == "discord");
+                Check(discord.Primary is { Demo: true, WebhookId: "123", ChannelId: "" } &&
+                    extraWebhook.Options is { Demo: true, RatingRule: "nsfw" } && extraWebhook.CredentialId == "456",
+                    "Imported Discord endpoints were activated or lost their rating");
+                Check(discord.Additional.Where(profile => profile.Options.Platform == "telegram").SequenceEqual(additional),
+                    "Discord import replaced Telegram migration");
+                Check(discord.Secrets.Count == 2 && discord.Secrets["destination:" + extraWebhook.Id] == settings.Webhooks[1] &&
+                    !JsonSerializer.Serialize(discord.Additional).Contains("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"), "Webhook secret escaped its vault mapping");
+                var repeated = PythonProfile.PlanDiscordMigration(settings, settings.DiscordDestinations[0], discord.Additional);
+                Check(repeated.Additional.SequenceEqual(discord.Additional) && repeated.Secrets.Count == 1, "Reimport replaced an existing webhook");
                 var record = await PythonProfile.PrepareAsync(archive, source, Path.Combine(root, "media"));
                 Check(record.Items.Length == 4 && record.Items.Single(i => i.Kind == "Шаблон").Draft.Title == "Русское название", "Draft/template import incomplete");
                 var current = record.Items.Single(i => i.Key == "current");
+                Check(!current.Draft.IncludeSignature && current.Draft.Hashtags == "loona красная_лиса",
+                    "Per-draft signature opt-out or selected hashtags were lost");
                 Check(current.Draft.Images.Length == 1 && File.Exists(current.Draft.Images[0]) && !current.Draft.Images[0].StartsWith(source), "Media not owned by native app");
                 Check(current.Draft.AltFor(0) == "Accessible description" && current.Draft.EnglishTitle == "English" && current.Draft.ContentLabel == "explicit", "Text/ALT/rating lost");
                 Check(current.Draft.ForPlatform("telegram").Title == "Telegram" && current.Draft.LanguageFor("discord") == "en" && current.Draft.ForPlatform("discord").Title == "Custom English", "Per-platform texts lost");
                 Check(current.Warnings.Any(w => w.Contains("отсутствует")) && record.Items.Single(i => i.Kind == "Расписание").Warnings.Any(w => w.Contains("паузе")), "Review warnings missing");
-                var json = JsonSerializer.Serialize(record); Check(!json.Contains("private-token") && !json.Contains("private-webhook") && !json.Contains("unknown-secret"), "Secrets leaked into SQLite document");
+                var json = JsonSerializer.Serialize(record); Check(!json.Contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") && !json.Contains("private-token") && !json.Contains("private-webhook") && !json.Contains("unknown-secret"), "Secrets leaked into SQLite document");
                 var store = new Store(Path.Combine(root, "native")); await store.InitializeAsync(); await store.SaveDocumentAsync("python-migration", record);
                 Check((await store.QueueAsync()).Count == 0 && (await store.HistoryAsync()).Count == 0, "Import activated scheduled posts");
                 Check(!Directory.GetDirectories(archive.Folder, "reading-*").Any(), "Plaintext database staging retained");

@@ -83,7 +83,13 @@ public sealed partial class Store
     }
     public async Task<Publication?> PublicationAsync(Guid id)
     {
-        using var connection = await OpenAsync(); using var command = connection.CreateCommand();
+        using var connection = await OpenAsync();
+        return await ReadPublicationAsync(connection, null, id);
+    }
+    private static async Task<Publication?> ReadPublicationAsync(SqliteConnection connection, SqliteTransaction? transaction, Guid id)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
         command.CommandText = "SELECT json FROM publications WHERE id=$id";
         command.Parameters.AddWithValue("$id", id.ToString());
         return await command.ExecuteScalarAsync() is string json ? JsonSerializer.Deserialize<Publication>(json) : null;
@@ -96,8 +102,7 @@ public sealed partial class Store
             var publication = await PublicationAsync(job.Id);
             if (publication?.Delivery.State == DeliveryState.Sending)
             {
-                publication = publication with { Delivery = publication.Delivery with { State = DeliveryState.Unknown,
-                    Error = "Фоновый процесс прервался во время отправки. Проверьте канал." } };
+                publication = publication with { Delivery = publication.Delivery.Interrupted("Фоновый процесс прервался во время отправки. Проверьте канал.") };
                 await SavePublicationAsync(publication);
             }
             await FinishQueueAsync(job with { State = publication is null ? QueueState.Unknown : QueueRunner.StateFor(publication.Delivery.State),

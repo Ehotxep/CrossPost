@@ -6,9 +6,9 @@ namespace CrossPost.Desktop;
 
 internal static class SecretVault
 {
-    private static byte[] Entropy(string platform) => Encoding.UTF8.GetBytes(platform switch { "discord" => "CrossPost.Native.Prototype.Discord.v1", "bluesky" => "CrossPost.Native.Prototype.Bluesky.v1", _ when platform.StartsWith("destination:", StringComparison.Ordinal) => "CrossPost.Native.Discord." + platform[12..], _ => "CrossPost.Native.Prototype.Telegram.v1" });
+    private static byte[] Entropy(string platform) => Encoding.UTF8.GetBytes(platform switch { "discord" => "CrossPost.Native.Prototype.Discord.v1", "bluesky" => "CrossPost.Native.Prototype.Bluesky.v1", "translation" => "CrossPost.Native.Translation.v1", _ when platform.StartsWith("destination:", StringComparison.Ordinal) => "CrossPost.Native.Discord." + platform[12..], _ => "CrossPost.Native.Prototype.Telegram.v1" });
     private static string PathFor(string platform) => Path.Combine(App.DataFolder, platform switch
-    { "telegram" => "telegram-token.dpapi", "discord" => "discord-webhook.dpapi", "bluesky" => "bluesky-password.dpapi", _ when platform.StartsWith("destination:", StringComparison.Ordinal) => Path.GetRelativePath(App.DataFolder, DestinationPath("discord", platform[12..])), _ => throw new ArgumentOutOfRangeException(nameof(platform)) });
+    { "telegram" => "telegram-token.dpapi", "discord" => "discord-webhook.dpapi", "bluesky" => "bluesky-password.dpapi", "translation" => "translation-key.dpapi", _ when platform.StartsWith("destination:", StringComparison.Ordinal) => Path.GetRelativePath(App.DataFolder, DestinationPath("discord", platform[12..])), _ => throw new ArgumentOutOfRangeException(nameof(platform)) });
     public static bool Exists(string platform) => File.Exists(PathFor(platform));
     public static Dictionary<string, byte[]?> Capture(IEnumerable<string> platforms) => platforms.ToDictionary(platform => platform,
         platform => File.Exists(PathFor(platform)) ? File.ReadAllBytes(PathFor(platform)) : null);

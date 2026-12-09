@@ -3,12 +3,15 @@ using System.Text.Json.Serialization;
 
 namespace CrossPost.Core;
 
-public sealed partial record Draft(string Title = "", string Text = "", string? ImagePath = null, string[]? AdditionalImagePaths = null, string[]? AltTexts = null, string ContentLabel = "sfw", string EnglishTitle = "", string EnglishText = "", string Language = "ru", Dictionary<string, PlatformText>? PlatformTexts = null)
+public sealed partial record Draft(string Title = "", string Text = "", string? ImagePath = null, string[]? AdditionalImagePaths = null, string[]? AltTexts = null, string ContentLabel = "sfw", string EnglishTitle = "", string EnglishText = "", string Language = "ru", Dictionary<string, PlatformText>? PlatformTexts = null,
+    bool IncludeSignature = true, Dictionary<string, PublicationSignature>? Signatures = null,
+    string? Hashtags = null, PublicationHashtags? HashtagSettings = null)
 {
     // Keep ImagePath for compatibility with the first prototype's saved documents.
     [JsonIgnore]
     public string[] Images => (ImagePath is null ? Array.Empty<string>() : new[] { ImagePath })
         .Concat(AdditionalImagePaths ?? []).ToArray();
+    internal static bool IsPng(string path) => Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase);
     public bool SameContent(Draft other) => Title == other.Title && Text == other.Text
         && Images.SequenceEqual(other.Images, StringComparer.OrdinalIgnoreCase) && Enumerable.Range(0, Images.Length).All(index => AltFor(index) == other.AltFor(index)) && ContentLabel == other.ContentLabel && SameTextVariants(other);
     public string AltFor(int index) => AltTexts is { } descriptions && index >= 0 && index < descriptions.Length ? descriptions[index] ?? "" : "";
@@ -50,16 +53,24 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
     }
 }
 public enum DeliveryState { Sending, Sent, Refused, Partial, Unknown }
+public enum TelegramOriginalsState { Pending, Sent, Refused, Unknown }
+public record TelegramOriginalsDelivery(TelegramOriginalsState State, int Count, long[] MessageIds);
+
 public record Delivery(DeliveryState State, string ChatId, long? EditMessageId = null,
     long? MediaMessageId = null, string Kind = "text", string Error = "", string? Link = null,
-    long[]? MediaMessageIds = null, string? RemoteMessageId = null, string[]? AttachmentIds = null, string? SentText = null, string? ContentId = null)
+    long[]? MediaMessageIds = null, string? RemoteMessageId = null, string[]? AttachmentIds = null, string? SentText = null, string? ContentId = null, TelegramOriginalsDelivery? TelegramOriginals = null)
 {
     [JsonIgnore]
     public long[] AllMediaMessageIds => MediaMessageIds ?? (MediaMessageId is { } id ? [id] : []);
+
+    internal Delivery Interrupted(string error) => TelegramOriginals is { State: TelegramOriginalsState.Pending } originals
+        ? this with { State = DeliveryState.Partial, TelegramOriginals = originals with { State = TelegramOriginalsState.Unknown },
+            Error = "Пост опубликован. Отправка PNG прервана. Проверьте ответы к посту." }
+        : this with { State = DeliveryState.Unknown, Error = error };
 }
 public record Publication(Guid Id, DateTimeOffset Created, Draft Draft, bool Demo,
     string BotId, Delivery Delivery, string EditText, int Revision = 1, string EditState = "", Guid? QueueId = null, string Platform = "telegram", AppOptions? Options = null, Guid? WorkId = null);
-public record AppOptions(bool Demo = true, string Chat = "", string Platform = "telegram", bool Spoiler = false, bool SuppressEmbeds = true, string ContentLabel = "sfw", string TextLanguage = "ru", string DestinationId = "", string RatingRule = "all", string DestinationName = "");
+public record AppOptions(bool Demo = true, string Chat = "", string Platform = "telegram", bool Spoiler = false, bool SuppressEmbeds = true, string ContentLabel = "sfw", string TextLanguage = "ru", string DestinationId = "", string RatingRule = "all", string DestinationName = "", int? TelegramTopicId = null, bool SendTelegramPngOriginals = false);
 public record BlueskyOptions(bool Demo = true, string Handle = "", string Did = "", string Pds = "", string ContentLabel = "sfw")
 {
     public AppOptions PublishOptions => new(Demo, Did, "bluesky", ContentLabel: ContentLabel);

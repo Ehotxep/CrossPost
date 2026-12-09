@@ -41,9 +41,12 @@
     </Grid.RowDefinitions>
     <DockPanel Margin="0,0,0,18">
      <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
-      <TextBlock Text="Черновик сохраняется автоматически" Style="{StaticResource MutedTextStyle}" FontSize="12" VerticalAlignment="Center" Margin="0,0,14,0" />
+      <TextBlock x:Name="ActiveDraftLabel" Text="Черновик сохраняется автоматически" Style="{StaticResource MutedTextStyle}"
+                 FontSize="12" MaxWidth="220" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,14,0" />
       <Button Content="Сохранить" Click="SaveDraftClick" Style="{StaticResource CompactButtonStyle}" />
-      <Button Content="Новый черновик" Click="ClearDraft" Style="{StaticResource CompactButtonStyle}" />
+      <Button Content="Черновики…" Click="ShowDraftCollection" Style="{StaticResource CompactButtonStyle}" />
+      <Button Content="Шаблоны…" Click="ShowPublicationTemplates" Style="{StaticResource CompactButtonStyle}" />
+      <Button Content="Новый черновик" Click="NewDraft" Style="{StaticResource CompactButtonStyle}" />
      </WrapPanel>
      <TextBlock Text="Новый пост" Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center" />
     </DockPanel>
@@ -154,7 +157,12 @@
            </StackPanel>
           </Expander>
          </Grid>
-         <TextBlock Text="«Оба» — русский и английский в одном посте. Английский вариант пока вводится вручную." Style="{StaticResource MutedTextStyle}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,12" />
+         <TextBlock Text="«Оба» — русский и английский в одном посте." Style="{StaticResource MutedTextStyle}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8" />
+         <WrapPanel x:Name="TranslationActions" Margin="0,0,0,6">
+          <Button Content="Перевести на английский" Tag="en" Click="TranslateDraft" Style="{StaticResource CompactButtonStyle}" />
+          <Button Content="Перевести на русский" Tag="ru" Click="TranslateDraft" Style="{StaticResource CompactButtonStyle}" />
+         </WrapPanel>
+         <TextBlock x:Name="TranslationNotice" Style="{StaticResource MutedTextStyle}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8" />
          <WrapPanel Margin="0,0,0,8">
           <TextBlock Text="Посмотреть для" Style="{StaticResource FieldLabelStyle}" VerticalAlignment="Center" Margin="0,0,12,0" />
           <ComboBox x:Name="PlatformPicker" Width="180" SelectedIndex="0" SelectionChanged="PlatformChanged">
@@ -267,6 +275,11 @@
           </StackPanel>
          </Grid>
         </CheckBox>
+        <CheckBox x:Name="ManualHashtags" Content="Указать хэштеги вручную" Click="DraftHashtagsModeChanged" Margin="0,8,0,4" />
+        <TextBox x:Name="DraftHashtags" Visibility="Collapsed" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42"
+                 AutomationProperties.Name="Хэштеги поста" TextChanged="DraftHashtagsChanged"
+                 ToolTip="Разделяйте пробелами или запятыми. Пустое поле отключает добавление хэштегов для поста." />
+        <CheckBox x:Name="AddSignature" IsChecked="True" Content="Добавить подпись площадки" Click="DraftSignatureChanged" Margin="0,8,0,4" />
         <TextBlock x:Name="ExtraDestinationHeading" Text="Другие каналы" FontWeight="SemiBold" Margin="0,12,0,4" />
         <ItemsControl x:Name="ExtraDestinations">
          <ItemsControl.ItemTemplate><DataTemplate>
@@ -279,6 +292,7 @@
        <StackPanel x:Name="ComposeActions" Grid.Row="2">
         <Button x:Name="SendButton" Style="{StaticResource PrimaryButtonStyle}" Content="Опубликовать сейчас" Click="SendPost" Margin="0,4,0,8" Padding="12,12" />
         <Button Content="В очередь" Click="QueueNow" Margin="0,0,0,8" />
+        <Button Content="Предпросмотр отправки…" Click="ShowPublicationPreview" Margin="0,0,0,8" />
 
        </StackPanel>
        <ScrollViewer Grid.Row="3" MaxHeight="160" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
@@ -332,6 +346,7 @@
        <WrapPanel>
         <Button x:Name="EditButton" Content="Сохранить изменение" Click="EditPost" IsEnabled="False" />
         <Button Content="Открыть сообщение" Click="OpenPost" />
+        <Button x:Name="ResendPngButton" Content="Дослать PNG" Click="ResendTelegramPng" Visibility="Collapsed" />
        </WrapPanel>
       </StackPanel>
      </ScrollViewer>
@@ -516,9 +531,13 @@
      <StackPanel Margin="0,0,20,0">
       <TextBlock Text="ПРИЛОЖЕНИЕ" Style="{StaticResource EyebrowStyle}" Margin="10,0,0,8" />
       <Button x:Name="SettingsGeneralNav" Style="{StaticResource SettingsNavigationStyle}" Content="Общие" Tag="general" Click="ShowSettingsCategory" />
+      <Button x:Name="SettingsJournalNav" Style="{StaticResource SettingsNavigationStyle}" Content="Журнал публикаций" Tag="journal" Click="ShowSettingsCategory" />
       <Button x:Name="SettingsMigrationNav" Style="{StaticResource SettingsNavigationStyle}" Content="Переход с Python" Tag="migration" Click="ShowSettingsCategory" />
       <Button x:Name="SettingsDestinationsNav" Style="{StaticResource SettingsNavigationStyle}" Content="Каналы публикации" Tag="destinations" Click="ShowSettingsCategory" />
       <Button x:Name="SettingsTextsNav" Style="{StaticResource SettingsNavigationStyle}" Content="Тексты площадок" Tag="texts" Click="ShowSettingsCategory" />
+      <Button x:Name="SettingsTranslationNav" Style="{StaticResource SettingsNavigationStyle}" Content="Перевод" Tag="translation" Click="ShowSettingsCategory" />
+      <Button x:Name="SettingsSignaturesNav" Style="{StaticResource SettingsNavigationStyle}" Content="Подписи" Tag="signatures" Click="ShowSettingsCategory" />
+      <Button x:Name="SettingsHashtagsNav" Style="{StaticResource SettingsNavigationStyle}" Content="Хэштеги" Tag="hashtags" Click="ShowSettingsCategory" />
       <TextBlock Text="ПЛОЩАДКИ" Style="{StaticResource EyebrowStyle}" Margin="10,22,0,8" />
       <Button x:Name="SettingsTelegramNav" Style="{StaticResource SettingsNavigationStyle}" Content="Telegram" Tag="telegram" Click="ShowSettingsCategory" />
       <Button x:Name="SettingsDiscordNav" Style="{StaticResource SettingsNavigationStyle}" Content="Discord" Tag="discord" Click="ShowSettingsCategory" />
@@ -547,6 +566,39 @@
          <Button Content="Открыть папку данных" Click="OpenData" HorizontalAlignment="Left" />
         </StackPanel>
        </Border>
+       <Border x:Name="SettingsJournalPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed">
+        <StackPanel>
+         <TextBlock Text="Журнал публикаций" Style="{StaticResource SectionTitleStyle}" />
+         <WrapPanel Margin="0,12,0,8">
+          <Button Content="Обновить журнал" Click="RefreshPublicationJournal" />
+          <CheckBox x:Name="JournalProblemsOnly" Content="Только с проблемами" Click="FilterPublicationJournal"
+                    VerticalAlignment="Center" Margin="12,0,0,0" />
+         </WrapPanel>
+         <ListView x:Name="JournalList" SelectionChanged="PublicationJournalSelectionChanged" MaxHeight="300"
+                   Background="#1A1D24" Foreground="#E8EAF0" AutomationProperties.Name="Записи журнала публикаций">
+          <ListView.ItemTemplate>
+           <DataTemplate>
+            <StackPanel Margin="4,4">
+             <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
+             <WrapPanel>
+              <TextBlock Text="{Binding CreatedText}" Margin="0,0,10,0" />
+              <TextBlock Text="{Binding Mode}" Margin="0,0,10,0" />
+              <TextBlock Text="{Binding Status}" />
+             </WrapPanel>
+            </StackPanel>
+           </DataTemplate>
+          </ListView.ItemTemplate>
+         </ListView>
+         <WrapPanel Margin="0,8,0,8">
+          <Button x:Name="JournalPrevious" Content="Новее" Click="PreviousJournalPage" IsEnabled="False" />
+          <Button x:Name="JournalNext" Content="Старее" Click="NextJournalPage" IsEnabled="False" />
+         </WrapPanel>
+         <TextBlock x:Name="JournalResult" TextWrapping="Wrap" Margin="0,8,0,8" />
+         <TextBlock x:Name="JournalSteps" TextWrapping="Wrap" Style="{StaticResource MutedTextStyle}" />
+         <Button x:Name="OpenJournalHistoryButton" Content="Открыть в истории" Click="OpenJournalHistory"
+                 IsEnabled="False" HorizontalAlignment="Left" Margin="0,12,0,0" />
+        </StackPanel>
+       </Border>
        <Border x:Name="SettingsMigrationPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed">
         <StackPanel>
          <TextBlock Text="Переход с Python" Style="{StaticResource SectionTitleStyle}" />
@@ -557,13 +609,15 @@
          <Button Content="Создать защищённую копию и прочитать данные" Click="ImportPythonProfile" HorizontalAlignment="Left" />
          <TextBlock x:Name="MigrationSummary" TextWrapping="Wrap" Foreground="#B4B9C6" Margin="0,12,0,12" />
          <TextBlock Text="Настройки подключений" Style="{StaticResource SectionTitleStyle}" />
-         <TextBlock Text="Выберите назначения для переноса. В этой версии можно подключить один канал Telegram и один webhook Discord. Остальные сохранены в копии. Настройки применяются в деморежиме; сетевых запросов при импорте нет." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,8,0,8" />
+         <TextBlock Text="Для Telegram выберите основной канал. Остальные каналы будут добавлены как дополнительные назначения, темы — как выключенные. Для Discord выберите основной webhook, остальные будут добавлены как дополнительные назначения. Импорт включает деморежим и сохраняет существующие дополнительные назначения." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,8,0,8" />
          <CheckBox x:Name="MigrationTelegram" Content="Перенести Telegram и токен бота" />
-         <ComboBox x:Name="MigrationChannels" Margin="0,6,0,10" />
+         <ComboBox x:Name="MigrationChannels" DisplayMemberPath="TelegramLabel" AutomationProperties.Name="Основной канал Telegram" Margin="0,6,0,10" />
          <CheckBox x:Name="MigrationDiscord" Content="Перенести Discord и секрет webhook" />
          <ComboBox x:Name="MigrationWebhooks" Margin="0,6,0,10" />
          <CheckBox x:Name="MigrationBluesky" Content="Перенести имя Bluesky (пароль приложения потребуется указать заново)" />
-         <CheckBox x:Name="MigrationReplace" Content="Разрешить замену существующих настроек выбранных площадок" Margin="0,12,0,8" />
+         <CheckBox x:Name="MigrationHashtags" Content="Заменить настройки хэштегов данными из Python" />
+         <CheckBox x:Name="MigrationSignatures" Content="Заменить подписи поддерживаемых площадок данными из Python" />
+         <CheckBox x:Name="MigrationReplace" Content="Разрешить замену основных подключений, включая токен бота" Margin="0,12,0,8" />
          <Button Content="Применить выбранные настройки" Click="ApplyMigrationSettings" HorizontalAlignment="Left" />
          <TextBlock Text="Черновики, шаблоны и задания для проверки" Style="{StaticResource SectionTitleStyle}" Margin="0,20,0,8" />
          <TextBlock Text="Расписание здесь на паузе: откройте запись в редакторе, проверьте текст и назначения, затем назначьте время заново. Неподдерживаемые поля остаются в защищённой копии." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" />
@@ -583,7 +637,14 @@
         <TextBlock x:Name="DestinationEditorHeading" Text="Новое назначение" Style="{StaticResource SectionTitleStyle}" Margin="0,15,0,8" />
         <TextBlock Text="Название" /><TextBox x:Name="DestinationName" />
         <ComboBox x:Name="DestinationPlatform" SelectionChanged="DestinationPlatformChanged"><ComboBoxItem Content="Telegram" /><ComboBoxItem Content="Discord" /></ComboBox>
-        <StackPanel x:Name="DestinationTelegramPanel"><TextBlock Text="Канал: @имя или -100…" /><TextBox x:Name="DestinationAddress" /></StackPanel>
+        <StackPanel x:Name="DestinationTelegramPanel">
+          <TextBlock Text="Канал или группа: @имя или -100…" /><TextBox x:Name="DestinationAddress" />
+          <TextBlock Text="ID темы форума (необязательно)" />
+          <TextBox x:Name="DestinationTopic" AutomationProperties.Name="ID темы Telegram" />
+          <CheckBox x:Name="DestinationTelegramSpoiler" Content="Скрывать фото 18+ под спойлером" />
+          <CheckBox x:Name="DestinationPngOriginals" Content="PNG-оригиналы ответом на пост" />
+          <Button Content="Проверить права бота" Click="CheckAdditionalTelegramDestination" HorizontalAlignment="Left" />
+        </StackPanel>
         <StackPanel x:Name="DestinationSecretPanel" Visibility="Collapsed"><TextBlock Text="Webhook Discord — секретная ссылка" /><PasswordBox x:Name="DestinationSecret" /></StackPanel>
         <TextBlock Text="Какие посты сюда отправлять" />
         <ComboBox x:Name="DestinationRating" SelectedIndex="0"><ComboBoxItem Content="Любой рейтинг" /><ComboBoxItem Content="Только SFW" /><ComboBoxItem Content="Только 18+" /></ComboBox>
@@ -605,12 +666,70 @@
          <Button Content="Сохранить отдельные тексты" Click="SaveCustomTextSettings" HorizontalAlignment="Left" />
         </StackPanel>
        </Border>
+       <Border x:Name="SettingsSignaturesPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed">
+        <StackPanel>
+         <TextBlock Text="Подписи площадок" Style="{StaticResource SectionTitleStyle}" />
+         <TextBlock Text="Площадка" Margin="0,12,0,0" />
+         <ComboBox x:Name="SignaturePlatform" SelectedIndex="0" SelectionChanged="SignaturePlatformChanged"
+                   AutomationProperties.Name="Площадка подписи">
+          <ComboBoxItem Content="Telegram" Tag="telegram" /><ComboBoxItem Content="Discord" Tag="discord" />
+          <ComboBoxItem Content="Bluesky" Tag="bluesky" />
+         </ComboBox>
+         <CheckBox x:Name="SignatureEnabled" Content="Использовать подпись для этой площадки" />
+         <TextBlock Text="SFW" /><TextBox x:Name="SignatureSafe" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42" />
+         <TextBlock Text="18+" /><TextBox x:Name="SignatureMature" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42" />
+         <TextBlock Text="English · SFW" /><TextBox x:Name="SignatureEnglishSafe" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42" />
+         <TextBlock Text="English · 18+" /><TextBox x:Name="SignatureEnglishMature" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42" />
+         <Button Content="Сохранить подпись" Click="SavePublicationSignature" HorizontalAlignment="Left" />
+        </StackPanel>
+       </Border>
+       <Border x:Name="SettingsHashtagsPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed">
+        <StackPanel>
+         <TextBlock Text="Хэштеги" Style="{StaticResource SectionTitleStyle}" />
+         <CheckBox x:Name="EnableHashtags" Content="Добавлять хэштеги" Margin="0,12,0,0" />
+         <WrapPanel>
+          <CheckBox x:Name="TelegramHashtags" Content="Telegram" Margin="0,0,16,0" />
+          <CheckBox x:Name="DiscordHashtags" Content="Discord" Margin="0,0,16,0" />
+          <CheckBox x:Name="BlueskyHashtags" Content="Bluesky" />
+         </WrapPanel>
+         <CheckBox x:Name="HashtagsAtEnd" Content="После текста, перед подписью" />
+         <TextBlock Text="Постоянные хэштеги (через пробел или запятую)" />
+         <TextBox x:Name="ConstantHashtags" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42" />
+         <TextBlock Text="Хэштег для SFW" /><TextBox x:Name="SfwHashtag" />
+         <TextBlock Text="Хэштег для эротики" /><TextBox x:Name="EroticHashtag" />
+         <TextBlock Text="Хэштег для откровенных постов" /><TextBox x:Name="ExplicitHashtag" />
+         <Button Content="Сохранить хэштеги" Click="SavePublicationHashtags" HorizontalAlignment="Left" />
+        </StackPanel>
+       </Border>
+       <Border x:Name="SettingsTranslationPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed">
+        <StackPanel>
+         <TextBlock Text="Перевод" Style="{StaticResource SectionTitleStyle}" />
+         <TextBlock Text="Кнопка перевода отправляет заголовок и описание выбранному сервису. Для локальной модели укажите адрес её OpenAI-совместимого API."
+                    Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,8,0,12" />
+         <Label Target="{Binding ElementName=TranslationAddress}" Content="Адрес API" Padding="0" />
+         <TextBox x:Name="TranslationAddress" />
+         <Label Target="{Binding ElementName=TranslationModel}" Content="Модель" Padding="0" />
+         <TextBox x:Name="TranslationModel" />
+         <Label Target="{Binding ElementName=TranslationStyle}" Content="Пожелания к стилю" Padding="0" />
+         <TextBox x:Name="TranslationStyle" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="300" MinHeight="50" />
+         <Label Target="{Binding ElementName=TranslationKey}" Content="Новый API-ключ" Padding="0" />
+         <PasswordBox x:Name="TranslationKey" />
+         <TextBlock x:Name="TranslationKeyStatus" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" />
+         <CheckBox x:Name="ClearTranslationKey" Content="Удалить сохранённый ключ" Margin="0,8,0,8" />
+         <WrapPanel>
+          <Button Content="Сохранить настройки" Click="SaveTranslationSettings" />
+          <Button Content="Проверить сохранённое подключение" Click="CheckTranslation" />
+         </WrapPanel>
+        </StackPanel>
+       </Border>
        <Border x:Name="SettingsTelegramPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed">
         <StackPanel>
          <TextBlock Text="Telegram • основной канал и бот" Style="{StaticResource PageTitleStyle}" Margin="0,0,0,16" />
          <CheckBox x:Name="DemoInput" Content="Деморежим основного канала — без запросов в Telegram" IsChecked="True" />
          <TextBlock Text="Канал: @имя или -100…" />
          <TextBox x:Name="ChatInput" />
+         <CheckBox x:Name="PrimaryTelegramSpoiler" Content="Скрывать фото 18+ под спойлером" />
+         <CheckBox x:Name="PrimaryTelegramPngOriginals" Content="PNG-оригиналы ответом на пост" />
          <TextBlock Text="Рейтинг основного канала" /><ComboBox x:Name="PrimaryTelegramRating" SelectedIndex="0"><ComboBoxItem Content="Любой рейтинг" /><ComboBoxItem Content="Только SFW" /><ComboBoxItem Content="Только 18+" /></ComboBox>
          <TextBlock Text="Токен бота из @BotFather" />
          <PasswordBox x:Name="TokenInput" />
@@ -618,6 +737,7 @@
          <WrapPanel>
           <Button Content="Сохранить настройки" Click="SaveSettings" />
           <Button Content="Проверить бота" Click="CheckBot" />
+          <Button Content="Проверить права в чате" Click="CheckPrimaryTelegramDestination" />
          </WrapPanel>
         </StackPanel>
        </Border>

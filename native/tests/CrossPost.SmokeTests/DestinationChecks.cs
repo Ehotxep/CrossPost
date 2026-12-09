@@ -30,6 +30,30 @@ internal static class DestinationChecks
             }
             Check(job.Options.Chat == "123" && job.BotId == "webhook1", "Snapshot mutated"); return Task.CompletedTask;
         });
+        await run("Telegram queue persists distinct topics in one chat and rejects a moved topic", async () =>
+        {
+            var folder = Path.Combine(Path.GetTempPath(), "crosspost-topics-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var store = new Store(folder);
+                await store.InitializeAsync();
+                var general = new DestinationProfile("general", "General", new(false, "-100777"), "123");
+                var art = new DestinationProfile("art", "Art", general.Options with { TelegramTopicId = 77 }, "123");
+                var profiles = new[] { general, art };
+                var targets = DestinationRouting.Select(profiles, ["general", "art"], "sfw");
+                await new QueuePlanner(store).AddBatchAsync(new Draft("Post"), targets, DateTimeOffset.UtcNow);
+                var queued = await new Store(folder).QueueAsync();
+                Check(queued.Single(j => j.Options.DestinationId == "general").Options.TelegramTopicId is null, "Old chat gained a topic");
+                var topicJob = queued.Single(j => j.Options.DestinationId == "art");
+                Check(topicJob.Options.TelegramTopicId == 77, "Topic was not persisted");
+                DestinationRouting.RequireForJob(topicJob, profiles);
+                var moved = art with { Options = art.Options with { TelegramTopicId = 23 } };
+                try { DestinationRouting.RequireForJob(topicJob, [general, moved]); }
+                catch (QueuePausedException) { return; }
+                throw new Exception("A topic change redirected a previously queued job");
+            }
+            finally { Directory.Delete(folder, true); }
+        });
         await run("multi-destination batch keeps exact channels and one work; invalid rating rolls back whole batch", async () =>
         {
             var folder = Path.Combine(Path.GetTempPath(), "crosspost-targets-" + Guid.NewGuid().ToString("N"));

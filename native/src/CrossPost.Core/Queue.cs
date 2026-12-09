@@ -20,7 +20,14 @@ public static class ScheduleTime
     }
 }
 
-public record PublishTarget(AppOptions Options, string CredentialId);
+public record PublishTarget(AppOptions Options, string CredentialId)
+{
+    public void ValidateConnection()
+    {
+        if (!Options.Demo && (string.IsNullOrWhiteSpace(Options.Chat) || string.IsNullOrWhiteSpace(CredentialId)))
+            throw new InvalidOperationException($"{PublishLimits.Name(Options.Platform)}: сохраните настройки назначения.");
+    }
+}
 
 public sealed class QueuePlanner(Store store)
 {
@@ -32,14 +39,14 @@ public sealed class QueuePlanner(Store store)
     public async Task<ScheduledPost[]> AddBatchAsync(Draft draft, PublishTarget[] targets, DateTimeOffset due, CancellationToken ct = default)
     {
         if (targets.Length == 0) throw new InvalidOperationException("Выберите назначения публикации.");
-        if (targets.Select(target => (target.Options.Platform, target.Options.Chat)).Distinct().Count() != targets.Length)
+        if (targets.Select(target => DestinationRouting.Key(target.Options)).Distinct().Count() != targets.Length)
             throw new InvalidOperationException("Назначение выбрано несколько раз.");
         foreach (var target in targets)
         {
+            DestinationRouting.ValidateTopic(target.Options);
             draft.Validate(target.Options.Platform);
             if (!DestinationRouting.Accepts(target.Options.RatingRule, draft.ContentLabel)) throw new InvalidOperationException("Рейтинг поста не подходит выбранному назначению.");
-            if (!target.Options.Demo && (string.IsNullOrWhiteSpace(target.Options.Chat) || string.IsNullOrWhiteSpace(target.CredentialId)))
-                throw new InvalidOperationException($"{PublishLimits.Name(target.Options.Platform)}: сохраните настройки назначения.");
+            target.ValidateConnection();
         }
         var workId = Guid.NewGuid(); var jobs = new List<ScheduledPost>(); var folders = new List<string>();
         try
@@ -51,8 +58,11 @@ public sealed class QueuePlanner(Store store)
                 var copies = new List<string>();
                 for (var index = 0; index < draft.Images.Length; index++)
                 {
-                    Directory.CreateDirectory(folder); var path = draft.Images[index];
-                    var copy = Path.Combine(folder, index + Path.GetExtension(path).ToLowerInvariant());
+                    var path = draft.Images[index];
+                    var copy = target.Options is { Platform: "telegram", SendTelegramPngOriginals: true } && Draft.IsPng(path)
+                        ? Path.Combine(folder, index.ToString(System.Globalization.CultureInfo.InvariantCulture), Path.GetFileName(path))
+                        : Path.Combine(folder, index + Path.GetExtension(path).ToLowerInvariant());
+                    Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
                     await using (var input = File.OpenRead(path))
                     await using (var output = new FileStream(copy, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
                         await input.CopyToAsync(output, ct);

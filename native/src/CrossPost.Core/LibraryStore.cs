@@ -5,7 +5,7 @@ namespace CrossPost.Core;
 
 public sealed partial class Store
 {
-    public const int SchemaVersion = 6;
+    public const int SchemaVersion = 9;
     internal Task<SqliteConnection> OpenForImportAsync() => OpenAsync();
     public async Task<string> BackupAsync(string reason)
     {
@@ -26,7 +26,7 @@ public sealed partial class Store
         if (Convert.ToInt32(await exists.ExecuteScalarAsync()) > 0) await BackupAsync("before-library");
         using var transaction = connection.BeginTransaction(deferred: false);
         using var create = connection.CreateCommand(); create.Transaction = transaction;
-        create.CommandText = """
+        create.CommandText = $"""
             CREATE TABLE IF NOT EXISTS native_projection(native_id TEXT PRIMARY KEY,json TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS library_posts(id TEXT PRIMARY KEY,work_id TEXT NOT NULL,json TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS library_work ON library_posts(work_id);
@@ -37,7 +37,7 @@ public sealed partial class Store
             CREATE TABLE IF NOT EXISTS library_group_events(id TEXT PRIMARY KEY,at TEXT,kind TEXT,posts TEXT);
             CREATE TABLE IF NOT EXISTS legacy_rules_applied(id TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS legacy_imports(id TEXT PRIMARY KEY,json TEXT NOT NULL);
-            PRAGMA user_version=6;
+            PRAGMA user_version={SchemaVersion};
             """;
         await create.ExecuteNonQueryAsync();
         using var hasPublications = connection.CreateCommand(); hasPublications.Transaction = transaction;

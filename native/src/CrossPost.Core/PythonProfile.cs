@@ -1,16 +1,24 @@
+using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
 namespace CrossPost.Core;
 
-public record MigrationDestination(string Id, string Name, string RatingRule = "all") { public override string ToString() => Name; }
+public record MigrationDestination(string Id, string Name, string RatingRule = "all",
+    int? TelegramTopicId = null, bool SendTelegramPngOriginals = false)
+{
+    public string TelegramLabel => $"{Name} · {Id}";
+    public override string ToString() => Name;
+}
 public record MigrationItem(string Key, string Kind, string Name, Draft Draft, string[] Warnings)
 {
     public override string ToString() => $"{Kind}: {Name}";
 }
 public record MigrationRecord(string Archive, string Source, MigrationItem[] Items, string[] Notes);
 public record MigrationSettings(AppOptions Telegram, string TelegramToken, MigrationDestination[] Channels,
-    DiscordOptions Discord, string[] Webhooks, MigrationDestination[] DiscordDestinations, BlueskyOptions Bluesky);
+    DiscordOptions Discord, string[] Webhooks, MigrationDestination[] DiscordDestinations, BlueskyOptions Bluesky,
+    MigrationDestination[] TelegramTopics, string[] TelegramNotes, int UnsupportedDiscordWebhooks, Dictionary<string, PublicationSignature> Signatures, PublicationHashtags? Hashtags);
 
 public static class PythonProfile
 {
@@ -29,18 +37,192 @@ public static class PythonProfile
     {
         var settings = await JsonAsync(archive, "publish.json", ct);
         var telegram = Property(settings, "telegram"); var discord = Property(settings, "discord"); var bluesky = Property(settings, "bluesky");
-        var channels = Array(Property(telegram, "channels")).Where(c => Text(c, "id").Length > 0)
-            .Select(c => new MigrationDestination(Text(c, "id"), Text(c, "title") + " · " + Text(c, "id"), DestinationRating(c))).ToList();
-        var group = Property(telegram, "group");
-        if (Text(group, "id").Length > 0) channels.Add(new(Text(group, "id"), Text(group, "title") + " · " + Text(group, "id") + " (темы требуют настройки)"));
+        var (channels, topics, notes) = ReadTelegramDestinations(telegram);
         var hooks = Array(Property(discord, "webhooks"));
-        var urls = hooks.Select(h => Text(h, "url")).ToArray();
-        var destinations = hooks.Select((h, i) => new MigrationDestination(i.ToString(), Text(h, "name") is { Length: > 0 } name ? name : $"Webhook {i + 1}", DestinationRating(h))).ToArray();
+        var urls = new List<string>();
+        var destinations = new List<MigrationDestination>();
+        var usedWebhooks = new HashSet<string>();
+        var unsupportedWebhooks = 0;
+        foreach (var hook in hooks)
+        {
+            var url = Text(hook, "url");
+            DiscordEndpoint endpoint;
+            try { endpoint = DiscordEndpoint.Parse(url); }
+            catch (InvalidOperationException) { unsupportedWebhooks++; continue; }
+            if (!usedWebhooks.Add(endpoint.Id)) continue;
+            var name = Text(hook, "name").Trim();
+            var token = url.Trim().TrimEnd('/').Split('/')[^1];
+            if (name.Length == 0 || name.Contains(token, StringComparison.Ordinal))
+                name = endpoint.ToString();
+            urls.Add(url);
+            destinations.Add(new(endpoint.Id, name, DestinationRating(hook)));
+        }
+        var signatureSettings = Property(settings, "signatures");
+        var signatures = new Dictionary<string, PublicationSignature>();
+        foreach (var platform in new[] { "telegram", "discord", "bluesky" })
+        {
+            var rule = Property(Property(signatureSettings, "platforms"), platform);
+            var enabled = Property(Property(signatureSettings, "use"), platform);
+            if (rule.ValueKind != JsonValueKind.Object && enabled.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) continue;
+            var english = Property(rule, "en");
+            signatures[platform] = new(enabled.ValueKind != JsonValueKind.False, Text(rule, "sfw"),
+                Text(rule, "nsfw"), Text(english, "sfw"), Text(english, "nsfw"));
+        }
+        var hashtagSettings = Property(settings, "hashtags");
+        var ratingTags = Property(hashtagSettings, "rating_tags");
+        var tagPlatforms = Property(hashtagSettings, "use");
+        string RatingTag(string key, string fallback) => Property(ratingTags, key).ValueKind == JsonValueKind.Undefined
+            ? fallback : Text(ratingTags, key);
+        var hashtags = hashtagSettings.ValueKind == JsonValueKind.Object
+            ? new PublicationHashtags(Flag(hashtagSettings, "enabled", true), Text(hashtagSettings, "position") == "end",
+                ReadHashtags(Property(hashtagSettings, "constant")) ?? "", RatingTag("sfw", "sfw"),
+                RatingTag("erotic", "nsfw"), RatingTag("explicit", "nsfw"), Flag(tagPlatforms, "telegram", true), Flag(tagPlatforms, "discord", true),
+                Flag(tagPlatforms, "bluesky", true))
+            : null;
         // Python OAuth/JWT sessions are preserved in the archive, never treated as app passwords.
-        return new(new(Demo: true, Spoiler: Flag(telegram, "spoiler_nsfw", true)), Text(telegram, "bot_token"), channels.ToArray(),
+        return new(new(Demo: true, Spoiler: Flag(telegram, "spoiler_nsfw", true)), Text(telegram, "bot_token"), channels,
             new(Demo: true, Spoiler: Flag(discord, "blur_nsfw", true), SuppressEmbeds: Flag(discord, "no_previews", true)),
-            urls, destinations, new(Demo: true, Handle: Text(bluesky, "handle")));
+            urls.ToArray(), destinations.ToArray(), new(Demo: true, Handle: Text(bluesky, "handle")), topics, notes, unsupportedWebhooks, signatures, hashtags);
     }
+    private static string? ReadHashtags(JsonElement items) => items.ValueKind == JsonValueKind.Array
+        ? string.Join(" ", items.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String)
+            .Select(item => PublicationHashtags.NormalizeTag(item.GetString() ?? "")).Where(tag => tag.Length > 0))
+        : null;
+
+    private static string TelegramAddress(string value)
+    {
+        var address = value.Trim();
+        var link = Regex.Match(address, @"^(?:https?://)?t\.me/(?:c/([0-9]+)|([A-Za-z][A-Za-z0-9_]{3,}))(?=[/?#]|$)",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        if (link.Success) address = link.Groups[1].Success ? link.Groups[1].Value : "@" + link.Groups[2].Value;
+        if (Regex.IsMatch(address, @"^-?[1-9][0-9]*$"))
+        {
+            var chatId = address.StartsWith('-') ? address : "-100" + address;
+            return long.TryParse(chatId, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _) ? chatId : "";
+        }
+        return Regex.IsMatch(address, @"^@?[A-Za-z][A-Za-z0-9_]{3,}$") ? "@" + address.TrimStart('@') : "";
+    }
+
+    private static (MigrationDestination[] Channels, MigrationDestination[] Topics, string[] Notes) ReadTelegramDestinations(JsonElement telegram)
+    {
+        var channels = new List<MigrationDestination>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var notes = new HashSet<string>();
+        foreach (var channel in Array(Property(telegram, "channels")))
+        {
+            var address = TelegramAddress(Text(channel, "id"));
+            var rating = Text(channel, "rating");
+            if (address.Length == 0 || rating is not ("" or "all" or "sfw" or "nsfw"))
+            {
+                notes.Add("Каналы Telegram с неизвестным адресом или правилом рейтинга оставлены в копии.");
+                continue;
+            }
+            if (!seen.Add(address))
+            {
+                notes.Add("Повторяющиеся адреса Telegram представлены первой записью. Проверьте их правила перед отправкой.");
+                continue;
+            }
+
+            var title = Text(channel, "title").Trim();
+            var mode = Text(channel, "originals");
+            if (mode.Length == 0) mode = Text(telegram, "originals");
+            if (!mode.Equals("reply", StringComparison.OrdinalIgnoreCase) && !mode.Equals("none", StringComparison.OrdinalIgnoreCase))
+                notes.Add("PNG в комментариях не включены при переносе. Поддерживается отправка PNG ответом на пост.");
+            var name = title.Length > 0 ? title : address;
+            channels.Add(new(address, name, DestinationRating(channel),
+                SendTelegramPngOriginals: mode.Equals("reply", StringComparison.OrdinalIgnoreCase)));
+        }
+
+        var group = Property(telegram, "group");
+        var groupAddress = TelegramAddress(Text(group, "id"));
+        var groupName = Text(group, "title").Trim();
+        if (groupName.Length == 0) groupName = groupAddress;
+        var topics = new List<MigrationDestination>();
+        if (groupAddress.Length > 0)
+        {
+            foreach (var rating in new[] { "sfw", "nsfw" })
+            {
+                if (!int.TryParse(Text(group, rating + "_topic"), NumberStyles.None, CultureInfo.InvariantCulture, out var topic)
+                    || topic <= 0) continue;
+                var title = Text(group, rating + "_topic_title").Trim();
+                if (title.Length == 0) title = $"Тема {topic}";
+                var duplicate = topics.FindIndex(item => item.TelegramTopicId == topic);
+                if (duplicate >= 0)
+                    topics[duplicate] = topics[duplicate] with { RatingRule = "all" };
+                else
+                    topics.Add(new(groupAddress, $"{groupName} · {title}", rating, TelegramTopicId: topic));
+            }
+            if (topics.Count > 0)
+                notes.Add("Темы пересылки будут добавлены как выключенные назначения. После включения CrossPost отправляет туда отдельные посты.");
+            else
+                notes.Add("Группа Telegram без сохранённого ID темы оставлена в копии.");
+        }
+        if (Text(telegram, "transport") == "mtproto")
+            notes.Add("MTProto остаётся в копии. Нативная версия использует Bot API.");
+        return (channels.ToArray(), topics.ToArray(), notes.ToArray());
+    }
+
+    public static (AppOptions Primary, DestinationProfile[] Additional) PlanTelegramMigration(
+        MigrationSettings settings, MigrationDestination? mainChannel, IEnumerable<DestinationProfile> existing)
+    {
+        if (settings.Channels.Length > 0 && (mainChannel is null || !settings.Channels.Contains(mainChannel)))
+            throw new InvalidOperationException("Выберите основной канал Telegram.");
+        if (settings.Channels.Length == 0 && settings.TelegramTopics.Length == 0)
+            throw new InvalidOperationException("В Python-профиле нет поддерживаемых назначений Telegram.");
+
+        var credential = TelegramClient.BotId(settings.TelegramToken);
+        static (string Chat, int? Topic) Address(string chat, int? topic) => (chat.ToUpperInvariant(), topic);
+        var additional = existing.ToList();
+        var used = additional.Where(profile => profile.Options.Platform == "telegram")
+            .Select(profile => Address(profile.Options.Chat, profile.Options.TelegramTopicId)).ToHashSet();
+        var primary = settings.Telegram;
+        if (mainChannel is not null)
+        {
+            if (!used.Add(Address(mainChannel.Id, null)))
+                throw new InvalidOperationException("Этот канал уже есть в дополнительных назначениях. Выберите другой основной канал.");
+            primary = primary with { Chat = mainChannel.Id, RatingRule = mainChannel.RatingRule,
+                SendTelegramPngOriginals = mainChannel.SendTelegramPngOriginals };
+        }
+
+        foreach (var destination in settings.Channels.Where(channel => channel != mainChannel).Concat(settings.TelegramTopics))
+        {
+            if (!used.Add(Address(destination.Id, destination.TelegramTopicId))) continue;
+            var id = Guid.NewGuid().ToString("N");
+            var options = settings.Telegram with { DestinationId = id, Chat = destination.Id, RatingRule = destination.RatingRule,
+                TelegramTopicId = destination.TelegramTopicId, SendTelegramPngOriginals = destination.SendTelegramPngOriginals };
+            additional.Add(new(id, destination.Name, options, credential, Enabled: destination.TelegramTopicId is null));
+        }
+        return (primary, additional.ToArray());
+    }
+
+    public static (DiscordOptions Primary, DestinationProfile[] Additional, Dictionary<string, string> Secrets)
+        PlanDiscordMigration(MigrationSettings settings, MigrationDestination? mainWebhook, IEnumerable<DestinationProfile> existing)
+    {
+        var index = System.Array.IndexOf(settings.DiscordDestinations, mainWebhook);
+        if (index < 0 || mainWebhook is null) throw new InvalidOperationException("Выберите основной webhook Discord.");
+
+        var additional = existing.ToList();
+        var used = additional.Where(profile => profile.Options.Platform == "discord")
+            .Select(profile => profile.CredentialId).ToHashSet(StringComparer.Ordinal);
+        if (!used.Add(mainWebhook.Id))
+            throw new InvalidOperationException("Этот webhook уже есть в дополнительных назначениях. Выберите другой основной webhook.");
+        var primary = settings.Discord with { WebhookId = mainWebhook.Id, Name = mainWebhook.Name, RatingRule = mainWebhook.RatingRule };
+        var secrets = new Dictionary<string, string> { ["discord"] = settings.Webhooks[index] };
+
+        foreach (var (destination, url) in settings.DiscordDestinations.Zip(settings.Webhooks))
+        {
+            if (!used.Add(destination.Id)) continue;
+            var id = Guid.NewGuid().ToString("N");
+            var options = settings.Discord.PublishOptions with
+            {
+                Chat = "demo-" + id, DestinationId = id, RatingRule = destination.RatingRule
+            };
+            additional.Add(new(id, destination.Name, options, destination.Id));
+            secrets["destination:" + id] = url;
+        }
+        return (primary, additional.ToArray(), secrets);
+    }
+
     public static async Task<MigrationRecord> PrepareAsync(EncryptedProfileArchive archive, string source, string mediaFolder, CancellationToken ct = default)
     {
         var items = new List<MigrationItem>(); var notes = new List<string>();
@@ -82,10 +264,11 @@ public static class PythonProfile
                     : new(enabled, customTitle, text, Language: language, Initialized: custom.ValueKind == JsonValueKind.Object);
             }
             var label = Text(raw, "rating") switch { "erotic" or "q" or "questionable" => "erotic", "explicit" or "e" or "nsfw" => "explicit", _ => "sfw" };
-            warnings.Add("Перед отправкой проверьте подпись, ссылки, хештеги, язык и площадки: профили, подписи и правила Python пока автоматически не применяются.");
+            warnings.Add("Перед отправкой проверьте подпись, ссылки, хештеги, язык и площадки: профили и правила Python пока автоматически не применяются.");
             if (kind == "Расписание" || kind == "Архив расписания") warnings.Add(kind == "Архив расписания" ? "Это архивное задание: оно уже могло быть отправлено. Проверьте историю и площадку перед повтором; в рабочую очередь оно не добавлено." : "Задание на паузе для проверки. В рабочую очередь не добавлено; назначьте время заново после проверки.");
             var draft = new Draft(Text(raw, "title"), Text(raw, "text"), images.FirstOrDefault(), images.Skip(1).ToArray(), alts.ToArray(), label,
-                Text(english, "title"), Text(english, "text"), PlatformTexts: platformTexts);
+                Text(english, "title"), Text(english, "text"), PlatformTexts: platformTexts,
+                IncludeSignature: Flag(raw, "signature", true), Hashtags: ReadHashtags(Property(raw, "hashtags")));
             items.Add(new(key, kind, string.IsNullOrWhiteSpace(name) ? draft.Title is { Length: > 0 } title ? title : "Без названия" : name, draft, warnings.Distinct().ToArray()));
         }
         var current = Property(ui, "draft");

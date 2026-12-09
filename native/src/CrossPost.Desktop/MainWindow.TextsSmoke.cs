@@ -33,6 +33,27 @@ public partial class MainWindow
         await InitializeTextsAsync(restored);
         if (PreviewText.Text.Contains(_textSmokeOriginal.Title) || !CurrentDraft.SameContent(draft) || CustomTextToggle.IsChecked != true)
             throw new InvalidOperationException("Restoring text controls changed the draft");
+        var selectedBeforePreview = (TargetTelegram.IsChecked, TargetDiscord.IsChecked, TargetBluesky.IsChecked);
+        try
+        {
+            TargetTelegram.IsChecked = TargetDiscord.IsChecked = TargetBluesky.IsChecked = true;
+            var reviews = ReviewDestinations(draft);
+            if (!reviews.Any(row => row.Heading.StartsWith("Discord", StringComparison.Ordinal) && row.Text.Contains("Native English title"))
+                || !reviews.Any(row => row.Heading.StartsWith("Bluesky", StringComparison.Ordinal) && row.Text.StartsWith("Short Bluesky", StringComparison.Ordinal))
+                || reviews.Any(row => row.Problem.Length > 0))
+                throw new InvalidOperationException("Publication review did not show the selected per-platform texts");
+            var preview = new PublicationPreviewWindow(reviews) { Owner = this, ShowActivated = false };
+            try
+            {
+                preview.Show();
+                preview.UpdateLayout();
+            }
+            finally { preview.Close(); }
+        }
+        finally
+        {
+            (TargetTelegram.IsChecked, TargetDiscord.IsChecked, TargetBluesky.IsChecked) = selectedBeforePreview;
+        }
         await _store.SaveDocumentAsync("batch-worker-smoke-texts", new[] { "telegram","discord","bluesky" }.ToDictionary(platform => platform, platform => draft.ForPlatform(platform).PlainText));
     }
     private async Task RestoreTextSmokeAsync()

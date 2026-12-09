@@ -1,6 +1,16 @@
 namespace CrossPost.Core;
 
 public record PlatformText(bool Enabled = false, string Title = "", string Text = "", string EnglishTitle = "", string EnglishText = "", string Language = "inherit", bool Initialized = false);
+public record PublicationSignature(bool Enabled = true, string Safe = "", string Mature = "", string EnglishSafe = "", string EnglishMature = "")
+{
+    public string For(string language, string rating)
+    {
+        if (!Enabled) return "";
+        var english = language == "en" && (!string.IsNullOrWhiteSpace(EnglishSafe) || !string.IsNullOrWhiteSpace(EnglishMature));
+        return (english ? (rating == "sfw" ? EnglishSafe : EnglishMature) : (rating == "sfw" ? Safe : Mature)).Trim();
+    }
+}
+
 public sealed partial record Draft
 {
     public string LanguageFor(string platform)
@@ -23,9 +33,20 @@ public sealed partial record Draft
             throw new InvalidOperationException($"{PublishLimits.Name(platform)}: заполните русский текст или выберите English.");
         var title = language == "en" ? source.EnglishTitle : source.Title;
         var body = language switch { "en" => source.EnglishText, "both" => Join(source.Text, source.EnglishTitle, source.EnglishText), _ => source.Text };
-        return this with { Title = title.Trim(), Text = body.Trim(), EnglishTitle = "", EnglishText = "", PlatformTexts = null, Language = "ru" };
+        if (!string.IsNullOrWhiteSpace(title) || !string.IsNullOrWhiteSpace(body) || Images.Length > 0)
+        {
+            var signature = IncludeSignature ? Signatures?.GetValueOrDefault(platform)?.For(language, ContentLabel) ?? "" : "";
+            if (HashtagSettings is not null || Hashtags is not null)
+                body = (HashtagSettings ?? new()).Apply(platform, ContentLabel, Hashtags, title, body, signature);
+            body = Join(body, signature);
+        }
+        return this with
+        {
+            Title = title.Trim(), Text = body.Trim(), EnglishTitle = "", EnglishText = "",
+            PlatformTexts = null, Language = "ru", Signatures = null, Hashtags = null, HashtagSettings = null
+        };
     }
-    private bool SameTextVariants(Draft other) => EnglishTitle == other.EnglishTitle && EnglishText == other.EnglishText && Language == other.Language
+    private bool SameTextVariants(Draft other) => IncludeSignature == other.IncludeSignature && Hashtags == other.Hashtags && EnglishTitle == other.EnglishTitle && EnglishText == other.EnglishText && Language == other.Language
         && (PlatformTexts ?? []).Count == (other.PlatformTexts ?? []).Count
         && (PlatformTexts ?? []).All(pair => other.PlatformTexts is { } rules && rules.TryGetValue(pair.Key, out var value) && pair.Value == value);
 }

@@ -13,12 +13,16 @@ public partial class MainWindow
         var source = Path.Combine(Path.GetTempPath(), "crosspost-python-ui-" + Guid.NewGuid().ToString("N"));
         var credentials = SecretVault.Capture(["telegram", "discord", "bluesky"]);
         var originalTelegram = _options; var originalDiscord = _discord; var originalBluesky = _bluesky;
+        var originalDestinations = _destinations;
+        var originalSelection = _extraSelected.ToArray();
+        var originalSignatures = _publicationSignatures;
+        var originalHashtags = _hashtagSettings;
         Directory.CreateDirectory(Path.Combine(source, "uploads", "0123456789abcdef"));
         try
         {
             File.Copy(Path.Combine(App.DataFolder, "first.png"), Path.Combine(source, "uploads", "0123456789abcdef", "original.png"));
             await File.WriteAllTextAsync(Path.Combine(source, "publish.json"), """
-                {"telegram":{"bot_token":"123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","channels":[{"id":"-100123","title":"Imported demo"}]},"discord":{"webhooks":[{"name":"Imported art","url":"https://discord.com/api/webhooks/123456789/abcdefghijklmnopqrstuvwxyz123456789"}]},"bluesky":{"handle":"imported.bsky.social"},"unknown_key":"archive-secret"}
+                {"telegram":{"bot_token":"123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","channels":[{"id":"-100123","title":"Imported demo","originals":"reply"},{"id":"-100124","title":"Second demo","rating":"nsfw"}],"group":{"id":"-100777","title":"Forum","sfw_topic":17}},"discord":{"webhooks":[{"name":"Imported art","url":"https://discord.com/api/webhooks/123456789/abcdefghijklmnopqrstuvwxyz123456789"},{"name":"Imported second","url":"https://discord.com/api/webhooks/987654321/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","rating":"nsfw"}]},"bluesky":{"handle":"imported.bsky.social"},"hashtags":{"constant":["Лиса"],"position":"end","use":{"discord":false}},"signatures":{"platforms":{"telegram":{"sfw":"Импортированная подпись"}}},"unknown_key":"archive-secret"}
                 """);
             await File.WriteAllTextAsync(Path.Combine(source, "ui.json"), """
                 {"draft":{"title":"Из Python","text":"Проверка переноса","files":["0123456789abcdef"],"variants":{"en":{"title":"Imported","text":"English body"}}}}
@@ -27,7 +31,7 @@ public partial class MainWindow
             if (!SettingsMigrationPanel.IsVisible || SettingsGeneralPanel.IsVisible) throw new InvalidOperationException("Migration settings navigation failed");
             MigrationSource.Text = source; MigrationPythonClosed.IsChecked = true;
             await CreateMigrationAsync(CancellationToken.None);
-            if (_migration?.Items.Length != 1 || MigrationItems.Items.Count != 1 || MigrationChannels.SelectedIndex != 0 || MigrationWebhooks.SelectedIndex != 0)
+            if (_migration?.Items.Length != 1 || MigrationItems.Items.Count != 1 || MigrationChannels.Items.Count != 2 || MigrationChannels.SelectedIndex != -1 || MigrationWebhooks.Items.Count != 2 || MigrationWebhooks.SelectedIndex != -1)
                 throw new InvalidOperationException("Migration inventory or account selection failed");
             using (var archive = await EncryptedProfileArchive.OpenAsync(_migration.Archive, UnwrapMigrationKey))
             {
@@ -39,12 +43,29 @@ public partial class MainWindow
                 if (!refused) throw new InvalidOperationException("Wrong DPAPI archive context accepted");
             }
             await CaptureWindowAsync("09-python-migration");
-            MigrationReplace.IsChecked = true; MigrationTelegram.IsChecked = MigrationDiscord.IsChecked = MigrationBluesky.IsChecked = true;
+            MigrationReplace.IsChecked = true; MigrationTelegram.IsChecked = MigrationDiscord.IsChecked = MigrationBluesky.IsChecked = MigrationSignatures.IsChecked = MigrationHashtags.IsChecked = true;
+            MigrationChannels.SelectedIndex = MigrationWebhooks.SelectedIndex = 0;
             await ApplyMigrationSettingsAsync(CancellationToken.None);
-            if (!_options.Demo || _options.Chat != "-100123" || !_discord.Demo || !_bluesky.Demo || _bluesky.Handle != "imported.bsky.social"
+            if (!_options.Demo || _options.Chat != "-100123" || PrimaryTelegramPngOriginals.IsChecked != true || !_discord.Demo || !_bluesky.Demo || _bluesky.Handle != "imported.bsky.social"
                 || SecretVault.Load() != "123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || !SecretVault.Load("discord").Contains("abcdefghijklmnopqrstuvwxyz")
                 || TargetTelegram.IsChecked == true || TargetDiscord.IsChecked == true || TargetBluesky.IsChecked == true)
                 throw new InvalidOperationException("Migration settings activation or demo guard failed");
+            if (SignatureSafe.Text != "Импортированная подпись" ||
+                !(new Draft("Тест", Signatures: _publicationSignatures)).ForPlatform("telegram").PlainText.EndsWith("Импортированная подпись"))
+                throw new InvalidOperationException("Imported signature was not shown or rendered");
+            if (ConstantHashtags.Text != "лиса" || DiscordHashtags.IsChecked != false ||
+                !(new Draft("Импорт", HashtagSettings: _hashtagSettings)).ForPlatform("telegram").Text.EndsWith("#sfw #лиса", StringComparison.Ordinal))
+                throw new InvalidOperationException("Imported hashtag settings were not shown or rendered");
+            var imported = _destinations.Where(profile => !originalDestinations.Any(old => old.Id == profile.Id)).ToArray();
+            if (imported.Length != 3 || imported.Any(profile => !profile.Options.Demo)
+                || imported.Single(profile => profile.Options.TelegramTopicId == 17).Enabled
+                || imported.Single(profile => profile.Options.Chat == "-100124").Options.RatingRule != "nsfw"
+                || _extraSelected.Count != 0)
+                throw new InvalidOperationException("Migration did not preserve demo-only channels and disabled forum topics");
+            var webhook = imported.Single(profile => profile.Options.Platform == "discord");
+            if (webhook.Options.RatingRule != "nsfw" || SecretVault.LoadDestination(webhook.Id) !=
+                "https://discord.com/api/webhooks/987654321/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+                throw new InvalidOperationException("Additional Discord webhook did not receive its own protected credential");
             // Simulate a process exit between vault replacement and SQLite commit.
             var before = SecretVault.Capture(["telegram"]); var journalPath = Path.Combine(App.DataFolder, "migration-settings-journal.json");
             await File.WriteAllTextAsync(journalPath, JsonSerializer.Serialize(new { Id = Guid.NewGuid(), Secrets = before }));
@@ -60,8 +81,20 @@ public partial class MainWindow
         finally
         {
             SecretVault.Restore(credentials);
+            foreach (var destination in _destinations.Where(profile => profile.Options.Platform == "discord" &&
+                !originalDestinations.Any(old => old.Id == profile.Id)))
+                SecretVault.DeleteDestination(destination.Id);
             await _store.SaveDocumentAsync("options", originalTelegram); await _store.SaveDocumentAsync("discord-options", originalDiscord); await _store.SaveDocumentAsync("bluesky-options", originalBluesky);
-            _options = originalTelegram; DemoInput.IsChecked = _options.Demo; ChatInput.Text = _options.Chat; TokenInput.Password = SecretVault.Load();
+            await _store.SaveDocumentAsync("destinations", originalDestinations);
+            await _store.SaveDocumentAsync("selected-destinations", originalSelection);
+            await _store.SaveDocumentAsync("publication-signatures", originalSignatures);
+            await InitializeSignaturesAsync();
+            await _store.SaveDocumentAsync("publication-hashtags", originalHashtags);
+            await InitializeHashtagsAsync();
+            _options = originalTelegram; DemoInput.IsChecked = _options.Demo; ChatInput.Text = _options.Chat;
+            PrimaryTelegramSpoiler.IsChecked = _options.Spoiler;
+            PrimaryTelegramPngOriginals.IsChecked = _options.SendTelegramPngOriginals; TokenInput.Password = SecretVault.Load();
+            await InitializeDestinationsAsync();
             await InitializeDiscordAsync(); await InitializeBlueskyAsync(CurrentDraft);
             TargetTelegram.IsChecked = true; TargetDiscord.IsChecked = TargetBluesky.IsChecked = false;
             MigrationTelegram.IsChecked = MigrationDiscord.IsChecked = MigrationBluesky.IsChecked = false;

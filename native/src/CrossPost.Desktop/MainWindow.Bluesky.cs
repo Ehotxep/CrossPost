@@ -17,10 +17,12 @@ public partial class MainWindow
         if (App.SmokeTest) _bluesky = _bluesky with { Demo = true };
         BlueskyDemoInput.IsChecked = _bluesky.Demo; BlueskyHandleInput.Text = _bluesky.Handle;
         BlueskyPasswordInput.Password = SecretVault.Load("bluesky");
-        BlueskyRating.SelectedIndex = draft.ContentLabel switch { "erotic" => 1, "explicit" => 2, _ => 0 };
+        LoadDraftRating(draft);
         BlueskyAccountLabel.Text = _bluesky.Did.Length > 0 ? $"{_bluesky.Handle} • {_bluesky.Did}" : "Аккаунт пока не проверен";
         UpdateBlueskyControls();
     }
+    private void LoadDraftRating(Draft draft) =>
+        BlueskyRating.SelectedIndex = draft.ContentLabel switch { "erotic" => 1, "explicit" => 2, _ => 0 };
     private void UpdateBlueskyControls()
     {
         if (BlueskyComposer is not null) BlueskyComposer.Visibility = CurrentOptions.Platform == "bluesky" ? Visibility.Visible : Visibility.Collapsed;
