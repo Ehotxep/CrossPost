@@ -110,8 +110,8 @@ public partial class MainWindow : Window
         foreach (var (path, index) in paths.Select((path, index) => (path, index)))
         {
             var pixels = new byte[16];
-            pixels[2] = (byte)(index * 255);
-            pixels[3] = 255;
+            pixels[6] = (byte)(index * 255);
+            pixels[7] = 255;
             var bitmap = BitmapSource.Create(2, 2, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, pixels, 8);
             var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
             using var stream = File.Create(path); encoder.Save(stream);
