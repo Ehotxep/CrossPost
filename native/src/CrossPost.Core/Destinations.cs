@@ -11,6 +11,8 @@ public static class DestinationRouting
 
     internal static void ValidateTopic(AppOptions options)
     {
+        if (options.TelegramPngInDiscussion && (options.Platform != "telegram" || options.TelegramTopicId is not null || !options.SendTelegramPngOriginals))
+            throw new InvalidOperationException("PNG в обсуждение можно отправлять только для канала Telegram.");
         if (options.TelegramTopicId is { } topic && (options.Platform != "telegram" || topic <= 0))
             throw new InvalidOperationException("Для темы Telegram укажите положительный числовой ID.");
     }

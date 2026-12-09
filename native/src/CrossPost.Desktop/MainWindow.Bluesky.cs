@@ -17,6 +17,7 @@ public partial class MainWindow
         if (App.SmokeTest) _bluesky = _bluesky with { Demo = true };
         BlueskyDemoInput.IsChecked = _bluesky.Demo; BlueskyHandleInput.Text = _bluesky.Handle;
         BlueskyPasswordInput.Password = SecretVault.Load("bluesky");
+        BlueskyLanguagesInput.Text = string.Join(" ", _bluesky.Languages ?? []);
         LoadDraftRating(draft);
         BlueskyAccountLabel.Text = _bluesky.Did.Length > 0 ? $"{_bluesky.Handle} • {_bluesky.Did}" : "Аккаунт пока не проверен";
         UpdateBlueskyControls();
@@ -70,6 +71,10 @@ public partial class MainWindow
     {
         var demo = BlueskyDemoInput.IsChecked != false;
         var handle = BlueskyHandleInput.Text.Trim(); var password = BlueskyPasswordInput.Password;
+        var languages = BlueskyLanguagesInput.Text.Split([' ', ',', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (languages.Length > 3 || languages.Any(tag => !BlueskyClient.IsLanguageTag(tag)))
+            throw new InvalidOperationException("Укажите до трёх языковых тегов, например ru en pt-BR.");
         BlueskyAccount? account = null;
         if (!demo)
         {
@@ -77,7 +82,7 @@ public partial class MainWindow
             account = await new BlueskyClient(_http, handle, password, "").InspectAsync(ct);
         }
         SecretVault.Save(password, "bluesky");
-        _bluesky = new(demo, account?.Handle ?? handle, account?.Did ?? "", account?.Pds ?? "", SelectedBlueskyLabel);
+        _bluesky = new(demo, account?.Handle ?? handle, account?.Did ?? "", account?.Pds ?? "", SelectedBlueskyLabel, languages);
         await _store.SaveDocumentAsync("bluesky-options", _bluesky);
         BlueskyAccountLabel.Text = account is null ? "Деморежим: вход не выполнялся" : $"{account.Handle} • {account.Did}";
         ApplyMode(); UpdatePreview(); StatusLabel.Text = "Настройки Bluesky сохранены. Публичный пост не создавался.";

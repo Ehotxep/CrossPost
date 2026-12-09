@@ -56,7 +56,8 @@ public partial class MainWindow
         if (transparent.PixelWidth != 2 || transparent.PixelHeight != 2 || alpha[3] != 0)
             throw new InvalidOperationException("Small PNG transparency or no-upscale preservation failed");
         var oriented = Read(prepared.Images[0]); var opaque = Read(prepared.Images[1]);
-        if (oriented.PixelWidth != 8 || oriented.PixelHeight != 16 || opaque.PixelWidth != 1024 || opaque.PixelHeight != 1024)
+        if (BlueskyMedia.ImageSize(prepared.Images[0]) != (8, 16) ||
+            oriented.PixelWidth != 8 || oriented.PixelHeight != 16 || opaque.PixelWidth != 1024 || opaque.PixelHeight != 1024)
             throw new InvalidOperationException("EXIF orientation or non-upscaling image preparation failed");
         var rgb = new FormatConvertedBitmap(opaque, PixelFormats.Bgra32, null, 0);
         var corner = new byte[4]; rgb.CopyPixels(new System.Windows.Int32Rect(10, 10, 1, 1), corner, 4, 0);

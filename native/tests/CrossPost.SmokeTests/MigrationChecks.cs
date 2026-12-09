@@ -92,7 +92,7 @@ internal static class MigrationChecks
                 var source = Path.Combine(root, "python"); Directory.CreateDirectory(Path.Combine(source, "uploads", "0123456789abcdef"));
                 await File.WriteAllBytesAsync(Path.Combine(source, "uploads", "0123456789abcdef", "original.png"), [1, 2, 3]);
                 await File.WriteAllTextAsync(Path.Combine(source, "publish.json"), """
-                    {"modules":{"translation":true},"telegram":{"bot_token":"123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","transport":"mtproto","spoiler_nsfw":true,"channels":[{"id":"https://t.me/c/1/42","title":"One","rating":"sfw","originals":"reply"},{"id":2,"title":"Two","rating":"nsfw","originals":"comments"},{"id":"@third","title":"Three","originals":"none"},{"id":"@bad","rating":"unknown"}],"group":{"id":"-100777","title":"Forum","sfw_topic":17,"nsfw_topic":"18","nsfw_topic_title":"Adult"}},"discord":{"webhooks":[{"url":"https://discord.com/api/webhooks/123/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Art"},{"url":"https://discordapp.com/api/webhooks/456/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Other","rating":"nsfw"},{"url":"https://discord.com/api/webhooks/456/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Duplicate"},{"url":"https://example.invalid/private-webhook","name":"Unsupported"}]},"bluesky":{"handle":"test.bsky.social"}, "hashtags":{"position":"end","constant":["fox","красная-лиса"],"rating_tags":{"sfw":"sfw","erotic":"nsfw","explicit":"explicit"},"use":{"discord":false}},"signatures":{"use":{"discord":false},"platforms":{"telegram":{"sfw":"Подпись","en":{"nsfw":"English 18+"}},"discord":{"sfw":"Disabled"}}},"text_lang":{"discord":"en"},"platform_texts_enabled":{"telegram":true,"discord":true},"unknown":{"api_key":"unknown-secret"}}
+                    {"modules":{"translation":true},"telegram":{"bot_token":"123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","transport":"mtproto","spoiler_nsfw":true,"channels":[{"id":"https://t.me/c/1/42","title":"One","rating":"sfw","originals":"reply"},{"id":2,"title":"Two","rating":"nsfw","originals":"comments"},{"id":"@third","title":"Three","originals":"none"},{"id":"@bad","rating":"unknown"}],"group":{"id":"-100777","title":"Forum","sfw_topic":17,"nsfw_topic":"18","nsfw_topic_title":"Adult"}},"discord":{"webhooks":[{"url":"https://discord.com/api/webhooks/123/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","name":"Art"},{"url":"https://discordapp.com/api/webhooks/456/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Other","rating":"nsfw"},{"url":"https://discord.com/api/webhooks/456/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Duplicate"},{"url":"https://example.invalid/private-webhook","name":"Unsupported"}]},"bluesky":{"handle":"test.bsky.social","langs":["ru","en","bad_tag","pt-BR"]}, "hashtags":{"position":"end","constant":["fox","красная-лиса"],"rating_tags":{"sfw":"sfw","erotic":"nsfw","explicit":"explicit"},"use":{"discord":false}},"signatures":{"use":{"discord":false},"platforms":{"telegram":{"sfw":"Подпись","en":{"nsfw":"English 18+"}},"discord":{"sfw":"Disabled"}}},"text_lang":{"discord":"en"},"platform_texts_enabled":{"telegram":true,"discord":true},"unknown":{"api_key":"unknown-secret"}}
                     """);
                 const string draft = """{"title":"Русское название","text":"Текст","rating":"explicit","signature":false,"hashtags":["Loona_(helluva_boss)","Красная-лиса"],"variants":{"en":{"title":"English","text":"Body"}},"platform_texts":{"telegram":{"enabled":true,"title":"Telegram","text":"Custom"},"discord":{"enabled":true,"title":"Custom English","text":"Custom body"}},"files":["0123456789abcdef","fedcba9876543210"],"alts":{"0123456789abcdef":"Accessible description"}}""";
                 await File.WriteAllTextAsync(Path.Combine(source, "ui.json"), "{\"draft\":" + draft + "}");
@@ -112,13 +112,14 @@ internal static class MigrationChecks
                     settings.Discord.Demo && settings.Bluesky.Demo, "Settings lost or real mode enabled");
                 var existing = new DestinationProfile("native", "Edited in Native",
                     new(false, "@THIRD", RatingRule: "sfw", DestinationId: "native"), "987");
+                Check(settings.Bluesky.Languages?.SequenceEqual(["ru", "en", "pt-BR"]) == true, "Bluesky language tags were not imported");
                 var (primary, additional) = PythonProfile.PlanTelegramMigration(settings, settings.Channels[0], [existing]);
                 Check(primary.Demo && primary.Chat == "-1001" && primary.RatingRule == "sfw" && primary.SendTelegramPngOriginals,
                     "Primary channel normalization, rating or PNG reply mode was lost");
                 Check(additional.Count(profile => profile.Id == existing.Id && profile == existing) == 1,
                     "An existing native destination was replaced or duplicated");
                 var second = additional.Single(profile => profile.Options.Chat == "-1002");
-                Check(second.Options.Demo && second.Options.RatingRule == "nsfw" && !second.Options.SendTelegramPngOriginals &&
+                Check(second.Options.Demo && second.Options.RatingRule == "nsfw" && second.Options.SendTelegramPngOriginals && second.Options.TelegramPngInDiscussion &&
                     second.CredentialId == "123", "PNG comments were converted to replies or the channel changed");
                 var topics = additional.Where(profile => profile.Options.TelegramTopicId is not null).ToArray();
                 Check(topics.Length == 2 && topics.All(profile => !profile.Enabled && profile.Options.Demo &&
@@ -129,7 +130,7 @@ internal static class MigrationChecks
                 Check(PythonProfile.PlanTelegramMigration(settings, settings.Channels[0], additional).Additional.SequenceEqual(additional),
                     "Reimport duplicated destinations or changed IDs");
                 Check(settings.TelegramNotes.Any(note => note.Contains("MTProto")) &&
-                    settings.TelegramNotes.Any(note => note.Contains("комментариях")), "Unsupported routing differences were hidden");
+                    settings.TelegramNotes.Any(note => note.Contains("пересылки из истории")), "Telegram transport or forwarding import details were lost");
                 var topicsOnly = PythonProfile.PlanTelegramMigration(settings with { Channels = [] }, null, []);
                 Check(topicsOnly.Primary.Chat == "" && topicsOnly.Additional.All(profile => profile.Options.TelegramTopicId is not null),
                     "An import containing only topics enabled sending to the root group");

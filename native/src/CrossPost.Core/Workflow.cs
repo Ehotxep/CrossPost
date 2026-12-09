@@ -64,8 +64,13 @@ public sealed class Workflow(Store store)
         Delivery result;
         try
         {
-            var client = new TelegramClient(http, token, pending.Options!.TelegramTopicId);
-            result = await client.ResendOriginalsAsync(pending.Delivery, files, ct);
+            var client = new TelegramClient(http, token, pending.Options!.TelegramTopicId, pngInDiscussion: pending.Options.TelegramPngInDiscussion);
+            result = await client.ResendOriginalsAsync(pending.Delivery, files, ct, async confirmed =>
+            {
+                var checkpoint = pending with { Delivery = confirmed };
+                await store.SavePublicationAsync(checkpoint);
+                pending = checkpoint;
+            });
         }
         catch (Exception)
         {

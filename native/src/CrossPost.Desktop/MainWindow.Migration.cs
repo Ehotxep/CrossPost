@@ -170,7 +170,7 @@ public partial class MainWindow
             await InitializeDestinationsAsync();
             DemoInput.IsChecked = _options.Demo; ChatInput.Text = _options.Chat;
             PrimaryTelegramSpoiler.IsChecked = _options.Spoiler;
-            PrimaryTelegramPngOriginals.IsChecked = _options.SendTelegramPngOriginals; TokenInput.Password = SecretVault.Load();
+            PrimaryTelegramPngOriginals.IsChecked = _options.SendTelegramPngOriginals; PrimaryTelegramPngDiscussion.IsChecked = _options.TelegramPngInDiscussion; TokenInput.Password = SecretVault.Load();
             await InitializeDiscordAsync(); await InitializeBlueskyAsync(CurrentDraft);
             TargetTelegram.IsChecked = TargetDiscord.IsChecked = TargetBluesky.IsChecked = false;
             _extraSelected.Clear(); RefreshDestinations();

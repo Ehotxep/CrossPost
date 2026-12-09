@@ -6,7 +6,7 @@ using Microsoft.Data.Sqlite;
 namespace CrossPost.Core;
 
 public record MigrationDestination(string Id, string Name, string RatingRule = "all",
-    int? TelegramTopicId = null, bool SendTelegramPngOriginals = false)
+    int? TelegramTopicId = null, bool SendTelegramPngOriginals = false, bool TelegramPngInDiscussion = false)
 {
     public string TelegramLabel => $"{Name} · {Id}";
     public override string ToString() => Name;
@@ -101,7 +101,9 @@ public static class PythonProfile
         // Python OAuth/JWT sessions are preserved in the archive, never treated as app passwords.
         return new(new(Demo: true, Spoiler: Flag(telegram, "spoiler_nsfw", true)), Text(telegram, "bot_token"), channels,
             new(Demo: true, Spoiler: Flag(discord, "blur_nsfw", true), SuppressEmbeds: Flag(discord, "no_previews", true)),
-            urls.ToArray(), destinations.ToArray(), new(Demo: true, Handle: Text(bluesky, "handle")), topics, notes, unsupportedWebhooks, signatures, hashtags);
+            urls.ToArray(), destinations.ToArray(), new(Demo: true, Handle: Text(bluesky, "handle"),
+                Languages: Array(Property(bluesky, "langs")).Where(item => item.ValueKind == JsonValueKind.String)
+                    .Select(item => item.GetString()!).Where(BlueskyClient.IsLanguageTag).Distinct(StringComparer.OrdinalIgnoreCase).Take(3).ToArray()), topics, notes, unsupportedWebhooks, signatures, hashtags);
     }
     private static string? ReadHashtags(JsonElement items) => items.ValueKind == JsonValueKind.Array
         ? string.Join(" ", items.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.String)
@@ -145,11 +147,11 @@ public static class PythonProfile
             var title = Text(channel, "title").Trim();
             var mode = Text(channel, "originals");
             if (mode.Length == 0) mode = Text(telegram, "originals");
-            if (!mode.Equals("reply", StringComparison.OrdinalIgnoreCase) && !mode.Equals("none", StringComparison.OrdinalIgnoreCase))
-                notes.Add("PNG в комментариях не включены при переносе. Поддерживается отправка PNG ответом на пост.");
+            var discussion = mode.Equals("comments", StringComparison.OrdinalIgnoreCase);
             var name = title.Length > 0 ? title : address;
             channels.Add(new(address, name, DestinationRating(channel),
-                SendTelegramPngOriginals: mode.Equals("reply", StringComparison.OrdinalIgnoreCase)));
+                SendTelegramPngOriginals: discussion || mode.Equals("reply", StringComparison.OrdinalIgnoreCase),
+                TelegramPngInDiscussion: discussion));
         }
 
         var group = Property(telegram, "group");
@@ -172,7 +174,7 @@ public static class PythonProfile
                     topics.Add(new(groupAddress, $"{groupName} · {title}", rating, TelegramTopicId: topic));
             }
             if (topics.Count > 0)
-                notes.Add("Темы пересылки будут добавлены как выключенные назначения. После включения CrossPost отправляет туда отдельные посты.");
+                notes.Add("Темы пересылки добавляются как выключенные назначения. Включите тему, чтобы выбирать её для пересылки из истории.");
             else
                 notes.Add("Группа Telegram без сохранённого ID темы оставлена в копии.");
         }
@@ -200,7 +202,7 @@ public static class PythonProfile
             if (!used.Add(Address(mainChannel.Id, null)))
                 throw new InvalidOperationException("Этот канал уже есть в дополнительных назначениях. Выберите другой основной канал.");
             primary = primary with { Chat = mainChannel.Id, RatingRule = mainChannel.RatingRule,
-                SendTelegramPngOriginals = mainChannel.SendTelegramPngOriginals };
+                SendTelegramPngOriginals = mainChannel.SendTelegramPngOriginals, TelegramPngInDiscussion = mainChannel.TelegramPngInDiscussion };
         }
 
         foreach (var destination in settings.Channels.Where(channel => channel != mainChannel).Concat(settings.TelegramTopics))
@@ -208,7 +210,8 @@ public static class PythonProfile
             if (!used.Add(Address(destination.Id, destination.TelegramTopicId))) continue;
             var id = Guid.NewGuid().ToString("N");
             var options = settings.Telegram with { DestinationId = id, Chat = destination.Id, RatingRule = destination.RatingRule,
-                TelegramTopicId = destination.TelegramTopicId, SendTelegramPngOriginals = destination.SendTelegramPngOriginals };
+                TelegramTopicId = destination.TelegramTopicId, SendTelegramPngOriginals = destination.SendTelegramPngOriginals,
+                TelegramPngInDiscussion = destination.TelegramPngInDiscussion };
             additional.Add(new(id, destination.Name, options, credential, Enabled: destination.TelegramTopicId is null));
         }
         return (primary, additional.ToArray());

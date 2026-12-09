@@ -9,6 +9,20 @@ namespace CrossPost.Desktop;
 
 internal static class BlueskyMedia
 {
+    public static (int Width, int Height)? ImageSize(string path)
+    {
+        try
+        {
+            using var stream = File.OpenRead(path);
+            var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
+            return (frame.PixelWidth, frame.PixelHeight);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or FileFormatException or NotSupportedException)
+        {
+            return null;
+        }
+    }
+
     public static Task<string[]> PrepareAsync(string[] paths, CancellationToken ct)
     {
         var result = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);

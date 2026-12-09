@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 namespace CrossPost.Core;
 
 public record BlueskyAccount(string Did, string Handle, string Pds);
-public sealed class BlueskyClient(HttpClient http, string identifier, string appPassword, string expectedDid, string contentLabel = "sfw") : IPublisher
+public sealed class BlueskyClient(HttpClient http, string identifier, string appPassword, string expectedDid, string contentLabel = "sfw", string[]? languages = null, Func<string, (int Width, int Height)?>? imageSize = null) : IPublisher
 {
     private const string Gateway = "https://bsky.social";
     private sealed class Session(string did, string handle, string pds, string jwt)
@@ -26,6 +26,9 @@ public sealed class BlueskyClient(HttpClient http, string identifier, string app
         return value;
     }
     public static bool IsDid(string value) => Regex.IsMatch(value, @"^did:(plc:[a-z2-7]{24}|web:[A-Za-z0-9._:%-]+)$");
+    public static bool IsLanguageTag(string tag) =>
+        Regex.IsMatch(tag, @"^[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,7}$");
+
     private static string Home(JsonElement root)
     {
         if (root.TryGetProperty("didDoc", out var doc) && doc.ValueKind == JsonValueKind.Object && doc.TryGetProperty("service", out var services))
@@ -120,6 +123,9 @@ public sealed class BlueskyClient(HttpClient http, string identifier, string app
         draft = draft.ForPlatform("bluesky"); draft.Validate("bluesky");
         if (chat != expectedDid || !IsDid(expectedDid)) throw new InvalidOperationException("Не сохранён подтверждённый DID назначения Bluesky.");
         if (contentLabel is not ("sfw" or "erotic" or "explicit")) throw new InvalidOperationException("Выберите рейтинг Bluesky.");
+        var tags = (languages ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (tags.Length > 3 || tags.Any(tag => !IsLanguageTag(tag)))
+            throw new InvalidOperationException("Для Bluesky укажите до трёх языковых тегов, например ru en pt-BR.");
         Session session;
         try { session = await LoginAsync(ct); }
         catch (InvalidOperationException error) { return new(DeliveryState.Refused, chat, Kind: "bluesky", Error: error.Message); }
@@ -136,7 +142,11 @@ public sealed class BlueskyClient(HttpClient http, string identifier, string app
                 var cid = blob.GetProperty("ref").GetProperty("$link").GetString() ?? "";
                 if (!Regex.IsMatch(cid, @"^[A-Za-z0-9]+$") || blob.GetProperty("mimeType").GetString() != mime
                     || blob.GetProperty("size").GetInt64() <= 0 || blob.GetProperty("size").GetInt64() > PublishLimits.BlueskyImage) throw new JsonException();
-                blobs.Add(new { alt = draft.AltFor(index), image = blob.Clone() }); blobIds.Add(cid);
+                var image = new Dictionary<string, object> { ["alt"] = draft.AltFor(index), ["image"] = blob.Clone() };
+                if (imageSize?.Invoke(path) is { Width: > 0, Height: > 0 } size)
+                    image["aspectRatio"] = new { width = size.Width, height = size.Height };
+                blobs.Add(image);
+                blobIds.Add(cid);
             }
         }
         catch (Exception error) when (ct.IsCancellationRequested && error is (ApiFailure or OperationCanceledException))
@@ -152,6 +162,7 @@ public sealed class BlueskyClient(HttpClient http, string identifier, string app
         if (checkpoint is not null) await checkpoint(pending); // Persist the chosen record URI before the only createRecord call.
         var record = new Dictionary<string, object> { ["$type"] = "app.bsky.feed.post", ["text"] = rich.Text,
             ["createdAt"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture), ["facets"] = rich.Facets };
+        if (tags.Length > 0) record["langs"] = tags;
         if (blobs.Count > 0) record["embed"] = new Dictionary<string, object> { ["$type"] = "app.bsky.embed.images", ["images"] = blobs.ToArray() };
         if (contentLabel != "sfw") record["labels"] = new Dictionary<string, object> { ["$type"] = "com.atproto.label.defs#selfLabels",
             ["values"] = new[] { new { val = contentLabel == "erotic" ? "nudity" : "porn" } } };

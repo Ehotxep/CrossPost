@@ -54,7 +54,7 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
 }
 public enum DeliveryState { Sending, Sent, Refused, Partial, Unknown }
 public enum TelegramOriginalsState { Pending, Sent, Refused, Unknown }
-public record TelegramOriginalsDelivery(TelegramOriginalsState State, int Count, long[] MessageIds, bool VerifiedByUser = false);
+public record TelegramOriginalsDelivery(TelegramOriginalsState State, int Count, long[] MessageIds, bool VerifiedByUser = false, string? ReplyChatId = null, long? ReplyMessageId = null);
 
 public record Delivery(DeliveryState State, string ChatId, long? EditMessageId = null,
     long? MediaMessageId = null, string Kind = "text", string Error = "", string? Link = null,
@@ -70,10 +70,10 @@ public record Delivery(DeliveryState State, string ChatId, long? EditMessageId =
 }
 public record Publication(Guid Id, DateTimeOffset Created, Draft Draft, bool Demo,
     string BotId, Delivery Delivery, string EditText, int Revision = 1, string EditState = "", Guid? QueueId = null, string Platform = "telegram", AppOptions? Options = null, Guid? WorkId = null);
-public record AppOptions(bool Demo = true, string Chat = "", string Platform = "telegram", bool Spoiler = false, bool SuppressEmbeds = true, string ContentLabel = "sfw", string TextLanguage = "ru", string DestinationId = "", string RatingRule = "all", string DestinationName = "", int? TelegramTopicId = null, bool SendTelegramPngOriginals = false);
-public record BlueskyOptions(bool Demo = true, string Handle = "", string Did = "", string Pds = "", string ContentLabel = "sfw")
+public record AppOptions(bool Demo = true, string Chat = "", string Platform = "telegram", bool Spoiler = false, bool SuppressEmbeds = true, string ContentLabel = "sfw", string TextLanguage = "ru", string DestinationId = "", string RatingRule = "all", string DestinationName = "", int? TelegramTopicId = null, bool SendTelegramPngOriginals = false, bool TelegramPngInDiscussion = false, string[]? BlueskyLanguages = null);
+public record BlueskyOptions(bool Demo = true, string Handle = "", string Did = "", string Pds = "", string ContentLabel = "sfw", string[]? Languages = null)
 {
-    public AppOptions PublishOptions => new(Demo, Did, "bluesky", ContentLabel: ContentLabel);
+    public AppOptions PublishOptions => new(Demo, Did, "bluesky", ContentLabel: ContentLabel, BlueskyLanguages: Languages);
 }
 public record DiscordOptions(bool Demo = true, string WebhookId = "", string ChannelId = "", string GuildId = "", string Name = "Discord",
     bool Spoiler = false, bool SuppressEmbeds = true, string RatingRule = "all")

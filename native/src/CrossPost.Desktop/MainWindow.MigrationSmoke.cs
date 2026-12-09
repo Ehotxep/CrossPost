@@ -93,7 +93,7 @@ public partial class MainWindow
             await InitializeHashtagsAsync();
             _options = originalTelegram; DemoInput.IsChecked = _options.Demo; ChatInput.Text = _options.Chat;
             PrimaryTelegramSpoiler.IsChecked = _options.Spoiler;
-            PrimaryTelegramPngOriginals.IsChecked = _options.SendTelegramPngOriginals; TokenInput.Password = SecretVault.Load();
+            PrimaryTelegramPngOriginals.IsChecked = _options.SendTelegramPngOriginals; PrimaryTelegramPngDiscussion.IsChecked = _options.TelegramPngInDiscussion; TokenInput.Password = SecretVault.Load();
             await InitializeDestinationsAsync();
             await InitializeDiscordAsync(); await InitializeBlueskyAsync(CurrentDraft);
             TargetTelegram.IsChecked = true; TargetDiscord.IsChecked = TargetBluesky.IsChecked = false;

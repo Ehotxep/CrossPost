@@ -389,6 +389,11 @@
         <Button x:Name="ResendPngButton" Content="Дослать PNG" Click="ResendTelegramPng" Visibility="Collapsed" />
         <Button x:Name="ConfirmPngButton" Content="Все PNG на месте…" Click="ConfirmTelegramPng" Visibility="Collapsed" />
        </WrapPanel>
+       <StackPanel x:Name="TelegramForwardPanel" Visibility="Collapsed" Margin="0,12,0,0">
+        <TextBlock Text="Переслать пост в тему Telegram" />
+        <ComboBox x:Name="TelegramForwardTarget" DisplayMemberPath="Name" AutomationProperties.Name="Тема Telegram для пересылки" />
+        <Button Content="Переслать…" Click="ForwardTelegramPost" HorizontalAlignment="Left" />
+       </StackPanel>
       </StackPanel>
      </ScrollViewer>
     </Border>
@@ -692,7 +697,8 @@
           <TextBlock Text="ID темы форума (необязательно)" />
           <TextBox x:Name="DestinationTopic" AutomationProperties.Name="ID темы Telegram" />
           <CheckBox x:Name="DestinationTelegramSpoiler" Content="Скрывать фото 18+ под спойлером" />
-          <CheckBox x:Name="DestinationPngOriginals" Content="PNG-оригиналы ответом на пост" />
+          <CheckBox x:Name="DestinationPngOriginals" Content="Отправлять PNG-оригиналы" />
+          <CheckBox x:Name="DestinationPngDiscussion" Content="Отправлять PNG в обсуждение канала" ToolTip="Для обсуждений используйте бота, у которого CrossPost читает обновления Telegram. Webhook и другие получатели обновлений могут мешать отправке." />
           <Button Content="Проверить права бота" Click="CheckAdditionalTelegramDestination" HorizontalAlignment="Left" />
         </StackPanel>
         <StackPanel x:Name="DestinationSecretPanel" Visibility="Collapsed"><TextBlock Text="Webhook Discord — секретная ссылка" /><PasswordBox x:Name="DestinationSecret" /></StackPanel>
@@ -779,7 +785,8 @@
          <TextBlock Text="Канал: @имя или -100…" />
          <TextBox x:Name="ChatInput" />
          <CheckBox x:Name="PrimaryTelegramSpoiler" Content="Скрывать фото 18+ под спойлером" />
-         <CheckBox x:Name="PrimaryTelegramPngOriginals" Content="PNG-оригиналы ответом на пост" />
+         <CheckBox x:Name="PrimaryTelegramPngOriginals" Content="Отправлять PNG-оригиналы" />
+         <CheckBox x:Name="PrimaryTelegramPngDiscussion" Content="Отправлять PNG в обсуждение канала" ToolTip="Для обсуждений используйте бота, у которого CrossPost читает обновления Telegram. Webhook и другие получатели обновлений могут мешать отправке." />
          <TextBlock Text="Рейтинг основного канала" /><ComboBox x:Name="PrimaryTelegramRating" SelectedIndex="0"><ComboBoxItem Content="Любой рейтинг" /><ComboBoxItem Content="Только SFW" /><ComboBoxItem Content="Только 18+" /></ComboBox>
          <TextBlock Text="Токен бота из @BotFather" />
          <PasswordBox x:Name="TokenInput" />
@@ -816,6 +823,8 @@
          <TextBox x:Name="BlueskyHandleInput" />
          <TextBlock Text="Пароль приложения из настроек Bluesky" />
          <PasswordBox x:Name="BlueskyPasswordInput" />
+         <TextBlock Text="Языки постов (до трёх тегов через пробел, например ru en)" />
+         <TextBox x:Name="BlueskyLanguagesInput" />
          <TextBlock x:Name="BlueskyAccountLabel" Text="Аккаунт пока не проверен" TextWrapping="Wrap" Foreground="#B4B9C6" />
          <WrapPanel>
           <Button Content="Сохранить Bluesky" Click="SaveBlueskySettings" />

@@ -116,7 +116,7 @@ public partial class MainWindow
             var options = target.Options;
             var originals = options.SendTelegramPngOriginals &&
                 draft.Images.Any(path => Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase))
-                ? " • PNG-оригиналы ответом" : "";
+                ? (options.TelegramPngInDiscussion ? " • PNG в обсуждении" : " • PNG-оригиналы ответом") : "";
             return DestinationHeading(options) + originals;
         }));
         var uncertain = (await _store.HistoryAsync()).Where(post => post.Delivery.State is DeliveryState.Sending or DeliveryState.Unknown or DeliveryState.Partial)

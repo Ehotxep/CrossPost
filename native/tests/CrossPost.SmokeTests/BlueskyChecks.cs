@@ -118,7 +118,7 @@ internal static class BlueskyChecks
             }
             finally { Directory.Delete(folder, true); }
         });
-        await run("Bluesky uploads four-or-fewer images, preserving ALT order and explicit content label", async () =>
+        await run("Bluesky preserves ALT order, image sizes, languages and explicit content label", async () =>
         {
             var folder = Folder();
             try
@@ -132,10 +132,13 @@ internal static class BlueskyChecks
                     var images = record.GetProperty("embed").GetProperty("images");
                     Check(images[0].GetProperty("alt").GetString() == "Первое" && images[1].GetProperty("alt").GetString() == "Second", "ALT order lost");
                     Check(record.GetProperty("labels").GetProperty("values")[0].GetProperty("val").GetString() == "porn", "Explicit self-label missing");
+                    Check(record.GetProperty("langs").EnumerateArray().Select(tag => tag.GetString()).SequenceEqual(["ru", "en"]) &&
+                        images[0].GetProperty("aspectRatio").GetProperty("width").GetInt32() == 16 &&
+                        images[1].GetProperty("aspectRatio").GetProperty("height").GetInt32() == 16, "Languages or image aspect ratios lost");
                     return await Confirm(request, ct);
                 });
                 using var http = new HttpClient(handler);
-                var sent = await new BlueskyClient(http, "test", Password, Did, "explicit").SendAsync(Did,
+                var sent = await new BlueskyClient(http, "test", Password, Did, "explicit", ["ru", "en"], path => path == files[0] ? (16, 8) : (8, 16)).SendAsync(Did,
                     new("Title", ImagePath: files[0], AdditionalImagePaths: files[1..], AltTexts: ["Первое", "Second"]), CancellationToken.None);
                 Check(sent.State == DeliveryState.Sent && sent.AttachmentIds?.Length == 2 && handler.Calls == 4, "Images/confirmation lost or retried");
             }
@@ -267,8 +270,8 @@ internal static class BlueskyChecks
             {
                 var store = new Store(folder); await store.InitializeAsync(); var paths = await Images(folder, 1); var now = DateTimeOffset.UtcNow;
                 var job = await new QueuePlanner(store).AddAsync(new("Demo", ImagePath: paths[0], AltTexts: ["Описание"], ContentLabel: "erotic"),
-                    new(true, DemoBluesky.Did, "bluesky", ContentLabel: "erotic"), "demo", now);
-                await new QueueRunner(store).RunNextAsync(now, value => { Check(value.Options.ContentLabel == "erotic" && value.Draft.AltFor(0) == "Описание", "Snapshot metadata lost"); return Task.FromResult<IPublisher>(new DemoBluesky()); }, CancellationToken.None);
+                    new(true, DemoBluesky.Did, "bluesky", ContentLabel: "erotic", BlueskyLanguages: ["ru", "en"]), "demo", now);
+                await new QueueRunner(store).RunNextAsync(now, value => { Check(value.Options.ContentLabel == "erotic" && value.Draft.AltFor(0) == "Описание" && value.Options.BlueskyLanguages?.SequenceEqual(["ru", "en"]) == true, "Snapshot metadata lost"); return Task.FromResult<IPublisher>(new DemoBluesky()); }, CancellationToken.None);
                 var post = (await store.HistoryAsync()).Single(); var handler = new ScriptedHandler(); using var http = new HttpClient(handler);
                 var edit = await new BlueskyClient(http, "test", Password, Did).EditAsync(post, "Changed", CancellationToken.None);
                 Check(post.Platform == "bluesky" && !edit.Confirmed && !edit.Unknown && handler.Calls == 0, "Bluesky edit attempted replacement/deletion");

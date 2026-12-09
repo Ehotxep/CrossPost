@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 10;
+    private const int ProtocolVersion = 11;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -154,7 +154,7 @@ internal static class WorkerProcess
                                 if (job.Options.Demo) return new DemoTelegram(job.Options.SendTelegramPngOriginals);
                                 var secret = SecretVault.Load();
                                 if (TelegramClient.BotId(secret) != job.BotId) throw new QueuePausedException("Изменился бот Telegram. Проверьте назначение.");
-                                return new TelegramClient(http, secret, job.Options.TelegramTopicId, job.Options.SendTelegramPngOriginals, job.Options.Spoiler);
+                                return new TelegramClient(http, secret, job.Options.TelegramTopicId, job.Options.SendTelegramPngOriginals, job.Options.Spoiler, job.Options.TelegramPngInDiscussion);
                             }
                             if (job.Options.Platform == "bluesky")
                             {
@@ -162,7 +162,7 @@ internal static class WorkerProcess
                                 var bluesky = await store.ReadDocumentAsync<BlueskyOptions>("bluesky-options") ?? new();
                                 if (bluesky.Demo) throw new QueuePausedException("Включён деморежим Bluesky. Задание приостановлено.");
                                 if (bluesky.Did != job.BotId || bluesky.Did != job.Options.Chat) throw new QueuePausedException("Выбран другой аккаунт Bluesky. Проверьте задание вручную.");
-                                return new BlueskyClient(http, bluesky.Handle, SecretVault.Load("bluesky"), job.Options.Chat, job.Options.ContentLabel);
+                                return new BlueskyClient(http, bluesky.Handle, SecretVault.Load("bluesky"), job.Options.Chat, job.Options.ContentLabel, job.Options.BlueskyLanguages, BlueskyMedia.ImageSize);
                             }
                             if (job.Options.Platform == "discord")
                             {
@@ -182,7 +182,7 @@ internal static class WorkerProcess
                             var token = SecretVault.Load();
                             if (TelegramClient.BotId(token) != job.BotId)
                                 throw new QueuePausedException("Выбран другой бот. Верните нужного бота и включите задание вручную.");
-                            return (IPublisher)new TelegramClient(http, token, job.Options.TelegramTopicId, job.Options.SendTelegramPngOriginals, job.Options.Spoiler);
+                            return (IPublisher)new TelegramClient(http, token, job.Options.TelegramTopicId, job.Options.SendTelegramPngOriginals, job.Options.Spoiler, job.Options.TelegramPngInDiscussion);
                         }, operation.Token, id => { lock (gate) { activeId = id; } });
                         if (!ran)
                         {

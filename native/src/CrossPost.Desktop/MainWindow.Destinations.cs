@@ -53,7 +53,7 @@ public partial class MainWindow
     {
         _editingDestination = null; DestinationSettingsList.SelectedItem = null; DestinationName.Clear(); DestinationAddress.Clear(); DestinationTopic.Clear(); DestinationSecret.Clear();
         DestinationPlatform.SelectedIndex = 0; DestinationDemo.IsChecked = DestinationEnabled.IsChecked = true;
-        DestinationPngOriginals.IsChecked = DestinationTelegramSpoiler.IsChecked = false;
+        DestinationPngOriginals.IsChecked = DestinationPngDiscussion.IsChecked = DestinationTelegramSpoiler.IsChecked = false;
         DestinationSpoiler.IsChecked = false; DestinationEmbeds.IsChecked = true; DestinationRating.SelectedIndex = 0;
         DestinationEditorHeading.Text = "Новое назначение"; UpdateDestinationEditorVisibility();
     }
@@ -74,6 +74,7 @@ public partial class MainWindow
         DestinationAddress.Text = profile.Options.Platform == "telegram" ? profile.Options.Chat : "";
         DestinationTopic.Text = profile.Options.TelegramTopicId?.ToString(CultureInfo.InvariantCulture) ?? "";
         DestinationPngOriginals.IsChecked = profile.Options.SendTelegramPngOriginals;
+        DestinationPngDiscussion.IsChecked = profile.Options.TelegramPngInDiscussion;
         DestinationTelegramSpoiler.IsChecked = profile.Options.Platform == "telegram" && profile.Options.Spoiler;
         DestinationSecret.Password = profile.Options.Platform == "discord" ? SecretVault.LoadDestination(profile.Id) : "";
         DestinationDemo.IsChecked = profile.Options.Demo; DestinationEnabled.IsChecked = profile.Enabled;
@@ -126,7 +127,10 @@ public partial class MainWindow
         else chat = "demo-" + id;
         var spoiler = platform == "telegram" ? DestinationTelegramSpoiler.IsChecked == true : DestinationSpoiler.IsChecked == true;
         var options = new AppOptions(demo, chat, platform, spoiler, DestinationEmbeds.IsChecked != false, DestinationId: id, RatingRule: rating, TelegramTopicId: topicId,
-            SendTelegramPngOriginals: platform == "telegram" && DestinationPngOriginals.IsChecked == true);
+            SendTelegramPngOriginals: platform == "telegram" && (DestinationPngOriginals.IsChecked == true || DestinationPngDiscussion.IsChecked == true),
+            TelegramPngInDiscussion: platform == "telegram" && DestinationPngDiscussion.IsChecked == true);
+        if (options.TelegramPngInDiscussion && options.TelegramTopicId is not null)
+            throw new InvalidOperationException("Обсуждение PNG доступно для канала. Для темы форума выберите ответ на пост.");
         if (_destinations.Any(p => p.Id != id && p.Options.Platform == platform && p.Options.Chat == chat && p.Options.TelegramTopicId == topicId && p.Options.Demo == demo)) throw new InvalidOperationException("Такое назначение уже есть в списке.");
         if (!demo && ((platform == "telegram" && !_options.Demo && _options.Chat == chat && _options.TelegramTopicId == topicId) || (platform == "discord" && !_discord.Demo && _discord.ChannelId == chat))) throw new InvalidOperationException("Это назначение уже используется как основное подключение.");
         if (_destinations.FirstOrDefault(p => p.Id == id)?.Options.TelegramTopicId != topicId)

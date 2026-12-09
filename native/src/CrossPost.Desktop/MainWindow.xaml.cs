@@ -202,7 +202,7 @@ public partial class MainWindow : Window
         RefreshImages();
         DemoInput.IsChecked = _options.Demo; ChatInput.Text = _options.Chat;
         PrimaryTelegramSpoiler.IsChecked = _options.Spoiler;
-        PrimaryTelegramPngOriginals.IsChecked = _options.SendTelegramPngOriginals;
+        PrimaryTelegramPngOriginals.IsChecked = _options.SendTelegramPngOriginals; PrimaryTelegramPngDiscussion.IsChecked = _options.TelegramPngInDiscussion;
         TokenInput.Password = SecretVault.Load();
         await InitializeDiscordAsync();
         await InitializeBlueskyAsync(draft);
@@ -351,7 +351,8 @@ public partial class MainWindow : Window
         await Guard(async () =>
         {
             var options = new AppOptions(DemoInput.IsChecked != false, ChatInput.Text.Trim(), Spoiler: PrimaryTelegramSpoiler.IsChecked == true,
-                RatingRule: RatingRule(PrimaryTelegramRating), SendTelegramPngOriginals: PrimaryTelegramPngOriginals.IsChecked == true);
+                RatingRule: RatingRule(PrimaryTelegramRating), SendTelegramPngOriginals: PrimaryTelegramPngOriginals.IsChecked == true || PrimaryTelegramPngDiscussion.IsChecked == true,
+                TelegramPngInDiscussion: PrimaryTelegramPngDiscussion.IsChecked == true);
             if (!options.Demo)
             {
                 TelegramClient.BotId(TokenInput.Password.Trim());
@@ -363,7 +364,7 @@ public partial class MainWindow : Window
         });
     }
     private IPublisher Client(bool demo, string platform = "telegram", string? channel = null, string? contentLabel = null, string destinationId = "") => platform == "bluesky"
-        ? demo ? new DemoBluesky() : new BlueskyClient(_http, _bluesky.Handle, SecretVault.Load("bluesky"), channel ?? _bluesky.Did, contentLabel ?? SelectedBlueskyLabel)
+        ? demo ? new DemoBluesky() : new BlueskyClient(_http, _bluesky.Handle, SecretVault.Load("bluesky"), channel ?? _bluesky.Did, contentLabel ?? SelectedBlueskyLabel, _bluesky.Languages, BlueskyMedia.ImageSize)
         : platform == "discord"
         ? demo ? new DemoDiscord() : new DiscordClient(_http, DiscordEndpoint.Parse(SecretVault.LoadDestination(destinationId)), channel ?? _discord.ChannelId, _discord.Spoiler, _discord.SuppressEmbeds)
         : demo ? new DemoTelegram() : new TelegramClient(_http, SecretVault.Load());
@@ -424,7 +425,8 @@ public partial class MainWindow : Window
     {
         _selected = (HistoryList.SelectedItem as HistoryRow)?.Record;
         EditInput.Text = _selected?.EditText ?? "";
-        EditInput.IsReadOnly = _selected?.Platform == "bluesky";
+        EditInput.IsReadOnly = _selected?.Platform == "bluesky" || _selected?.Delivery.Kind == "telegram-forward";
+        UpdateTelegramForwardTargets();
         EditButton.IsEnabled = !_busy && CanEdit(_selected);
         UpdateResendPngButton();
         var originals = _selected?.Delivery.TelegramOriginals;
@@ -434,7 +436,8 @@ public partial class MainWindow : Window
             TelegramOriginalsState.Sent when originals.VerifiedByUser => $"\nPNG: все {originals.Count} подтверждены вручную",
             TelegramOriginalsState.Sent => $"\nPNG: отправлено {originals.MessageIds.Length} из {originals.Count}",
             TelegramOriginalsState.Refused => "\nPNG: не отправлены",
-            TelegramOriginalsState.Unknown => "\nPNG: проверьте ответы к посту",
+            TelegramOriginalsState.Unknown => _selected?.Options?.TelegramPngInDiscussion == true
+                ? "\nPNG: проверьте обсуждение поста" : "\nPNG: проверьте ответы к посту",
             _ => ""
         };
         HistoryDetails.Text = _selected is null ? "Выберите запись." :
@@ -464,7 +467,8 @@ public partial class MainWindow : Window
     {
         if (_selected is not { } post || !Store.CanConfirmTelegramOriginals(post)) return;
         var count = post.Delivery.TelegramOriginals!.Count;
-        if (MessageBox.Show(this, $"Вы нашли все PNG-оригиналы ({count}) в ответах к этому посту? CrossPost отметит досылку как завершённую.",
+        var location = post.Options?.TelegramPngInDiscussion == true ? "в обсуждении поста" : "в ответах к посту";
+        if (MessageBox.Show(this, $"Вы нашли все PNG-оригиналы ({count}) {location}? CrossPost отметит досылку как завершённую.",
                 "Подтвердить PNG", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         ct.ThrowIfCancellationRequested();
         var confirmed = await _store.ConfirmTelegramOriginalsAsync(post.Id, post.Revision);
@@ -483,10 +487,12 @@ public partial class MainWindow : Window
         if (!enabled)
             throw new InvalidOperationException("Включите реальную отправку для исходного назначения Telegram.");
 
-        var address = DestinationRouting.Address(options with { Chat = post.Delivery.ChatId });
+        var address = DestinationRouting.Address(options with { Chat = post.Delivery.TelegramOriginals?.ReplyChatId ?? post.Delivery.ChatId });
+        var location = options.TelegramPngInDiscussion ? "в обсуждении поста" : "в ответах к посту";
+        var destination = options.TelegramPngInDiscussion ? "в обсуждение сохранённого поста" : "ответом на сохранённое сообщение Telegram";
         var prompt = needsVerification
-            ? $"{address}\n\nВы открыли сохранённый пост и убедились, что ни один PNG-оригинал не появился в ответах? Если оригиналы уже есть, досылка может их продублировать."
-            : $"Отправить PNG ответом на сохранённое сообщение Telegram?\n{address}";
+            ? $"{address}\n\nВы открыли сохранённый пост и убедились, что ни один PNG-оригинал не появился {location}? Если оригиналы уже есть, досылка может их продублировать."
+            : $"Отправить PNG {destination}?\n{address}";
         if (MessageBox.Show(this, prompt, "Дослать PNG", MessageBoxButton.YesNo,
             needsVerification ? MessageBoxImage.Warning : MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
 
@@ -496,7 +502,7 @@ public partial class MainWindow : Window
             : await workflow.ResendTelegramOriginalsAsync(_http, token, post.Id, ct);
         await LoadHistoryAsync();
         StatusLabel.Text = updated.Delivery.TelegramOriginals?.State == TelegramOriginalsState.Sent
-            ? "PNG досланы ответом на пост." : updated.Delivery.Error;
+            ? $"PNG досланы {destination}." : updated.Delivery.Error;
     });
 
     private void CancelOperation(object sender, RoutedEventArgs e) => _operation?.Cancel();

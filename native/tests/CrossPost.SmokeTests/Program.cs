@@ -1172,6 +1172,7 @@ await Run("schedule converts local time to UTC and rejects invalid or ambiguous 
 });
 await ImportChecks.RunAsync(Run);
 await MigrationChecks.RunAsync(Run);
+await TelegramTopicChecks.RunAsync(Run);
 await DestinationChecks.RunAsync(Run);
 await DiscordChecks.RunAsync(Run);
 await BlueskyChecks.RunAsync(Run);

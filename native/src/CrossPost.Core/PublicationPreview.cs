@@ -13,7 +13,7 @@ public sealed record PublicationPreview(string Language, string Text, int TextCo
             var content = platform == "bluesky" ? BlueskyText.Build(rendered.PlainText).Text : rendered.PlainText;
             var images = rendered.Images;
             var originals = options.SendTelegramPngOriginals && platform == "telegram" ? images.Count(Draft.IsPng) : 0;
-            var media = originals > 0 ? $"PNG ответом на пост: {originals}." : "";
+            var media = originals > 0 ? $"PNG {(options.TelegramPngInDiscussion ? "в обсуждении" : "ответом на пост")}: {originals}." : "";
             if (platform == "telegram" && images.Length > 0 && rendered.PlainText.Length > PublishLimits.TelegramCaption)
                 media = ("Длинный текст будет отправлен отдельным сообщением перед фото. " + media).TrimEnd();
 

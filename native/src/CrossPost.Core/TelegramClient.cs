@@ -7,8 +7,8 @@ namespace CrossPost.Core;
 
 public sealed record TelegramDestinationAccess(string Name, bool? CanSendText, bool? CanSendPhotos, bool? CanSendDocuments);
 
-public sealed class TelegramClient(HttpClient http, string token, int? topicId = null, bool sendPngOriginals = false,
-    bool spoilerNsfw = false) : IPublisher
+public sealed partial class TelegramClient(HttpClient http, string token, int? topicId = null, bool sendPngOriginals = false,
+    bool spoilerNsfw = false, bool pngInDiscussion = false) : IPublisher
 {
     private sealed class ApiFailure(string message, bool unknown) : Exception(message)
     { public bool Unknown { get; } = unknown; }
@@ -190,7 +190,7 @@ public sealed class TelegramClient(HttpClient http, string token, int? topicId =
 
             confirmed = confirmed with { TelegramOriginals = new(TelegramOriginalsState.Pending, originals.Length, []) };
             if (checkpoint is not null) await checkpoint(confirmed);
-            return await SendOriginalsAsync(confirmed, originals, thread, ct);
+            return await SendOriginalsAsync(confirmed, originals, thread, ct, checkpoint);
         }
         catch (ApiFailure error)
         {
@@ -213,18 +213,44 @@ public sealed class TelegramClient(HttpClient http, string token, int? topicId =
                 Error = "Не удалось прочитать изображение." };
         }
     }
-    internal Task<Delivery> ResendOriginalsAsync(Delivery post, string[] files, CancellationToken ct) =>
-        SendOriginalsAsync(post, files, topicId?.ToString(CultureInfo.InvariantCulture), ct);
+    internal Task<Delivery> ResendOriginalsAsync(Delivery post, string[] files, CancellationToken ct,
+        Func<Delivery, Task> checkpoint) => SendOriginalsAsync(post, files, topicId?.ToString(CultureInfo.InvariantCulture), ct, checkpoint);
 
-    private async Task<Delivery> SendOriginalsAsync(Delivery post, string[] files, string? thread, CancellationToken ct)
+    private async Task<Delivery> SendOriginalsAsync(Delivery post, string[] files, string? thread, CancellationToken ct,
+        Func<Delivery, Task>? checkpoint)
     {
         var originals = post.TelegramOriginals!;
+        var chat = post.ChatId;
+        var reply = post.MediaMessageId;
+        if (pngInDiscussion)
+        {
+            try
+            {
+                if (originals is { ReplyChatId: { } savedChat, ReplyMessageId: > 0 and var savedMessage })
+                    (chat, reply) = (savedChat, savedMessage);
+                else
+                {
+                    var target = await FindDiscussionReplyAsync(post, ct);
+                    (chat, reply) = (target.Chat, target.Message);
+                    originals = originals with { ReplyChatId = chat, ReplyMessageId = reply };
+                    post = post with { TelegramOriginals = originals };
+                    if (checkpoint is not null) await checkpoint(post);
+                }
+                thread = null;
+            }
+            catch (Exception error) when (error is ApiFailure or OperationCanceledException or JsonException or InvalidOperationException)
+            {
+                return post with { State = DeliveryState.Partial, TelegramOriginals = originals with { State = TelegramOriginalsState.Refused },
+                    Error = error is InvalidOperationException ? error.Message :
+                        "Пост опубликован. Не удалось получить копию в обсуждении Telegram. PNG не отправлены." };
+            }
+        }
         try
         {
             ct.ThrowIfCancellationRequested();
             using var body = new MultipartFormDataContent();
-            body.Add(new StringContent(post.ChatId), "chat_id");
-            body.Add(new StringContent(JsonSerializer.Serialize(new { message_id = post.MediaMessageId, allow_sending_without_reply = false })), "reply_parameters");
+            body.Add(new StringContent(chat), "chat_id");
+            body.Add(new StringContent(JsonSerializer.Serialize(new { message_id = reply, allow_sending_without_reply = false })), "reply_parameters");
             body.Add(new StringContent("true"), "disable_notification");
             if (thread is not null) body.Add(new StringContent(thread), "message_thread_id");
             var album = files.Length > 1;
@@ -238,7 +264,7 @@ public sealed class TelegramClient(HttpClient http, string token, int? topicId =
 
             var response = await CallAsync(album ? "sendMediaGroup" : "sendDocument", body, ct);
             var sent = album ? response.EnumerateArray().Select(Message).ToArray() : [Message(response)];
-            var ids = sent.Where(message => message.Chat == post.ChatId && message.Id > 0)
+            var ids = sent.Where(message => message.Chat == chat && message.Id > 0)
                 .Select(message => message.Id).Distinct().ToArray();
             originals = originals with { MessageIds = ids };
             if (sent.Length != files.Length || ids.Length != files.Length)
