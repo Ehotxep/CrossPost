@@ -25,7 +25,7 @@ public sealed class DiscordEndpoint
 }
 public record DiscordWebhookInfo(string Id, string ChannelId, string GuildId, string Name);
 
-public sealed class DiscordClient(HttpClient http, DiscordEndpoint endpoint, string expectedChannel, bool spoiler = false, bool suppressEmbeds = true) : IPublisher
+public sealed partial class DiscordClient(HttpClient http, DiscordEndpoint endpoint, string expectedChannel, bool spoiler = false, bool suppressEmbeds = true) : IPublisher
 {
     private sealed class DiscordFailure(string message, bool unknown) : Exception(message) { public bool Unknown { get; } = unknown; }
     private static string? ReadId(JsonElement root, string name)

@@ -103,7 +103,13 @@ public sealed partial class Store
         command.Parameters.AddWithValue("$id", id.ToString()); command.Parameters.AddWithValue("$post", postId.ToString());
         command.Parameters.AddWithValue("$json", JsonSerializer.Serialize(sample)); await command.ExecuteNonQueryAsync();
     }
-    public async Task SaveBlueskyMetricsAsync(IReadOnlyDictionary<Guid, MetricValues> samples, DateTimeOffset observed, CancellationToken ct)
+    public Task SaveBlueskyMetricsAsync(IReadOnlyDictionary<Guid, MetricValues> samples, DateTimeOffset observed, CancellationToken ct) =>
+        SaveMetricsAsync(samples, observed, "bluesky-public", ct);
+
+    public Task SaveDiscordMetricsAsync(IReadOnlyDictionary<Guid, MetricValues> samples, DateTimeOffset observed, CancellationToken ct) =>
+        SaveMetricsAsync(samples, observed, "discord-webhook", ct);
+
+    private async Task SaveMetricsAsync(IReadOnlyDictionary<Guid, MetricValues> samples, DateTimeOffset observed, string source, CancellationToken ct)
     {
         if (samples.Count == 0) return;
         using var connection = await OpenAsync();
@@ -111,7 +117,7 @@ public sealed partial class Store
         foreach (var (id, values) in samples)
         {
             ct.ThrowIfCancellationRequested();
-            await AddMetricAsync(connection, transaction, id, observed.ToUniversalTime(), values, "bluesky-public");
+            await AddMetricAsync(connection, transaction, id, observed.ToUniversalTime(), values, source);
         }
         ct.ThrowIfCancellationRequested();
         transaction.Commit();

@@ -189,6 +189,40 @@ internal static class DiscordChecks
             var edit = await new DiscordClient(http, Endpoint, "456").EditAsync(publication, "New", CancellationToken.None);
             Check(!edit.Confirmed && !edit.Unknown && handler.Calls == 0, "Wrong webhook reached network");
         });
+        await run("Discord reads only saved webhook message reactions and distinguishes unknown from zero", async () =>
+        {
+            var post = new Publication(Guid.NewGuid(), DateTimeOffset.UtcNow, new("Discord"), false, "123",
+                new(DeliveryState.Sent, "456", RemoteMessageId: "9007199254740993123"), "Discord", Platform: "discord");
+            const string identity = "\"id\":\"9007199254740993123\",\"channel_id\":\"456\",\"webhook_id\":\"123\"";
+            Task<HttpResponseMessage> Reply(HttpRequestMessage request, string members, HttpStatusCode status = HttpStatusCode.OK)
+            {
+                Check(request.Method == HttpMethod.Get && request.RequestUri?.Host == "discord.com" &&
+                    request.RequestUri.AbsolutePath.EndsWith("/messages/9007199254740993123", StringComparison.Ordinal) &&
+                    request.Headers.Authorization is null && request.Content is null, "Discord metrics did not use a read-only webhook request");
+                return Task.FromResult(Json("{" + members + "}", status));
+            }
+            var handler = new ScriptedHandler(
+                (request, _) => Reply(request, identity + ",\"reactions\":[{\"count\":3},{\"count\":2}]"),
+                (request, _) => Reply(request, identity),
+                (request, _) => Reply(request, identity + ",\"reactions\":[{\"count\":3},{\"count\":-1}]"),
+                (request, _) => Reply(request, identity.Replace("\"456\"", "\"999\"") + ",\"reactions\":[]"),
+                (request, _) => Reply(request, identity + ",\"reactions\":[]"),
+                (request, _) => Reply(request, "", HttpStatusCode.TooManyRequests));
+            using var http = new HttpClient(handler);
+            var client = new DiscordClient(http, Endpoint, "456");
+            Check((await client.ReadMetricsAsync(post with { BotId = "999" }, CancellationToken.None)).Values is null &&
+                (await client.ReadMetricsAsync(post with { Demo = true }, CancellationToken.None)).Values is null &&
+                handler.Calls == 0, "A different webhook or demo post reached the network");
+            Check((await client.ReadMetricsAsync(post, CancellationToken.None)).Values is { Reactions: 5, Views: null },
+                "Reaction totals were not collected");
+            for (var index = 0; index < 3; index++)
+                Check((await client.ReadMetricsAsync(post, CancellationToken.None)).Values is null,
+                    "Missing, invalid or mismatched response fabricated a sample");
+            Check((await client.ReadMetricsAsync(post, CancellationToken.None)).Values?.Reactions == 0,
+                "Explicitly empty reactions did not produce zero");
+            Check((await client.ReadMetricsAsync(post, CancellationToken.None)).RateLimited && handler.Calls == 6,
+                "Discord rate limit was lost or retried");
+        });
         await run("Discord server errors and malformed confirmations stay unknown without retries", async () =>
         {
             foreach (var response in new Func<HttpResponseMessage>[] { () => Json("{}", HttpStatusCode.InternalServerError), () => Json("{}", HttpStatusCode.ServiceUnavailable), () => Json("{\"id\":\"invalid\"}") })

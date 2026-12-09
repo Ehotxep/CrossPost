@@ -193,6 +193,44 @@ public partial class MainWindow
         await LoadLibraryAsync();
         StatusLabel.Text = $"Обновлено публикаций Bluesky: {samples.Count} из {posts.Length}.";
     }
+    private async void RefreshDiscordMetrics(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        MainContent.IsEnabled = false;
+        await UpdateDiscordMetricsAsync(_http, SecretVault.LoadDestination, ct);
+    });
+
+    private async Task UpdateDiscordMetricsAsync(HttpClient http, Func<string, string> loadWebhook, CancellationToken ct)
+    {
+        var posts = Library.Representatives(await _store.LibraryAsync()).Where(post => post.Platform == "discord").ToArray();
+        var samples = new Dictionary<Guid, MetricValues>();
+        var attempted = 0;
+        var rateLimited = false;
+        foreach (var post in posts)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (post.NativeId is not { } nativeId || await _store.PublicationAsync(nativeId) is not { } publication)
+                continue;
+            var destinationId = publication.Options?.DestinationId ?? "";
+            if (destinationId.Length == 0 ? _discord.Demo :
+                !_destinations.Any(profile => profile.Id == destinationId && profile.Enabled && !profile.Options.Demo))
+                continue;
+
+            DiscordEndpoint endpoint;
+            try { endpoint = DiscordEndpoint.Parse(loadWebhook(destinationId)); }
+            catch (InvalidOperationException) { continue; }
+            if (publication.BotId != endpoint.Id) continue;
+
+            StatusLabel.Text = $"Читаю реакции Discord: {++attempted} из {posts.Length}…";
+            var measurement = await new DiscordClient(http, endpoint, publication.Delivery.ChatId).ReadMetricsAsync(publication, ct);
+            if (measurement.Values is { } values) samples.Add(post.Id, values);
+            if (measurement.RateLimited) { rateLimited = true; break; }
+        }
+        await _store.SaveDiscordMetricsAsync(samples, DateTimeOffset.UtcNow, ct);
+        await LoadLibraryAsync();
+        StatusLabel.Text = $"Обновлено публикаций Discord: {samples.Count} из {posts.Length}." +
+            (rateLimited ? " Discord ограничил частоту запросов." : "");
+    }
+
     private void LibraryFilterChanged(object sender, RoutedEventArgs e) { if (_loaded) RenderLibrary(); }
     private void PreviousLibraryMonth(object sender, RoutedEventArgs e) { _libraryMonth = _libraryMonth.AddMonths(-1); _libraryDay = null; RenderLibrary(); }
     private void NextLibraryMonth(object sender, RoutedEventArgs e) { _libraryMonth = _libraryMonth.AddMonths(1); _libraryDay = null; RenderLibrary(); }

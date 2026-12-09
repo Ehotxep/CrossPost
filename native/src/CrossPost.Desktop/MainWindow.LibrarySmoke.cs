@@ -39,6 +39,7 @@ public partial class MainWindow
         var repeat = await Task.Run(() => new LegacyImporter(_store).ImportAsync(sourcePath));
         if (repeat.Publications != 0 || repeat.Measurements != 0) throw new InvalidOperationException("Repeated UI import duplicated data");
         await RunBlueskyMetricsSmokeAsync();
+        await RunDiscordMetricsSmokeAsync();
         Width = 1100; Height = 800; SwitchView(ComposeView);
     }
     private async Task RunBlueskyMetricsSmokeAsync()
@@ -62,6 +63,44 @@ public partial class MainWindow
             row.ViewsLabel != "—" || row.ReactionsLabel != "0 (1/1)" || row.ForwardsLabel != "6 (1/1)" ||
             row.RepliesLabel != "1 (1/1)" || !StatusLabel.Text.Contains("1 из 1", StringComparison.Ordinal))
             throw new InvalidOperationException("Bluesky statistics refresh lost the saved counters or their coverage");
+    }
+
+    private async Task RunDiscordMetricsSmokeAsync()
+    {
+        const string webhook = "https://discord.com/api/webhooks/123/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var id = Guid.NewGuid();
+        var previous = _discord;
+        _discord = new(false, "123", "456");
+        try
+        {
+            await _store.SavePublicationAsync(new(id, DateTimeOffset.UtcNow, new("Discord statistics"), false, "123",
+                new(DeliveryState.Sent, "456", Link: "https://discord.com/channels/789/456/42", RemoteMessageId: "42"),
+                "Discord statistics", Platform: "discord"));
+            using var http = new HttpClient(new DiscordMetricsSmokeHandler());
+            if (!RefreshDiscordMetricsButton.IsVisible)
+                throw new InvalidOperationException("Discord reactions action is unavailable on the statistics screen");
+            await UpdateDiscordMetricsAsync(http, _ => webhook, CancellationToken.None);
+            var row = TotalsList.Items.Cast<TotalsRow>().Single(item => item.Platform == "discord");
+            var saved = Library.Latest(await _store.LibraryAsync(), id);
+            if (row.ReactionsLabel != "4 (1/1)" || row.ViewsLabel != "—" ||
+                saved is not { Source: "discord-webhook", Values: { Reactions: 4, Views: null } })
+                throw new InvalidOperationException("Discord statistics refresh lost saved reactions or fabricated views");
+        }
+        finally { _discord = previous; }
+    }
+
+    private sealed class DiscordMetricsSmokeHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri is not { Host: "discord.com" } uri ||
+                !uri.AbsolutePath.EndsWith("/messages/42", StringComparison.Ordinal) || request.Method != HttpMethod.Get)
+                throw new InvalidOperationException("Unexpected Discord metrics request");
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"id":"42","channel_id":"456","webhook_id":"123","reactions":[{"count":4}]}""")
+            });
+        }
     }
 
     private sealed class BlueskyMetricsSmokeHandler(string did, string uri) : HttpMessageHandler
