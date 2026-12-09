@@ -176,7 +176,9 @@ public partial class MainWindow : Window
         App.TraceSmoke("schedule linked batch after window exit");
         TargetTelegram.IsChecked = TargetDiscord.IsChecked = TargetBluesky.IsChecked = true;
         await EnqueueTargetsAsync(DateTimeOffset.UtcNow.AddSeconds(20), false);
-        var batch = (await _store.QueueAsync()).GroupBy(job => job.WorkId).Single(group => group.Count() == 3).Select(job => job.Id).ToArray();
+        var batchWorkId = SelectedJob?.WorkId ?? throw new InvalidOperationException("Linked smoke batch was not selected");
+        var batch = (await _store.QueueAsync()).Where(job => job.WorkId == batchWorkId).Select(job => job.Id).ToArray();
+        if (batch.Length != 3) throw new InvalidOperationException("Linked smoke batch did not contain three destinations");
         await _store.SaveDocumentAsync("batch-worker-smoke-ids", batch);
         TargetDiscord.IsChecked = TargetBluesky.IsChecked = false;
         await RestoreTextSmokeAsync();
