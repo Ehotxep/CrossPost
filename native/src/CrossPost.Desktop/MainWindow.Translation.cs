@@ -13,6 +13,9 @@ public partial class MainWindow
 
     private sealed record TranslationCredential(string Endpoint, string Key);
 
+    private static string EncodeTranslationCredential(TranslationOptions options, string key) => key.Length == 0 ? ""
+        : JsonSerializer.Serialize(new TranslationCredential(options.Endpoint().AbsoluteUri, key));
+
     private async Task InitializeTranslationAsync()
     {
         _translationOptions = await _store.ReadDocumentAsync<TranslationOptions>(TranslationSettingsKey) ?? new();
@@ -53,7 +56,7 @@ public partial class MainWindow
             throw new InvalidOperationException("Введите новый ключ или выберите удаление старого.");
         if (ClearTranslationKey.IsChecked != true && key.Length == 0) key = LoadTranslationKey(options);
         TranslationClient.ValidateKey(key);
-        var secret = key.Length == 0 ? "" : JsonSerializer.Serialize(new TranslationCredential(options.Endpoint().AbsoluteUri, key));
+        var secret = EncodeTranslationCredential(options, key);
         ct.ThrowIfCancellationRequested();
         await MigrationSettingsCommit.ApplyAsync(_store, new() { [TranslationSettingsKey] = options }, new() { [TranslationSecret] = secret });
         _translationOptions = options;

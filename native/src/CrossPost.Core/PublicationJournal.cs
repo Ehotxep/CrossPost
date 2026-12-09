@@ -56,6 +56,7 @@ public sealed partial class Store
                 TelegramOriginalsState.Pending => delivery.State == DeliveryState.Partial
                     ? "Началась досылка PNG к сохранённому посту."
                     : "Пост подтверждён. Начинается отправка PNG-оригиналов.",
+                TelegramOriginalsState.Sent when originals.VerifiedByUser => $"Пользователь подтвердил наличие всех PNG в ответах ({originals.Count}).",
                 TelegramOriginalsState.Sent => $"Подтверждены PNG: {originals.MessageIds.Length} из {originals.Count}.",
                 TelegramOriginalsState.Refused => "Пост опубликован. PNG не отправлены.",
                 _ => "Пост опубликован. Результат отправки PNG неизвестен."
@@ -78,11 +79,15 @@ public sealed partial class Store
     {
         var message = JournalMessage(publication);
         if (previous is not null && message == JournalMessage(previous)) return;
+        await AppendPublicationEventAsync(connection, transaction, publication.Id, message);
+    }
 
+    private static async Task AppendPublicationEventAsync(SqliteConnection connection, SqliteTransaction transaction, Guid id, string message)
+    {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = "INSERT INTO publication_events(publication_id,at,message) VALUES($id,$at,$message)";
-        command.Parameters.AddWithValue("$id", publication.Id.ToString());
+        command.Parameters.AddWithValue("$id", id.ToString());
         command.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
         command.Parameters.AddWithValue("$message", message);
         await command.ExecuteNonQueryAsync();

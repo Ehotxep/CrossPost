@@ -11,11 +11,13 @@ public record MigrationDestination(string Id, string Name, string RatingRule = "
     public string TelegramLabel => $"{Name} · {Id}";
     public override string ToString() => Name;
 }
-public record MigrationItem(string Key, string Kind, string Name, Draft Draft, string[] Warnings)
+public record MigrationItem(string Key, string Kind, string Name, Draft Draft, string[] Warnings,
+    bool Ready = false, DateTimeOffset? Updated = null)
 {
     public override string ToString() => $"{Kind}: {Name}";
 }
-public record MigrationRecord(string Archive, string Source, MigrationItem[] Items, string[] Notes);
+public record MigrationRecord(string Archive, string Source, MigrationItem[] Items, string[] Notes, bool HasSavedDraftMetadata = false,
+    bool HasStableTemplateKeys = false);
 public record MigrationSettings(AppOptions Telegram, string TelegramToken, MigrationDestination[] Channels,
     DiscordOptions Discord, string[] Webhooks, MigrationDestination[] DiscordDestinations, BlueskyOptions Bluesky,
     MigrationDestination[] TelegramTopics, string[] TelegramNotes, int UnsupportedDiscordWebhooks, Dictionary<string, PublicationSignature> Signatures, PublicationHashtags? Hashtags);
@@ -33,6 +35,23 @@ public static class PythonProfile
         return document.RootElement.Clone();
     }
     private static string DestinationRating(JsonElement value) => Text(value, "rating") switch { "sfw" => "sfw", "nsfw" => "nsfw", _ => "all" };
+    public static async Task<(TranslationOptions Options, string Key)> ReadTranslationMigrationAsync(EncryptedProfileArchive archive,
+        CancellationToken ct = default)
+    {
+        var settings = Property(await JsonAsync(archive, "publish.json", ct), "translate");
+        if (settings.ValueKind != JsonValueKind.Object)
+            throw new InvalidOperationException("В копии Python нет настроек сервиса перевода.");
+
+        var defaults = new TranslationOptions();
+        var address = Text(settings, "base").Trim();
+        var model = Text(settings, "model").Trim();
+        var options = new TranslationOptions(address.Length > 0 ? address : defaults.Address,
+            model.Length > 0 ? model : defaults.Model, Text(settings, "style")).Normalize();
+        var key = Text(settings, "api_key").Trim();
+        TranslationClient.ValidateKey(key);
+        return (options, key);
+    }
+
     public static async Task<MigrationSettings> SettingsAsync(EncryptedProfileArchive archive, CancellationToken ct = default)
     {
         var settings = await JsonAsync(archive, "publish.json", ct);
@@ -229,7 +248,7 @@ public static class PythonProfile
         var publish = await JsonAsync(archive, "publish.json", ct);
         var ui = await JsonAsync(archive, "ui.json", ct);
         var media = new Dictionary<string, string>(StringComparer.Ordinal);
-        async Task Add(string key, string kind, string name, JsonElement raw)
+        async Task Add(string key, string kind, string name, JsonElement raw, bool ready = false, DateTimeOffset? updated = null)
         {
             if (raw.ValueKind != JsonValueKind.Object) { notes.Add("Не удалось разобрать один из черновиков; исходник сохранён в защищённой копии."); return; }
             var warnings = new List<string>(); var images = new List<string>(); var alts = new List<string>();
@@ -254,7 +273,10 @@ public static class PythonProfile
             foreach (var platform in new[] { "telegram", "discord", "bluesky" })
             {
                 var custom = Property(Property(raw, "platform_texts"), platform);
-                var language = Flag(Property(publish, "modules"), "translation") ? Text(Property(publish, "text_lang"), platform) switch { "en" => "en", "both" => "both", _ => "ru" } : "ru";
+                var templateLanguage = kind == "Шаблон" ? Text(Property(Property(raw, "profile"), "text_lang"), platform) : "";
+                var configuredLanguage = templateLanguage.Length > 0 ? templateLanguage
+                    : Flag(Property(publish, "modules"), "translation") ? Text(Property(publish, "text_lang"), platform) : "";
+                var language = configuredLanguage switch { "en" => "en", "both" => "both", _ => "ru" };
                 var enabled = Flag(custom, "enabled") && Flag(Property(publish, "platform_texts_enabled"), platform);
                 var fallback = language == "en" ? english : raw;
                 var customTitle = Property(custom, "title").ValueKind == JsonValueKind.String ? Text(custom, "title") : Text(fallback, "title");
@@ -269,13 +291,20 @@ public static class PythonProfile
             var draft = new Draft(Text(raw, "title"), Text(raw, "text"), images.FirstOrDefault(), images.Skip(1).ToArray(), alts.ToArray(), label,
                 Text(english, "title"), Text(english, "text"), PlatformTexts: platformTexts,
                 IncludeSignature: Flag(raw, "signature", true), Hashtags: ReadHashtags(Property(raw, "hashtags")));
-            items.Add(new(key, kind, string.IsNullOrWhiteSpace(name) ? draft.Title is { Length: > 0 } title ? title : "Без названия" : name, draft, warnings.Distinct().ToArray()));
+            items.Add(new(key, kind, string.IsNullOrWhiteSpace(name) ? draft.Title is { Length: > 0 } title ? title : "Без названия" : name, draft, warnings.Distinct().ToArray(), ready, updated));
         }
         var current = Property(ui, "draft");
         if (current.ValueKind == JsonValueKind.Object) await Add("current", "Текущий черновик", "", current);
         var templates = await JsonAsync(archive, "templates.json", ct);
         foreach (var template in Array(Property(templates, "items")))
-            await Add("template:" + items.Count, "Шаблон", Text(template, "name"), Property(template, "draft").ValueKind == JsonValueKind.Object ? Property(template, "draft") : template);
+        {
+            var id = Text(template, "id");
+            var key = id.Length == 0 ? $"template:legacy:{Library.Key(template.GetRawText()):N}" : "template:" + id;
+            var draft = Property(template, "draft");
+            var updated = DateTimeOffset.TryParse(Text(template, "updated"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal,
+                out var timestamp) ? timestamp : (DateTimeOffset?)null;
+            await Add(key, "Шаблон", Text(template, "name"), draft.ValueKind == JsonValueKind.Object ? draft : template, updated: updated);
+        }
         if (archive.Files.Any(f => f.Path == "posts.db"))
         {
             var temporary = Path.Combine(archive.Folder, "reading-" + Guid.NewGuid().ToString("N"));
@@ -309,7 +338,11 @@ public static class PythonProfile
                                 name += " · " + due + " · " + state;
                                 if (state is "done" or "completed" or "cancelled" or "failed" or "partial" or "unknown") itemKind = "Архив расписания";
                             }
-                            await Add(table + ":" + reader["id"], itemKind, name, json.RootElement);
+                            var ready = table == "saved_drafts" && columns.Contains("status") && reader["status"].ToString() == "ready";
+                            var updated = table == "saved_drafts" && columns.Contains("updated")
+                                && DateTimeOffset.TryParse(reader["updated"].ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)
+                                    ? date : (DateTimeOffset?)null;
+                            await Add(table + ":" + reader["id"], itemKind, name, json.RootElement, ready, updated);
                         }
                         catch (JsonException) { notes.Add("Повреждённый черновик сохранён только в защищённой копии."); }
                     }
@@ -320,6 +353,6 @@ public static class PythonProfile
         notes.Add("Исходная папка целиком сохранена в зашифрованной копии. Ключ доступен только текущему пользователю Windows на этом ПК.");
         notes.Add("API-ключи остальных площадок, сессии, правила теггера и неизвестные настройки сохранены в копии. Они ещё не активируются в C#; браузерные сессии могут потребовать повторного входа.");
         notes.Add("Внешние папки моделей и экспортов за пределами выбранного профиля не копируются. Настройки старой папки приложения при необходимости перенесите отдельно.");
-        return new(archive.Folder, source, items.ToArray(), notes.ToArray());
+        return new(archive.Folder, source, items.ToArray(), notes.ToArray(), HasSavedDraftMetadata: true, HasStableTemplateKeys: true);
     }
 }

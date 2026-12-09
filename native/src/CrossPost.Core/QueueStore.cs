@@ -11,6 +11,7 @@ public sealed partial class Store
         command.CommandText = """
             CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY, state INTEGER NOT NULL, due INTEGER NOT NULL, json TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS queue_due ON queue(state, due);
+            CREATE TABLE IF NOT EXISTS queue_retries(source_id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL);
             """;
         await command.ExecuteNonQueryAsync();
     }
@@ -21,13 +22,16 @@ public sealed partial class Store
     public async Task InsertQueueBatchAsync(IEnumerable<ScheduledPost> jobs)
     {
         using var connection = await OpenAsync(); using var transaction = connection.BeginTransaction(deferred: false);
-        foreach (var job in jobs)
-        {
-            using var command = connection.CreateCommand(); command.Transaction = transaction;
-            command.CommandText = "INSERT INTO queue(id,state,due,json) VALUES($id,$state,$due,$json)";
-            QueueParameters(command, job); await command.ExecuteNonQueryAsync();
-        }
+        foreach (var job in jobs) await InsertQueueRowAsync(connection, transaction, job);
         transaction.Commit();
+    }
+    private static async Task InsertQueueRowAsync(SqliteConnection connection, SqliteTransaction transaction, ScheduledPost job,
+        CancellationToken ct = default)
+    {
+        using var command = connection.CreateCommand(); command.Transaction = transaction;
+        command.CommandText = "INSERT INTO queue(id,state,due,json) VALUES($id,$state,$due,$json)";
+        QueueParameters(command, job);
+        await command.ExecuteNonQueryAsync(ct);
     }
     private static void QueueParameters(SqliteCommand command, ScheduledPost job)
     {
@@ -48,11 +52,14 @@ public sealed partial class Store
     {
         using var connection = await OpenAsync(); using var transaction = connection.BeginTransaction(deferred: false);
         using var select = connection.CreateCommand(); select.Transaction = transaction;
-        select.CommandText = "SELECT json FROM queue WHERE state=$pending AND due<=$now ORDER BY due,id LIMIT 1";
+        select.CommandText = """
+            SELECT json FROM queue WHERE state=$pending AND due<=$now
+            ORDER BY COALESCE(json_extract(json, '$.SendNow'), 0) DESC,due,id LIMIT 1
+            """;
         select.Parameters.AddWithValue("$pending", (int)QueueState.Pending);
         select.Parameters.AddWithValue("$now", now.ToUnixTimeMilliseconds());
         if (await select.ExecuteScalarAsync() is not string json) { transaction.Commit(); return null; }
-        var job = JsonSerializer.Deserialize<ScheduledPost>(json)! with { State = QueueState.Running, Error = "" };
+        var job = JsonSerializer.Deserialize<ScheduledPost>(json)! with { State = QueueState.Running, Error = "", SendNow = false, EditToken = null };
         using var update = connection.CreateCommand(); update.Transaction = transaction;
         update.CommandText = "UPDATE queue SET state=$state,due=$due,json=$json WHERE id=$id AND state=$pending";
         QueueParameters(update, job); update.Parameters.AddWithValue("$pending", (int)QueueState.Pending);
@@ -66,20 +73,37 @@ public sealed partial class Store
         QueueParameters(command, job); command.Parameters.AddWithValue("$running", (int)QueueState.Running);
         if (await command.ExecuteNonQueryAsync() != 1) throw new InvalidOperationException("Задание больше не выполняется.");
     }
-    public async Task<bool> ChangeQueueAsync(Guid id, QueueState state, DateTimeOffset? due = null)
+    public Task<bool> ChangeQueueAsync(Guid id, QueueState state, DateTimeOffset? due = null) =>
+        ChangeQueueAsync(id, state, due, sendNow: false);
+
+    public Task<bool> RequestQueueSendNowAsync(Guid id, DateTimeOffset now) =>
+        ChangeQueueAsync(id, QueueState.Pending, now.ToUniversalTime(), sendNow: true);
+
+    private async Task<bool> ChangeQueueAsync(Guid id, QueueState state, DateTimeOffset? due, bool sendNow)
     {
         if (state is not (QueueState.Pending or QueueState.Paused or QueueState.Cancelled))
             throw new ArgumentOutOfRangeException(nameof(state));
         using var connection = await OpenAsync(); using var transaction = connection.BeginTransaction(deferred: false);
-        using var select = connection.CreateCommand(); select.Transaction = transaction;
-        select.CommandText = "SELECT json FROM queue WHERE id=$id"; select.Parameters.AddWithValue("$id", id.ToString());
-        if (await select.ExecuteScalarAsync() is not string json) { transaction.Commit(); return false; }
-        var job = JsonSerializer.Deserialize<ScheduledPost>(json)!;
-        if (job.State is not (QueueState.Pending or QueueState.Paused)) { transaction.Commit(); return false; }
-        job = job with { State = state, Due = due ?? job.Due, Error = "" };
-        using var update = connection.CreateCommand(); update.Transaction = transaction;
-        update.CommandText = "UPDATE queue SET state=$state,due=$due,json=$json WHERE id=$id";
-        QueueParameters(update, job); await update.ExecuteNonQueryAsync(); transaction.Commit(); return true;
+        var job = await ReadQueueRowAsync(connection, transaction, id);
+        if (job is null || job.State is not (QueueState.Pending or QueueState.Paused) || (sendNow && job.SendNow))
+        { transaction.Commit(); return false; }
+        job = job with { State = state, Due = due ?? job.Due, Error = "", SendNow = sendNow, EditToken = null };
+        await UpdateQueueRowAsync(connection, transaction, job);
+        transaction.Commit(); return true;
+    }
+    private static async Task<ScheduledPost?> ReadQueueRowAsync(SqliteConnection connection, SqliteTransaction transaction, Guid id)
+    {
+        using var command = connection.CreateCommand(); command.Transaction = transaction;
+        command.CommandText = "SELECT json FROM queue WHERE id=$id";
+        command.Parameters.AddWithValue("$id", id.ToString());
+        return await command.ExecuteScalarAsync() is string json ? JsonSerializer.Deserialize<ScheduledPost>(json) : null;
+    }
+    private static async Task UpdateQueueRowAsync(SqliteConnection connection, SqliteTransaction transaction, ScheduledPost job)
+    {
+        using var command = connection.CreateCommand(); command.Transaction = transaction;
+        command.CommandText = "UPDATE queue SET state=$state,due=$due,json=$json WHERE id=$id";
+        QueueParameters(command, job);
+        await command.ExecuteNonQueryAsync();
     }
     public async Task<Publication?> PublicationAsync(Guid id)
     {

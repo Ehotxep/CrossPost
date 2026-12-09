@@ -96,15 +96,22 @@ public partial class MainWindow
     private async void ImageFilesDrop(object sender,DragEventArgs e)
     {
         e.Handled=true;
-        if (!_busy && e.Data.GetData(DataFormats.FileDrop) is string[] paths) await Guard(()=>AddImagePathsAsync(paths));
+        if (e.Data.GetData(DataFormats.FileDrop) is string[] paths) await RunOperation(ct => AddImagePathsAsync(paths, ct));
     }
-    private async Task AddImagePathsAsync(IEnumerable<string> additions)
+    private async Task AddImagePathsAsync(string[] additions, CancellationToken ct = default)
     {
-        if (_busy) return;
-        var paths=_images.Concat(additions).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        var candidate=CurrentDraft with { ImagePath=paths.FirstOrDefault(),AdditionalImagePaths=paths.Skip(1).ToArray() };
-        // File selection validates media independently of an unfinished translation.
-        ValidateImages(candidate with { Title="",Text="",EnglishTitle="",EnglishText="",Language="ru",PlatformTexts=null },allowPreparation:CurrentOptions.Platform=="bluesky");
-        _images.Clear();_images.AddRange(paths);RefreshImages(paths.Length-1);UpdatePreview();await SaveDraftAsync();
+        var before = CurrentDraft;
+        var paths = await AttachmentDuplicates.NewFilesAsync(before.Images, additions, ct);
+        var skipped = additions.Length - paths.Length;
+        if (paths.Length > 0)
+        {
+            var candidate = before.AppendImages(paths);
+            // File selection validates media independently of an unfinished translation.
+            ValidateImages(candidate with { Title = "", Text = "", EnglishTitle = "", EnglishText = "", Language = "ru", PlatformTexts = null },
+                allowPreparation: CurrentOptions.Platform == "bluesky");
+            ct.ThrowIfCancellationRequested();
+            await CommitImageDraftAsync(before, candidate, candidate.Images.Length - 1);
+        }
+        if (skipped > 0) StatusLabel.Text = $"Добавлено файлов: {paths.Length}. Пропущено дубликатов: {skipped}.";
     }
 }

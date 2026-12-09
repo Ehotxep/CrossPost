@@ -53,6 +53,7 @@ public partial class MainWindow
     private bool _loadingLibrary, _renderingLibrary;
     private readonly Dictionary<Guid,string> _libraryMedia = [];
     private WorkRow[] _visibleLibraryWorks = [];
+    private Guid[] _lastHiddenCalendarPosts = [];
     private static string StateLabel(DeliveryState state) => state switch
     {
         DeliveryState.Sent => "Отправлено", DeliveryState.Refused => "Не отправлено", DeliveryState.Partial => "Частично",
@@ -78,11 +79,11 @@ public partial class MainWindow
         try
         {
             var selected = WorkList.SelectedItems.Cast<WorkRow>().Select(r => r.Id).ToHashSet();
-            var posts = _library.Posts.Where(post => IncludeDemo.IsChecked == true || !post.Platform.StartsWith("demo.", StringComparison.Ordinal)).ToArray();
+            var posts = _library.CalendarPosts.Where(post => IncludeDemo.IsChecked == true || !post.Platform.StartsWith("demo.", StringComparison.Ordinal)).ToArray();
             var start = _libraryMonth.AddDays(-((int)_libraryMonth.DayOfWeek + 6) % 7);
             var days = (int)Math.Ceiling((_libraryMonth.AddMonths(1)-start).TotalDays/7)*7;
             var end = start.AddDays(days);
-            var representativeGroups = Library.Representatives(_library).GroupBy(p=>p.WorkId).ToDictionary(g=>g.Key,g=>g.ToArray());
+            var representativeGroups = Library.Representatives(posts).GroupBy(p=>p.WorkId).ToDictionary(g=>g.Key,g=>g.ToArray());
             var works = posts.GroupBy(post => post.WorkId).Select(group =>
             {
                 var newest = group.OrderByDescending(post => post.Published).First();
@@ -168,6 +169,22 @@ public partial class MainWindow
     private async void ShowLibraryStats(object sender, RoutedEventArgs e)
     { SwitchView(LibraryStatsView); await Guard(LoadLibraryAsync); }
     private async void RefreshLibrary(object sender, RoutedEventArgs e) => await Guard(async () => { await LoadQueueAsync(); await LoadLibraryAsync(); });
+    private async void RefreshBlueskyMetrics(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        MainContent.IsEnabled = false;
+        var posts = Library.Representatives(await _store.LibraryAsync()).Where(post => post.Platform == "bluesky").ToArray();
+        var eligible = posts.Where(post => BlueskyMetrics.PostUri(post) is not null).ToArray();
+        if (eligible.Length == 0)
+        {
+            StatusLabel.Text = "В истории нет публикаций Bluesky с доступным идентификатором поста.";
+            return;
+        }
+        StatusLabel.Text = "Получаю публичные счётчики Bluesky…";
+        var samples = await new BlueskyMetrics(_http).ReadAsync(eligible, ct);
+        await _store.SaveBlueskyMetricsAsync(samples, DateTimeOffset.UtcNow, ct);
+        await LoadLibraryAsync();
+        StatusLabel.Text = $"Обновлено публикаций Bluesky: {samples.Count} из {posts.Length}.";
+    });
     private void LibraryFilterChanged(object sender, RoutedEventArgs e) { if (_loaded) RenderLibrary(); }
     private void PreviousLibraryMonth(object sender, RoutedEventArgs e) { _libraryMonth = _libraryMonth.AddMonths(-1); _libraryDay = null; RenderLibrary(); }
     private void NextLibraryMonth(object sender, RoutedEventArgs e) { _libraryMonth = _libraryMonth.AddMonths(1); _libraryDay = null; RenderLibrary(); }
@@ -183,17 +200,40 @@ public partial class MainWindow
     {
         var rows=WorkList.SelectedItems.Cast<WorkRow>().ToArray();var ids=rows.Select(row=>row.Id).ToHashSet();
         JoinWorksButton.IsEnabled=rows.Length>1;SplitWorksButton.IsEnabled=rows.Any(r=>_library.ManualWorks.Contains(r.Id));OpenLibraryButton.IsEnabled=rows.Length==1;
+        HideCalendarWorkButton.IsEnabled = rows.Length == 1;
         WorkInspector.Visibility=rows.Length>0?Visibility.Visible:Visibility.Collapsed;
         WorkInspectorTitle.Text=rows.Length==1?rows[0].Title:$"Выбрано работ: {rows.Length}";
         WorkInspectorImage.Source=rows.Length==1?rows[0].Thumbnail:null;WorkInspectorImage.Visibility=WorkInspectorImage.Source is null?Visibility.Collapsed:Visibility.Visible;
-        var posts=Library.Representatives(_library).Where(p=>ids.Contains(p.WorkId)).ToArray();
-        if(posts.Length==0) posts=_library.Posts.Where(p=>ids.Contains(p.WorkId)).ToArray();
+        var candidates = _library.CalendarPosts.Where(post => ids.Contains(post.WorkId)).ToArray();
+        var posts=Library.Representatives(candidates);
+        if(posts.Length==0) posts=candidates;
         WorkDetails.Text=string.Join("\n\n",posts.Select(post=>
         {
             var sample=Library.Latest(_library,post.Id);string Number(long? value)=>value?.ToString("N0")??"—";
-            return (post.Excluded?"Не учитывается в статистике · ":"")+$"{PublicationBadge.For(post.Platform).Name} · {post.Target}\n{StateLabel(post.State)} · {post.Published?.ToLocalTime():dd.MM.yyyy HH:mm}\nПросмотры: {Number(sample?.Values.Views)} · Реакции: {Number(sample?.Values.Reactions)}\nЗамер: {sample?.Observed?.ToLocalTime().ToString("g")??"дата неизвестна"}";
+            var engagement = post.Platform == "bluesky" ? $"\nРепосты и цитаты: {Number(sample?.Values.Forwards)} · Ответы: {Number(sample?.Values.Replies)}" : "";
+            return (post.Excluded?"Не учитывается в статистике · ":"")+$"{PublicationBadge.For(post.Platform).Name} · {post.Target}\n{StateLabel(post.State)} · {post.Published?.ToLocalTime():dd.MM.yyyy HH:mm}\nПросмотры: {Number(sample?.Values.Views)} · Реакции: {Number(sample?.Values.Reactions)}{engagement}\nЗамер: {sample?.Observed?.ToLocalTime().ToString("g")??"дата неизвестна"}";
         }));
     }
+    private async void HideCalendarWork(object sender, RoutedEventArgs e) => await RunOperation(async _ =>
+    {
+        if (WorkList.SelectedItems.Count != 1 || WorkList.SelectedItem is not WorkRow row) return;
+        if (MessageBox.Show(this, "Скрыть карточку «" + row.Title + "» из календаря? История отправки сохранится.",
+                "Календарь", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        var hidden = await _store.HideCalendarWorkAsync(row.Id);
+        if (hidden.Length > 0) _lastHiddenCalendarPosts = hidden;
+        RestoreCalendarWorkButton.Visibility = _lastHiddenCalendarPosts.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        await LoadLibraryAsync();
+        StatusLabel.Text = hidden.Length > 0 ? "Карточка скрыта из календаря." : "Карточка уже скрыта или её состав изменился.";
+    });
+    private async void RestoreCalendarWork(object sender, RoutedEventArgs e) => await RunOperation(async _ =>
+    {
+        if (_lastHiddenCalendarPosts.Length == 0) return;
+        await _store.RestoreCalendarPostsAsync(_lastHiddenCalendarPosts);
+        _lastHiddenCalendarPosts = [];
+        RestoreCalendarWorkButton.Visibility = Visibility.Collapsed;
+        await LoadLibraryAsync();
+        StatusLabel.Text = "Карточка возвращена в календарь.";
+    });
     private async void ImportLegacy(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
@@ -224,7 +264,7 @@ public partial class MainWindow
     private void OpenLibraryPost(object sender, RoutedEventArgs e)
     {
         if (WorkList.SelectedItem is not WorkRow row) return;
-        var post = _library.Posts.Where(post => post.WorkId == row.Id).OrderByDescending(post => post.Published).First();
+        var post = _library.CalendarPosts.Where(post => post.WorkId == row.Id).OrderByDescending(post => post.Published).First();
         if (Uri.TryCreate(post.Link, UriKind.Absolute, out var uri) && uri.Scheme == "https")
             Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
     }

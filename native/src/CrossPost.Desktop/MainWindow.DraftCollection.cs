@@ -38,7 +38,7 @@ public partial class MainWindow
             var editor = ReadEditorDraft();
             var id = copy ? Guid.NewGuid() : editor.SavedId ?? Guid.NewGuid();
             editor = editor with { SavedId = id };
-            var saved = new SavedDraft(name, ready, DateTimeOffset.UtcNow, editor);
+            var saved = new SavedDraft(name, ready, DateTimeOffset.UtcNow, editor, _activeSavedDraft?.ImportWarnings);
             await _store.SaveEditorDraftAsync(editor, saved);
             _activeSavedDraft = saved;
             UpdateActiveDraftLabel();
@@ -94,6 +94,8 @@ public partial class MainWindow
                 LoadDraftDestinations(editor);
                 LoadDraftTexts(draft, configuredPlatforms);
                 TranslationNotice.Text = "";
+                ClearImageReplacement();
+                ClearAttachmentUndo();
                 RefreshImages();
                 UpdateBlueskyControls();
                 UpdateActiveDraftLabel();
@@ -144,6 +146,8 @@ public partial class MainWindow
                 break;
             case DraftCollectionAction.Open when window.SelectedDraft is { } opening:
                 await ChangeEditorDraftAsync(opening.Editor, opening);
+                if (opening.ImportWarnings is { Length: > 0 } warnings)
+                    MessageBox.Show(this, string.Join("\n\n", warnings), "Черновик из Python", MessageBoxButton.OK, MessageBoxImage.Information);
                 var missing = opening.Editor.Draft.Images.Count(path => !File.Exists(path));
                 var removed = opening.Editor.Destinations.Except(_extraSelected).Count();
                 StatusLabel.Text = "Черновик открыт."

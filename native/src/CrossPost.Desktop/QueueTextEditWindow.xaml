@@ -1,0 +1,30 @@
+<Window x:Class="CrossPost.Desktop.QueueTextEditWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{StaticResource AppWindowStyle}" Title="Текст задания" Width="610" Height="450"
+        MinWidth="450" MinHeight="345" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+ <Grid Margin="20">
+  <Grid.RowDefinitions>
+   <RowDefinition Height="Auto" />
+   <RowDefinition Height="Auto" />
+   <RowDefinition Height="Auto" />
+   <RowDefinition Height="*" />
+   <RowDefinition Height="Auto" />
+  </Grid.RowDefinitions>
+  <TextBlock x:Name="DestinationLabel" Style="{StaticResource SectionTitleStyle}" TextWrapping="Wrap" Margin="0,0,0,12" />
+  <StackPanel Grid.Row="1">
+   <TextBlock Text="Заголовок" Style="{StaticResource FieldLabelStyle}" />
+   <TextBox x:Name="TitleInput" AutomationProperties.Name="Заголовок" />
+  </StackPanel>
+  <TextBlock Grid.Row="2" Text="Описание" Style="{StaticResource FieldLabelStyle}" />
+  <TextBox Grid.Row="3" x:Name="BodyInput" AutomationProperties.Name="Описание" AcceptsReturn="True"
+           TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" Margin="0,4,0,10" />
+  <StackPanel Grid.Row="4">
+   <TextBlock x:Name="ValidationError" Visibility="Collapsed" Foreground="Salmon" TextWrapping="Wrap" Margin="0,0,0,8" />
+   <WrapPanel HorizontalAlignment="Right">
+    <Button Content="Сохранить текст" Click="SaveText" Style="{StaticResource CompactButtonStyle}" />
+    <Button Content="Отмена" IsCancel="True" Style="{StaticResource CompactButtonStyle}" />
+   </WrapPanel>
+  </StackPanel>
+ </Grid>
+</Window>

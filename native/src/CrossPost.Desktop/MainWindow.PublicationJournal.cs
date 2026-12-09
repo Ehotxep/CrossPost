@@ -71,8 +71,6 @@ public partial class MainWindow
     private async void OpenJournalHistory(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
         if (JournalList.SelectedItem is not HistoryRow row) return;
-        await LoadHistoryAsync();
-        SwitchView(HistoryView);
-        HistoryList.SelectedItem = History.FirstOrDefault(item => item.Record.Id == row.Record.Id);
+        await OpenHistoryRecordAsync(row.Record.Id);
     });
 }

@@ -31,7 +31,13 @@ public sealed class Workflow(Store store)
         { throw new InvalidOperationException("Результат не сохранён в истории. Не отправляйте повторно до проверки канала.", error); }
         return publication;
     }
-    public static bool CanResendTelegramOriginals(Publication? publication) => publication is
+    public static bool CanResendTelegramOriginals(Publication? publication) =>
+        CanResendTelegramOriginals(publication, TelegramOriginalsState.Refused);
+
+    public static bool CanResendTelegramOriginalsAfterVerification(Publication? publication) =>
+        CanResendTelegramOriginals(publication, TelegramOriginalsState.Unknown);
+
+    private static bool CanResendTelegramOriginals(Publication? publication, TelegramOriginalsState expected) => publication is
     {
         Demo: false,
         Platform: "telegram",
@@ -40,15 +46,21 @@ public sealed class Workflow(Store store)
         {
             State: DeliveryState.Partial,
             MediaMessageId: > 0,
-            TelegramOriginals: { State: TelegramOriginalsState.Refused, Count: > 0, MessageIds.Length: 0 }
+            TelegramOriginals: { Count: > 0, MessageIds.Length: 0 } originals
         }
-    };
+    } && originals.State == expected;
 
-    public async Task<Publication> ResendTelegramOriginalsAsync(HttpClient http, string token, Guid id, CancellationToken ct)
+    public Task<Publication> ResendTelegramOriginalsAsync(HttpClient http, string token, Guid id, CancellationToken ct) =>
+        ResendTelegramOriginalsAsync(http, token, id, verifiedRevision: null, ct);
+
+    public Task<Publication> ResendTelegramOriginalsAfterVerificationAsync(HttpClient http, string token, Guid id, int revision, CancellationToken ct) =>
+        ResendTelegramOriginalsAsync(http, token, id, revision, ct);
+
+    private async Task<Publication> ResendTelegramOriginalsAsync(HttpClient http, string token, Guid id, int? verifiedRevision, CancellationToken ct)
     {
         var botId = TelegramClient.BotId(token);
         ct.ThrowIfCancellationRequested();
-        var (pending, files) = await store.BeginTelegramOriginalsRetryAsync(id, botId);
+        var (pending, files) = await store.BeginTelegramOriginalsRetryAsync(id, botId, verifiedRevision);
         Delivery result;
         try
         {

@@ -33,6 +33,7 @@ public sealed partial class Store
             CREATE TABLE IF NOT EXISTS publications(id TEXT PRIMARY KEY, created TEXT NOT NULL, json TEXT NOT NULL, revision INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS publication_events(id INTEGER PRIMARY KEY, publication_id TEXT NOT NULL, at TEXT NOT NULL, message TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS publication_events_by_post ON publication_events(publication_id,id);
+            CREATE TABLE IF NOT EXISTS library_calendar_hidden(post_id TEXT PRIMARY KEY);
             """;
         await command.ExecuteNonQueryAsync();
         await InitializeQueueAsync();

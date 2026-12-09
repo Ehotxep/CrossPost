@@ -98,8 +98,9 @@ public partial class MainWindow
     {
         if (_migration is null) throw new InvalidOperationException("Сначала создайте копию Python-профиля.");
         var connections = MigrationTelegram.IsChecked == true || MigrationDiscord.IsChecked == true || MigrationBluesky.IsChecked == true;
-        if (!connections && MigrationSignatures.IsChecked != true && MigrationHashtags.IsChecked != true)
-            throw new InvalidOperationException("Выберите подключения, подписи или хэштеги для переноса.");
+        var translation = MigrationTranslation.IsChecked == true;
+        if (!connections && MigrationSignatures.IsChecked != true && MigrationHashtags.IsChecked != true && !translation)
+            throw new InvalidOperationException("Выберите настройки для переноса.");
         if (connections && (WorkerProcess.IsRunning || (await _store.QueueAsync()).Any(j => j.State is QueueState.Pending or QueueState.Running or QueueState.Paused)))
             throw new InvalidOperationException("Перед заменой подключений остановите нативную очередь и завершите или отмените её незавершённые задания.");
         using var archive = await EncryptedProfileArchive.OpenAsync(_migration.Archive, UnwrapMigrationKey, ct);
@@ -143,6 +144,16 @@ public partial class MainWindow
         if (MigrationHashtags.IsChecked == true && settings.Hashtags is { } hashtags)
             documents["publication-hashtags"] = hashtags;
 
+        if (translation)
+        {
+            if (!replace && (SecretVault.Exists(TranslationSecret) || await _store.ReadDocumentAsync<TranslationOptions>(TranslationSettingsKey) is not null))
+                throw new InvalidOperationException("Перевод уже настроен. Для замены установите флажок разрешения.");
+            var (options, key) = await PythonProfile.ReadTranslationMigrationAsync(archive, ct);
+            if (key.Length == 0) key = LoadTranslationKey(options);
+            documents[TranslationSettingsKey] = options;
+            secrets[TranslationSecret] = EncodeTranslationCredential(options, key);
+        }
+
         ct.ThrowIfCancellationRequested();
         MainContent.IsEnabled = false;
         await _store.BackupAsync("before-python-settings");
@@ -166,8 +177,14 @@ public partial class MainWindow
         }
         if (MigrationSignatures.IsChecked == true) await InitializeSignaturesAsync();
         if (MigrationHashtags.IsChecked == true) await InitializeHashtagsAsync();
+        if (translation)
+        {
+            TranslationKey.Clear();
+            ClearTranslationKey.IsChecked = false;
+            await InitializeTranslationAsync();
+        }
         ApplyMode(); UpdatePreview();
-        MigrationSignatures.IsChecked = MigrationHashtags.IsChecked = false;
+        MigrationSignatures.IsChecked = MigrationHashtags.IsChecked = MigrationTranslation.IsChecked = false;
         MigrationReplace.IsChecked = false;
         StatusLabel.Text = connections
             ? "Выбранные подключения перенесены в деморежиме. Проверьте их перед реальной отправкой."
@@ -185,6 +202,45 @@ public partial class MainWindow
             StatusLabel.Text = "Черновик открыт для проверки. Выберите площадки и проверьте предпросмотр.";
         });
     }
+    private async void ImportMigrationDrafts(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (_migration is not { } profile) throw new InvalidOperationException("Сначала создайте или откройте защищённую копию профиля.");
+        MainContent.IsEnabled = false;
+        if (!profile.HasSavedDraftMetadata && profile.Items.Any(item => item.Key.StartsWith("saved_drafts:", StringComparison.Ordinal)))
+        {
+            StatusLabel.Text = "Читаю статусы черновиков из защищённой копии…";
+            profile = await RefreshPreparedMigrationAsync(profile.Archive, ct);
+        }
+        var result = await Task.Run(() => _store.ImportPythonDraftsAsync(profile, ct), ct);
+        StatusLabel.Text = result == (0, 0) ? "В копии нет сохранённых черновиков."
+            : $"Добавлено в коллекцию: {result.Added}. Уже перенесено: {result.Existing}.";
+    });
+
+    private async void ImportMigrationTemplates(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (_migration is not { } profile) throw new InvalidOperationException("Сначала создайте или откройте защищённую копию профиля.");
+        MainContent.IsEnabled = false;
+        if (!profile.HasStableTemplateKeys && profile.Items.Any(item => item.Key.StartsWith("template:", StringComparison.Ordinal)))
+        {
+            StatusLabel.Text = "Читаю шаблоны из защищённой копии…";
+            profile = await RefreshPreparedMigrationAsync(profile.Archive, ct);
+        }
+        var result = await Task.Run(() => _store.ImportPythonTemplatesAsync(profile, ct), ct);
+        StatusLabel.Text = result == (0, 0) ? "В копии нет шаблонов публикации."
+            : $"Добавлено шаблонов: {result.Added}. Уже перенесено: {result.Existing}.";
+    });
+
+    private async Task<MigrationRecord> RefreshPreparedMigrationAsync(string archiveFolder, CancellationToken ct)
+    {
+        using var archive = await EncryptedProfileArchive.OpenAsync(archiveFolder, UnwrapMigrationKey, ct);
+        var media = Path.Combine(App.DataFolder, "python-migrations", Guid.NewGuid().ToString("N"), "media");
+        var record = await Task.Run(() => PythonProfile.PrepareAsync(archive, archive.Source, media, ct), ct);
+        await _store.SaveDocumentAsync("python-migration", record);
+        _migration = record;
+        MigrationItems.ItemsSource = record.Items;
+        return record;
+    }
+
     private async void ImportMigrationHistory(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
         if (_migration is null) throw new InvalidOperationException("Сначала создайте копию профиля.");

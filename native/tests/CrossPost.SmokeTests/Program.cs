@@ -40,7 +40,103 @@ await Run("draft and history survive restart; interrupted send becomes unknown",
 });
 await DraftCollectionChecks.RunAsync(Run, Check);
 await PublicationTemplateChecks.RunAsync(Run, Check);
+await Run("adding files skips exact duplicates in the draft and selection without losing order or ALT", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var originals = await MakeImages(folder, 3);
+        var firstCopy = Path.Combine(folder, "renamed first.png");
+        var secondCopy = Path.Combine(folder, "renamed second.png");
+        File.Copy(originals[0], firstCopy);
+        File.Copy(originals[1], secondCopy);
+        var draft = new Draft(ImagePath: originals[0], AltTexts: ["Existing ALT"]);
+        var selected = new[] { firstCopy, originals[1], secondCopy, originals[1], originals[2] };
+        var unique = await AttachmentDuplicates.NewFilesAsync(draft.Images, selected, CancellationToken.None);
+        var updated = draft.AppendImages(unique);
+        Check(unique.SequenceEqual(originals[1..]) && updated.Images.SequenceEqual(originals) && updated.AltFor(0) == "Existing ALT"
+            && updated.AltFor(1).Length == 0, "Adding images lost a unique file, accepted a duplicate or moved an ALT");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("attachment undo restores deleted files and order while preserving newer draft text and ALT", () =>
+{
+    var before = new Draft("Original", ImagePath: "first.png", AdditionalImagePaths: ["second.png"], AltTexts: ["First ALT", "Second ALT"]);
+    var removed = before.RemoveImage(0);
+    var restored = new AttachmentUndo(before, removed).Apply(removed with { Title = "Edited", AltTexts = ["Updated second ALT"] });
+    Check(restored.Title == "Edited" && restored.Images.SequenceEqual(before.Images)
+        && restored.AltFor(0) == "First ALT" && restored.AltFor(1) == "Updated second ALT", "Undo discarded a newer draft edit or lost an attachment description");
+    var moved = before.MoveImage(0, 1);
+    var order = new AttachmentUndo(before, moved);
+    Check(order.Apply(moved).SameContent(before) && !order.CanApply(moved with { AdditionalImagePaths = ["different.png"] }),
+        "Undo failed to restore original order or could overwrite a newer set of files");
+    var single = new Draft(ImagePath: "only.png", AltTexts: ["Only ALT"]);
+    var empty = single.RemoveImage(0);
+    Check(empty.Images.Length == 0 && new AttachmentUndo(single, empty).Apply(empty).SameContent(single), "Deleting the last attachment cannot be undone");
+    return Task.CompletedTask;
+});
+await Run("replacing an attachment keeps other positions and ALT and detects identical content under another name", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var paths = await MakeImages(folder, 3);
+        var old = new Draft("Caption", ImagePath: paths[0], AdditionalImagePaths: [paths[1]], AltTexts: ["First ALT", "Second ALT"]);
+        var copy = Path.Combine(folder, "renamed.png");
+        File.Copy(paths[1], copy);
+        var rejected = false;
+        try { await old.CheckReplacementContentAsync(0, copy, CancellationToken.None); }
+        catch (InvalidOperationException) { rejected = true; }
+        Check(rejected, "Replacement accepted the bytes of a different attachment under a new name");
+        await old.CheckReplacementContentAsync(0, paths[2], CancellationToken.None);
+        var replaced = old.ReplaceImage(0, paths[2]);
+        Check(replaced.Images.SequenceEqual([paths[2], paths[1]]) && replaced.AltFor(0) == "" && replaced.AltFor(1) == "Second ALT"
+            && replaced.Title == old.Title && File.Exists(paths[0]), "Replacing an image changed another slot or reused stale ALT");
+        Check(replaced.ReplaceImage(0, paths[0], old.AltFor(0)).SameContent(old), "Undo did not restore the original attachment and ALT");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("attachment insertion distinguishes adjacent and distant before/after slots", () =>
+{
+    Check(AttachmentOrder.Destination(0, 1, after: false) == 0 && AttachmentOrder.Destination(0, 1, after: true) == 1,
+        "Dragging a thumbnail right cannot distinguish a no-op from moving one position");
+    Check(AttachmentOrder.Destination(3, 0, after: false) == 0 && AttachmentOrder.Destination(3, 0, after: true) == 1
+        && AttachmentOrder.Destination(1, 3, after: true) == 3 && AttachmentOrder.Destination(2, 2, after: true) == 2,
+        "Dropping at an edge or on the same thumbnail calculated a wrong position");
+    return Task.CompletedTask;
+});
+await Run("publication history search combines text, destination, outcome and local dates", () =>
+{
+    var zone = TimeZoneInfo.CreateCustomTimeZone("History +10", TimeSpan.FromHours(10), "History local", "History local");
+    var created = new DateTimeOffset(2026, 12, 8, 19, 30, 0, TimeSpan.Zero);
+    var day = new DateOnly(2026, 12, 9);
+    var post = new Publication(Guid.NewGuid(), created, new("Исходная подпись"), false, "", new(DeliveryState.Unknown, "-100123"),
+        "Новый текст", Platform: "telegram", Options: new(DestinationName: "Канал рисунков", Chat: "@drawings"));
+    var filter = new PublicationHistoryFilter("  НОВЫЙ ", "telegram", DeliveryState.Unknown, day, day);
+    Check(filter.Matches(post, zone) && (filter with { Query = "исходная" }).Matches(post, zone)
+        && (filter with { Query = "рисунков" }).Matches(post, zone) && (filter with { Query = "@drawings" }).Matches(post, zone),
+        "Search lost original text, edits, destination or local date");
+    Check(!filter.Matches(post, TimeZoneInfo.Utc) && !(filter with { Platform = "discord" }).Matches(post, zone)
+        && !(filter with { State = DeliveryState.Refused }).Matches(post, zone) && !(filter with { Query = "другое" }).Matches(post, zone)
+        && !filter.Matches(post with { Created = created.AddDays(1) }, zone), "Search ignored one of the selected filters");
+    return Task.CompletedTask;
+});
 await TranslationChecks.RunAsync(Run, Check);
+await Run("similar publications rank available history and skip demo and refused posts", () =>
+{
+    Publication Post(string image, DeliveryState state = DeliveryState.Sent, bool demo = false) =>
+        new(Guid.NewGuid(), DateTimeOffset.UtcNow, new(ImagePath: image), demo, "", new(state, ""), "");
+    var history = new[] { Post("near"), Post("exact"), Post("missing"), Post("demo", demo: true), Post("refused", DeliveryState.Refused) };
+    var result = SimilarPublications.Find(new(ImagePath: "draft"), history, path => path switch
+    {
+        "near" => 7UL, "draft" or "exact" => 0UL, "missing" => null,
+        _ => throw new Exception("An excluded publication was inspected")
+    }, CancellationToken.None);
+    Check(result.DraftImages == 1 && result.HistoryImages == 2 && result.Matches.Select(row => row.Distance).SequenceEqual([0, 3]),
+        "Similar publications did not preserve coverage or ordering");
+    return Task.CompletedTask;
+});
+
 await Run("demo makes no network requests and supports edits", async () =>
 {
     var demo = new DemoTelegram(); var draft = new Draft("Demo", "Body");
@@ -197,6 +293,73 @@ await Run("a failed PNG reply preserves the published post and is never retried"
             recovered.Delivery.TelegramOriginals?.State == TelegramOriginalsState.Unknown, "Interrupted reply lost the published post");
         Check((await reopened.QueueAsync()).Single().State == QueueState.Partial &&
             await reopened.ClaimDueAsync(now) is null, "Interrupted reply was requeued");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("manual confirmation of Telegram originals closes the queue and preserves known message IDs", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var job = new ScheduledPost(Guid.NewGuid(), now, now, new("Published"), new(false, "-100777", SendTelegramPngOriginals: true), "123", QueueState.Partial);
+        await store.InsertQueueAsync(job);
+        var originals = new TelegramOriginalsDelivery(TelegramOriginalsState.Unknown, 2, [62]);
+        var post = new Publication(job.Id, now, job.Draft, false, "123",
+            new(DeliveryState.Partial, "-100777", EditMessageId: 61, MediaMessageId: 61,
+                TelegramOriginals: originals, Error: "Lost response"), job.Draft.PlainText, Revision: 3, QueueId: job.Id, Options: job.Options);
+        await store.SavePublicationAsync(post);
+        Check(await store.ConfirmTelegramOriginalsAsync(post.Id, 2) is null, "A stale revision confirmed newer data");
+        var confirmed = await store.ConfirmTelegramOriginalsAsync(post.Id, 3);
+        Check(confirmed?.Delivery is { State: DeliveryState.Sent, MediaMessageId: 61, Error.Length: 0,
+            TelegramOriginals: { State: TelegramOriginalsState.Sent, VerifiedByUser: true, Count: 2 } saved }
+            && saved.MessageIds.SequenceEqual([62L]) && !Store.CanConfirmTelegramOriginals(confirmed)
+            && (await store.QueueAsync()).Single().State == QueueState.Completed, "Confirmation fabricated IDs or left the queue incomplete");
+        Check((await store.PublicationEventsAsync(post.Id)).Last().Message.Contains("Пользователь подтвердил")
+            && await store.ConfirmTelegramOriginalsAsync(post.Id, 4) is null, "Confirmation was not journaled or could be repeated");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("verified PNG retry rejects stale checks and sends documents only to the original Telegram message", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        var image = Path.Combine(folder, "original.png"); await File.WriteAllBytesAsync(image, [1, 2, 3]);
+        var draft = new Draft("Post", ImagePath: image);
+        var options = new AppOptions(false, "-100777", SendTelegramPngOriginals: true);
+        var originals = new TelegramOriginalsDelivery(TelegramOriginalsState.Unknown, 1, []);
+        var post = new Publication(Guid.NewGuid(), DateTimeOffset.UtcNow, draft, false, "123",
+            new(DeliveryState.Partial, "-100777", EditMessageId: 61, MediaMessageId: 61, TelegramOriginals: originals), draft.PlainText,
+            Revision: 2, Options: options);
+        await store.SavePublicationAsync(post);
+        string? endpoint = null, responseTarget = null;
+        var handler = new ScriptedHandler(async (request, ct) =>
+        {
+            endpoint = request.RequestUri!.AbsolutePath;
+            var parts = ((MultipartFormDataContent)request.Content!).ToDictionary(part => part.Headers.ContentDisposition!.Name!.Trim('"'));
+            responseTarget = await parts["reply_parameters"].ReadAsStringAsync(ct);
+            return Message(62);
+        });
+        using var http = new HttpClient(handler);
+        var workflow = new Workflow(store);
+        foreach (var attempt in new Func<Task<Publication>>[] {
+            () => workflow.ResendTelegramOriginalsAsync(http, token, post.Id, CancellationToken.None),
+            () => workflow.ResendTelegramOriginalsAfterVerificationAsync(http, token, post.Id, 1, CancellationToken.None) })
+        {
+            var blocked = false;
+            try { await attempt(); } catch (InvalidOperationException) { blocked = true; }
+            Check(blocked && handler.Calls == 0, "An unverified or stale retry made a network request");
+        }
+        Check(!Workflow.CanResendTelegramOriginalsAfterVerification(post with
+            { Delivery = post.Delivery with { TelegramOriginals = originals with { MessageIds = [63] } } }), "Retry accepted an already confirmed PNG");
+        var sent = await workflow.ResendTelegramOriginalsAfterVerificationAsync(http, token, post.Id, 2, CancellationToken.None);
+        Check(sent.Delivery.State == DeliveryState.Sent && sent.Delivery.MediaMessageId == 61 && handler.Calls == 1
+            && endpoint?.EndsWith("/sendDocument", StringComparison.Ordinal) == true && responseTarget?.Contains("\"message_id\":61") == true
+            && (await store.PublicationEventsAsync(post.Id)).Any(item => item.Message.Contains("проверил ответы")),
+            "Verified resend created a new post, lost its reply target or omitted the journal event");
     }
     finally { Directory.Delete(folder, true); }
 });
@@ -726,6 +889,115 @@ await Run("paused and cancelled jobs do not run; terminal jobs cannot be resumed
     }
     finally { Directory.Delete(folder, true); }
 });
+await Run("send now promotes one saved job ahead of the backlog without interrupting the active send", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var planner = new QueuePlanner(store);
+        var active = await planner.AddAsync(new("Active"), new(), "demo", now.AddMinutes(-3));
+        var ordinary = await planner.AddAsync(new("Ordinary"), new(), "demo", now.AddMinutes(-2));
+        var batch = await planner.AddBatchAsync(new("Scheduled"), [new(new(), "demo"), new(new(Platform: "discord"), "demo")], now.AddHours(1));
+        var selected = batch[0]; var sibling = batch[1];
+        var running = await store.ClaimDueAsync(now);
+        Check(running?.Id == active.Id && await store.ChangeQueueAsync(selected.Id, QueueState.Paused), "Test queue was not prepared");
+        Check(await store.RequestQueueSendNowAsync(selected.Id, now), "Paused job could not be promoted explicitly");
+        Check(!await store.RequestQueueSendNowAsync(selected.Id, now.AddSeconds(1))
+            && !await store.RequestQueueSendNowAsync(active.Id, now), "A repeated request or a running job was promoted");
+
+        store = new Store(folder); await store.InitializeAsync();
+        var queue = await store.QueueAsync();
+        var promoted = queue.Single(job => job.Id == selected.Id);
+        Check(queue.Count == 4 && promoted.SendNow && promoted.State == QueueState.Pending && promoted.Due == now
+            && promoted.WorkId == selected.WorkId && promoted.Options == selected.Options && promoted.Draft.SameContent(selected.Draft)
+            && queue.Single(job => job.Id == sibling.Id).Due == sibling.Due
+            && queue.Single(job => job.Id == active.Id).State == QueueState.Running, "Priority was lost after reopening or changed a different job");
+        await store.FinishQueueAsync(running! with { State = QueueState.Completed });
+        var next = await store.ClaimDueAsync(now);
+        Check(next?.Id == selected.Id && !next.SendNow, "Worker ignored the priority or failed to consume it");
+        await store.FinishQueueAsync(next! with { State = QueueState.Completed });
+        Check((await store.ClaimDueAsync(now))?.Id == ordinary.Id, "Ordinary job or future batch destination was lost");
+        Check(!await store.RequestQueueSendNowAsync(selected.Id, now), "Completed job was promoted");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("pausing, moving or cancelling a queued job clears send-now priority", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var later = now.AddHours(2);
+        foreach (var state in new[] { QueueState.Paused, QueueState.Pending, QueueState.Cancelled })
+        {
+            var job = await new QueuePlanner(store).AddAsync(new("Scheduled"), new(), "demo", now.AddHours(1));
+            Check(await store.RequestQueueSendNowAsync(job.Id, now), "Pending job could not be promoted");
+            Check(await store.ChangeQueueAsync(job.Id, state, state == QueueState.Pending ? later : null), "Could not change the promoted job");
+            var changed = (await store.QueueAsync()).Single(row => row.Id == job.Id);
+            Check(!changed.SendNow && changed.State == state && (state != QueueState.Pending || changed.Due == later)
+                && await store.ClaimDueAsync(now) is null, "Queue change left a publish-now request active");
+        }
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("editing queued text pauses the worker and changes only the saved target", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var due = now.AddHours(1);
+        var image = (await MakeImages(folder, 1))[0];
+        var jobs = await new QueuePlanner(store).AddBatchAsync(new("Original", ImagePath: image, AltTexts: ["ALT"]),
+            [new(new(Platform: "discord"), "demo"), new(new(Platform: "bluesky"), "demo")], due);
+        var edit = await store.BeginQueueTextEditAsync(jobs[0].Id) ?? throw new Exception("Pending job could not be edited");
+        store = new Store(folder); await store.InitializeAsync();
+        var dueJob = await store.ClaimDueAsync(due);
+        Check(dueJob?.Id == jobs[1].Id && dueJob.Draft.Title == "Original" && await store.ClaimDueAsync(due) is null,
+            "The worker claimed the edited job or changed another destination");
+        var unexpected = false;
+        try { await store.FinishQueueTextEditAsync(edit, new("Too long", new string('x', 2100)), now); }
+        catch (InvalidOperationException) { unexpected = true; }
+        Check(unexpected && (await store.QueueAsync()).Single(job => job.Id == jobs[0].Id).State == QueueState.Paused,
+            "An invalid edit was saved or resumed the queue");
+
+        var changed = await store.FinishQueueTextEditAsync(edit, new("New title", "New caption"), now);
+        Check(changed is { State: QueueState.Pending, EditToken: null } && changed.Id == jobs[0].Id && changed.WorkId == jobs[0].WorkId
+            && changed.Due == due && changed.Options == jobs[0].Options && changed.Draft.Images.SequenceEqual(jobs[0].Draft.Images)
+            && changed.Draft.AltFor(0) == "ALT", "Editing the text changed task routing, schedule or attachments");
+        var runner = new QueueRunner(store);
+        Check(await runner.RunNextAsync(due, _ => Task.FromResult<IPublisher>(new DemoDiscord()), CancellationToken.None)
+            && (await store.PublicationAsync(jobs[0].Id))?.EditText == "New title\n\nNew caption", "Worker did not use the edited snapshot");
+        Check(await store.BeginQueueTextEditAsync(jobs[0].Id) is null && await store.BeginQueueTextEditAsync(jobs[1].Id) is null,
+            "An already sent or running job could still be edited");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("cancelling an edit preserves text and never resumes a missed or changed job", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var job = await new QueuePlanner(store).AddAsync(new("Before"), new(), "demo", now.AddMinutes(1));
+        var edit = await store.BeginQueueTextEditAsync(job.Id) ?? throw new Exception("An edit could not start");
+        var missed = await store.FinishQueueTextEditAsync(edit, null, now.AddMinutes(2));
+        Check(missed is { State: QueueState.Paused, EditToken: null } && missed.Draft.Title == "Before"
+            && await store.ClaimDueAsync(now.AddMinutes(2)) is null, "Cancelling an expired edit sent the original text");
+        var stale = await store.BeginQueueTextEditAsync(job.Id) ?? throw new Exception("Paused job could not be edited");
+        Check(await store.RequestQueueSendNowAsync(job.Id, now), "Paused job could not be promoted");
+        Check(await store.FinishQueueTextEditAsync(stale, new("Stale", ""), now) is null
+            && await store.BeginQueueTextEditAsync(job.Id) is null, "An editor overwrote an explicit send-now request");
+        var claimed = await store.ClaimDueAsync(now);
+        Check(claimed?.Draft.Title == "Before", "Stale edit changed the outbound text");
+    }
+    finally { Directory.Delete(folder, true); }
+});
 await Run("queue runner executes once and links the result to publication history", async () =>
 {
     var folder = TemporaryFolder();
@@ -863,7 +1135,180 @@ await MigrationChecks.RunAsync(Run);
 await DestinationChecks.RunAsync(Run);
 await DiscordChecks.RunAsync(Run);
 await BlueskyChecks.RunAsync(Run);
+await Run("public Bluesky metrics use saved post identity and keep absent counters unknown", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        const string did = "did:plc:abcdefghijklmnopqrstuvwx";
+        const string uri = "at://" + did + "/app.bsky.feed.post/3abcd";
+        var now = DateTimeOffset.UtcNow;
+        var id = Guid.NewGuid();
+        var draft = new Draft("Bluesky post");
+        await store.SavePublicationAsync(new(id, now, draft, false, did,
+            new(DeliveryState.Sent, did, RemoteMessageId: uri), draft.PlainText, Platform: "bluesky"));
+        var posts = Library.Representatives(await store.LibraryAsync());
+        var handler = new ScriptedHandler((request, _) =>
+        {
+            Check(request.Method == HttpMethod.Get && request.RequestUri?.Host == "public.api.bsky.app"
+                && request.RequestUri.Query == "?uris=" + Uri.EscapeDataString(uri) && request.Headers.Authorization is null,
+                "Stats did not use the saved public AT URI or sent credentials");
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new { posts = new object[]
+                {
+                    new { uri = "at://" + did + "/app.bsky.feed.post/other", likeCount = 99 },
+                    new { uri, likeCount = 0, repostCount = 4, quoteCount = 2 }
+                } }))
+            });
+        });
+        using var http = new HttpClient(handler);
+        var samples = await new BlueskyMetrics(http).ReadAsync(posts, CancellationToken.None);
+        await store.SaveBlueskyMetricsAsync(samples, now, CancellationToken.None);
+        var data = await new Store(folder).LibraryAsync();
+        Check(samples.Count == 1 && Library.Latest(data, id)?.Values is { Reactions: 0, Forwards: 6, Views: null, Replies: null }
+            && Library.Totals(data).Single().Reactions == 0, "Bluesky sample did not persist or used fabricated counters");
+    }
+    finally { Directory.Delete(folder, true); }
+});
 await BatchChecks.RunAsync(Run);
+await Run("hiding a combined calendar card survives restart and preserves history and totals", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var ids = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
+        var draft = new Draft("Calendar card");
+        foreach (var id in ids)
+            await store.SavePublicationAsync(new(id, now, draft, false, "bot", new(DeliveryState.Sent, "channel"), draft.PlainText));
+        await store.GroupWorksAsync(ids[..2], split: false);
+        var grouped = await store.LibraryAsync();
+        var work = grouped.Posts.Single(post => post.Id == ids[0]).WorkId;
+        var hidden = await store.HideCalendarWorkAsync(work);
+        Check(hidden.ToHashSet().SetEquals(ids[..2]) && (await store.HideCalendarWorkAsync(work)).Length == 0,
+            "Hiding a card did not cover every member or was not idempotent");
+
+        store = new Store(folder); await store.InitializeAsync();
+        var afterRestart = await store.LibraryAsync();
+        Check(afterRestart.CalendarPosts.Single().Id == ids[2] && (await store.HistoryAsync()).Count == 3
+            && Library.Totals(grouped).SequenceEqual(Library.Totals(afterRestart)), "Calendar visibility leaked into history or totals");
+
+        await store.GroupWorksAsync([work], split: true);
+        Check((await store.LibraryAsync()).CalendarPosts.Single().Id == ids[2], "Regrouping restored hidden posts");
+        await store.RestoreCalendarPostsAsync(hidden);
+        var restored = await store.LibraryAsync();
+        Check(restored.CalendarPosts.Select(post => post.Id).ToHashSet().SetEquals(ids), "Undo did not restore the hidden posts after regrouping");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("manual retry keeps the refused attempt and sends only the saved failed destination", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var paths = await MakeImages(folder, 1);
+        var options = new AppOptions(Demo: false, Chat: "@test_channel", TelegramTopicId: 77);
+        var jobs = await new QueuePlanner(store).AddBatchAsync(new(Title: "Исходный", ImagePath: paths[0], EnglishTitle: "Saved caption", Language: "en"),
+            [new(options, TelegramClient.BotId(token)), new(new(Platform: "discord"), "demo")], now);
+        var telegram = jobs[0]; var discord = jobs[1];
+        File.Delete(paths[0]);
+        string? method = null, payload = null;
+        var handler = new ScriptedHandler((_, _) => Task.FromResult(Refused()), async (request, ct) =>
+        {
+            method = request.RequestUri!.AbsolutePath;
+            payload = await request.Content!.ReadAsStringAsync(ct);
+            return new(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"ok":true,"result":{"message_id":123,"message_thread_id":77,"chat":{"id":-100777}}}""")
+            };
+        });
+        using var http = new HttpClient(handler);
+        var runner = new QueueRunner(store);
+        Task<IPublisher> Client(ScheduledPost job) => Task.FromResult<IPublisher>(job.Options.Platform == "telegram"
+            ? new TelegramClient(http, token, job.Options.TelegramTopicId) : new DemoDiscord());
+        while (await runner.RunNextAsync(now, Client, CancellationToken.None)) { }
+        Check((await store.PublicationAsync(telegram.Id))?.Delivery.State == DeliveryState.Refused
+            && (await store.PublicationAsync(discord.Id))?.Delivery.State == DeliveryState.Sent, "Initial results missing");
+        using var start = new ManualResetEventSlim(false);
+        var requests = Enumerable.Range(0, 2).Select(_ => Task.Run(async () =>
+        {
+            start.Wait();
+            return await new Store(folder).RetryRefusedQueueAsync(telegram.Id, now);
+        })).ToArray();
+        start.Set();
+        var retry = (await Task.WhenAll(requests)).OfType<ScheduledPost>().Single();
+        Check(retry.Id != telegram.Id && retry.WorkId == telegram.WorkId && retry.Options == telegram.Options
+            && retry.Draft.SameContent(telegram.Draft) && (await store.RetriedQueueIdsAsync()).SetEquals([telegram.Id]), "Retry duplicated or changed the original job");
+        Check(await store.RetryRefusedQueueAsync(discord.Id, now) is null, "Successful destination was retried");
+        Check(await runner.RunNextAsync(now, Client, CancellationToken.None) && !await runner.RunNextAsync(now, Client, CancellationToken.None), "Retry did not run exactly once");
+        Check(method?.EndsWith("/sendPhoto", StringComparison.Ordinal) == true && payload is not null && payload.Contains("Saved caption")
+            && payload.Contains("@test_channel") && payload.Contains("message_thread_id") && payload.Contains("77")
+            && payload.Contains("image 0"), "Retry lost its saved content, topic or attachment");
+        Check(handler.Calls == 2 && (await store.HistoryAsync()).Count == 3
+            && (await store.PublicationAsync(telegram.Id))?.Delivery.State == DeliveryState.Refused
+            && (await store.PublicationAsync(retry.Id))?.Delivery.State == DeliveryState.Sent, "Retry overwrote the previous attempt or repeated a successful destination");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("manual retry rejects unverified delivery and a refusal with a confirmation", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var draft = new Draft("Earlier post");
+        foreach (var (state, recorded) in new[] { (QueueState.Unknown, DeliveryState.Unknown),
+            (QueueState.Partial, DeliveryState.Partial), (QueueState.Refused, DeliveryState.Sent), (QueueState.Refused, DeliveryState.Refused) })
+        {
+            var id = Guid.NewGuid();
+            await store.InsertQueueAsync(new(id, now, now, draft, new(), "demo", state));
+            await store.SavePublicationAsync(new(id, now, draft, true, "demo", new(recorded, "", MediaMessageIds: [42]), draft.PlainText));
+            Check(await store.RetryRefusedQueueAsync(id, now) is null, "Retry ignored a delivery confirmation or uncertainty");
+        }
+        Check((await store.QueueAsync()).Count == 4 && (await store.RetriedQueueIdsAsync()).Count == 0, "Rejected retry created a queue item");
+        var blueskyId = Guid.NewGuid();
+        await store.InsertQueueAsync(new(blueskyId, now, now, draft, new(Platform: "bluesky"), "demo", QueueState.Refused));
+        await store.SavePublicationAsync(new(blueskyId, now, draft, true, "demo",
+            new(DeliveryState.Refused, "", Link: "https://bsky.app/profile/example/post/reserved", RemoteMessageId: "at://example/reserved"),
+            draft.PlainText, Platform: "bluesky"));
+        Check(await store.RetryRefusedQueueAsync(blueskyId, now) is not null, "A reserved Bluesky URL was mistaken for a confirmed post");
+    }
+    finally { Directory.Delete(folder, true); }
+});
+await Run("verified retry preserves unknown history and refuses a confirmed delivery checkpoint", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder); await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var draft = new Draft("Check the channel first");
+        var source = new ScheduledPost(Guid.NewGuid(), now, now, draft, new(), "demo", QueueState.Unknown);
+        var checkpoint = source with { Id = Guid.NewGuid() };
+        await store.InsertQueueBatchAsync([source, checkpoint]);
+        foreach (var job in new[] { source, checkpoint })
+        {
+            var delivery = new Delivery(DeliveryState.Unknown, "channel", EditMessageId: job.Id == checkpoint.Id ? 42 : null);
+            await store.SavePublicationAsync(new(job.Id, now, draft, true, "demo", delivery, draft.PlainText));
+        }
+        Check(await store.RetryRefusedQueueAsync(source.Id, now) is null
+            && await store.RetryUnknownQueueAfterVerificationAsync(checkpoint.Id, now) is null,
+            "Retry bypassed manual verification or resent a confirmed part");
+        var retry = await store.RetryUnknownQueueAfterVerificationAsync(source.Id, now);
+        Check(retry is { State: QueueState.Pending } && retry.Id != source.Id && retry.Draft.SameContent(draft)
+            && await store.RetryUnknownQueueAfterVerificationAsync(source.Id, now) is null, "Verified retry was not queued exactly once");
+        Check((await store.PublicationAsync(source.Id))?.Delivery.State == DeliveryState.Unknown
+            && (await store.PublicationEventsAsync(source.Id)).Any(item => item.Message.Contains("проверил площадку")),
+            "Verified retry lost the original uncertainty or its journal event");
+    }
+    finally { Directory.Delete(folder, true); }
+});
 await TextChecks.RunAsync(Run);
 await UpdateChecks.RunAsync(Run);
 Console.WriteLine($"Checks completed; failures: {failures}");

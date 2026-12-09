@@ -1,7 +1,7 @@
 namespace CrossPost.Core;
 
 public sealed record PublicationTemplate(Guid Id, string Name, DateTimeOffset Updated,
-    Draft Content, string[] Platforms, string[] Destinations)
+    Draft Content, string[] Platforms, string[] Destinations, bool ImportedFromPython = false)
 {
     public const int NameLimit = 80;
 

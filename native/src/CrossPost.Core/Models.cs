@@ -54,7 +54,7 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
 }
 public enum DeliveryState { Sending, Sent, Refused, Partial, Unknown }
 public enum TelegramOriginalsState { Pending, Sent, Refused, Unknown }
-public record TelegramOriginalsDelivery(TelegramOriginalsState State, int Count, long[] MessageIds);
+public record TelegramOriginalsDelivery(TelegramOriginalsState State, int Count, long[] MessageIds, bool VerifiedByUser = false);
 
 public record Delivery(DeliveryState State, string ChatId, long? EditMessageId = null,
     long? MediaMessageId = null, string Kind = "text", string Error = "", string? Link = null,

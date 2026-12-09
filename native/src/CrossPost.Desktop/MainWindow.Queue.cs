@@ -1,18 +1,23 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using CrossPost.Core;
 
 namespace CrossPost.Desktop;
 
-public record QueueRow(ScheduledPost Record)
+public record QueueRow(ScheduledPost Record, bool Retried = false)
 {
+    public bool CanRetry => (Record.State is QueueState.Refused or QueueState.Unknown) && !Retried;
+    public bool CanSendNow => (Record.State is QueueState.Pending or QueueState.Paused) && !Record.SendNow;
     public string DueText => Record.Due.ToLocalTime().ToString("dd.MM.yyyy HH:mm");
     public string Title => Record.Draft.Title.Length > 0 ? Record.Draft.Title : (Record.Draft.PlainText.Length > 0 ? Record.Draft.PlainText.Split('\n')[0] : "Изображения");
     public string Destination => (PublishLimits.Name(Record.Options.Platform) + " • ") + (Record.Options.DestinationName.Length > 0 ? Record.Options.DestinationName + " • " : "") + DestinationRouting.Address(Record.Options);
     public string Status => Record.State switch
     {
-        QueueState.Pending => "Ожидает", QueueState.Paused => "Приостановлено", QueueState.Running => "Отправляется",
+        QueueState.Pending => Record.SendNow ? "Приоритетная отправка" : "Ожидает",
+        QueueState.Paused => "Приостановлено", QueueState.Running => "Отправляется",
         QueueState.Completed => "Отправлено", QueueState.Refused => "Не отправлено", QueueState.Partial => "Частично отправлено",
         QueueState.Cancelled => "Отменено", _ => "Проверьте канал"
     };
@@ -20,7 +25,8 @@ public record QueueRow(ScheduledPost Record)
 public partial class MainWindow
 {
     public ObservableCollection<QueueRow> Queue { get; } = [];
-    private ScheduledPost? SelectedJob => (QueueList.SelectedItem as QueueRow)?.Record;
+    private QueueRow? SelectedQueueRow => QueueList.SelectedItem as QueueRow;
+    private ScheduledPost? SelectedJob => SelectedQueueRow?.Record;
     private bool _refreshingQueue;
     private void InitializeQueueUi()
     {
@@ -36,7 +42,8 @@ public partial class MainWindow
         {
             RefreshWorkerBadge();
             var selected = SelectedJob?.Id;
-            Queue.Clear(); foreach (var job in await _store.QueueAsync()) Queue.Add(new(job));
+            var retried = await _store.RetriedQueueIdsAsync();
+            Queue.Clear(); foreach (var job in await _store.QueueAsync()) Queue.Add(new(job, retried.Contains(job.Id)));
             if (selected is not null) QueueList.SelectedItem = Queue.FirstOrDefault(row => row.Record.Id == selected);
             WorkerLabel.Text = WorkerProcess.IsRunning ? "Очередь работает в отдельном процессе и продолжит работу после закрытия окна."
                 : "Фоновая очередь остановлена. Задания сохраняются; для выполнения нажмите «Запустить очередь».";
@@ -70,9 +77,16 @@ public partial class MainWindow
         var job = SelectedJob;
         PauseJobButton.IsEnabled = job?.State == QueueState.Pending;
         ResumeJobButton.IsEnabled = job?.State is QueueState.Pending or QueueState.Paused;
+        SendQueuedJobNowButton.IsEnabled = SelectedQueueRow?.CanSendNow == true;
+        EditQueuedTextButton.IsEnabled = job is not null && QueueTextEdit.CanOpen(job);
         CancelJobButton.IsEnabled = job?.State is QueueState.Pending or QueueState.Paused or QueueState.Running;
+        RetryJobButton.IsEnabled = SelectedQueueRow?.CanRetry == true;
+        RetryJobButton.Content = job?.State == QueueState.Unknown ? "Повторить после проверки…" : "Повторить отправку";
         JobHistoryButton.IsEnabled = job?.State is QueueState.Completed or QueueState.Refused or QueueState.Partial or QueueState.Unknown;
-        QueueDetails.Text = job is null ? "Выберите задание." : $"{new QueueRow(job).Title} • {new QueueRow(job).Destination} • {Draft.LanguageName(job.Options.TextLanguage)}\n{job.Error}";
+        QueueDetails.Text = SelectedQueueRow is { } row
+            ? $"{row.Title} • {row.Destination} • {Draft.LanguageName(row.Record.Options.TextLanguage)}\n{row.Record.Error}"
+                + (row.Retried ? "\nДля этой записи уже создана новая попытка." : "")
+            : "Выберите задание.";
         if (job is not null && !_refreshingQueue)
         { var due = job.Due.ToLocalTime(); QueueDate.SelectedDate = due.Date; QueueClock.Text = due.ToString("HH:mm"); }
     }
@@ -101,11 +115,92 @@ public partial class MainWindow
         StatusLabel.Text = cancelled ? "Запрошена отмена задания." : "Задание уже завершилось или процесс недоступен. Обновите список.";
         await LoadQueueAsync();
     });
+    private async void SendQueuedJobNow(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (SelectedQueueRow is not { CanSendNow: true } row) return;
+        if (!row.Record.Options.Demo && MessageBox.Show(this,
+                $"Опубликовать выбранное задание?\n{row.Destination}\n\nЕсли уже идёт отправка, задание дождётся её завершения.",
+                "Публикация из очереди", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        await WorkerProcess.RequireCompatibleIfRunningAsync("Остановите фоновый процесс предыдущей версии перед немедленной отправкой.");
+        ct.ThrowIfCancellationRequested();
+        if (!await _store.RequestQueueSendNowAsync(row.Record.Id, DateTimeOffset.UtcNow))
+        {
+            await LoadQueueAsync();
+            StatusLabel.Text = "Состояние задания изменилось. Проверьте очередь.";
+            return;
+        }
+
+        try
+        {
+            await WorkerProcess.EnsureStartedAsync();
+            StatusLabel.Text = "Выбранное задание будет отправлено при первой возможности.";
+        }
+        catch (Exception error) when (error is InvalidOperationException or IOException or Win32Exception)
+        {
+            StatusLabel.Text = "Приоритет задания сохранён. Запустите очередь вручную.";
+        }
+        finally { await LoadQueueAsync(); }
+    });
+    private async void RetryJob(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (SelectedQueueRow is not { CanRetry: true } row) return;
+        var unknown = row.Record.State == QueueState.Unknown;
+        if (unknown)
+        {
+            var publication = await _store.PublicationAsync(row.Record.Id);
+            if (!Store.CanRetryUnknownAfterVerification(publication))
+            {
+                await OpenHistoryRecordAsync(row.Record.Id);
+                StatusLabel.Text = "Повтор всего поста недоступен. Проверьте сохранённый результат и подтверждённые сообщения.";
+                return;
+            }
+            if (MessageBox.Show(this, $"{row.Destination}\n\nВы проверили площадку и убедились, что поста там нет? Если публикация появится позже, повтор может создать дубликат.",
+                    "Повтор после проверки", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        }
+        else if (!row.Record.Options.Demo && MessageBox.Show(this,
+                $"Повторить отправку: {row.Destination}? Будут использованы сохранённый текст и вложения.",
+                "Повтор отправки", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        await WorkerProcess.EnsureStartedAsync();
+        var now = DateTimeOffset.UtcNow;
+        var attempt = unknown ? await _store.RetryUnknownQueueAfterVerificationAsync(row.Record.Id, now, ct)
+            : await _store.RetryRefusedQueueAsync(row.Record.Id, now, ct);
+        await LoadQueueAsync();
+        if (attempt is null)
+        {
+            StatusLabel.Text = "Повтор недоступен. Проверьте состояние задания и его запись в истории.";
+            return;
+        }
+        QueueList.SelectedItem = Queue.FirstOrDefault(item => item.Record.Id == attempt.Id);
+        StatusLabel.Text = "Повтор поставлен в очередь. Сведения о предыдущей попытке сохранены.";
+    });
+    private async void EditQueuedText(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (SelectedJob is not { } selected) return;
+        ct.ThrowIfCancellationRequested();
+        var edit = await _store.BeginQueueTextEditAsync(selected.Id);
+        if (edit is null)
+        {
+            StatusLabel.Text = "Текст задания больше недоступен для редактирования. Проверьте очередь.";
+            await LoadQueueAsync();
+            return;
+        }
+
+        try
+        {
+            await LoadQueueAsync();
+            var dialog = new QueueTextEditWindow(edit.Job) { Owner = this };
+            var text = dialog.ShowDialog() == true ? dialog.Result : null;
+            var saved = await _store.FinishQueueTextEditAsync(edit, text, DateTimeOffset.UtcNow);
+            StatusLabel.Text = saved is null ? "Задание изменилось. Проверьте очередь."
+                : saved.State != edit.Job.State ? saved.Error
+                : text is null ? "Сохранён прежний текст задания." : "Текст задания сохранён.";
+        }
+        finally { await LoadQueueAsync(); }
+    });
     private async void OpenJobHistory(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
         if (SelectedJob is not { } job) return;
-        await LoadHistoryAsync(); SwitchView(HistoryView);
-        HistoryList.SelectedItem = History.FirstOrDefault(row => row.Record.Id == job.Id);
-        if (HistoryList.SelectedItem is null) StatusLabel.Text = "Отправка не подтверждена: записи в истории нет. Проверьте канал перед повтором.";
+        if (!await OpenHistoryRecordAsync(job.Id))
+            StatusLabel.Text = "Отправка не подтверждена: записи в истории нет. Проверьте канал перед повтором.";
     });
 }

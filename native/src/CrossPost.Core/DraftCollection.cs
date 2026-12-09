@@ -17,7 +17,7 @@ public sealed record EditorDraft(Draft Draft, string[] Platforms, string[] Desti
             || !string.IsNullOrWhiteSpace(text.EnglishText));
 }
 
-public sealed record SavedDraft(string Name, bool Ready, DateTimeOffset Updated, EditorDraft Editor)
+public sealed record SavedDraft(string Name, bool Ready, DateTimeOffset Updated, EditorDraft Editor, string[]? ImportWarnings = null)
 {
     public const int NameLimit = 120;
     [JsonIgnore]

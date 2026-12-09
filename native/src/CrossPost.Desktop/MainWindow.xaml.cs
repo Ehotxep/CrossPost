@@ -107,9 +107,12 @@ public partial class MainWindow : Window
     {
         // Executed only with --smoke-test and an explicitly isolated data directory.
         var paths = new[] { Path.Combine(App.DataFolder, "first.png"), Path.Combine(App.DataFolder, "second.png") };
-        var bitmap = BitmapSource.Create(2, 2, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, new byte[16], 8);
-        foreach (var path in paths)
+        foreach (var (path, index) in paths.Select((path, index) => (path, index)))
         {
+            var pixels = new byte[16];
+            pixels[2] = (byte)(index * 255);
+            pixels[3] = 255;
+            var bitmap = BitmapSource.Create(2, 2, 96, 96, System.Windows.Media.PixelFormats.Bgra32, null, pixels, 8);
             var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
             using var stream = File.Create(path); encoder.Save(stream);
         }
@@ -117,8 +120,11 @@ public partial class MainWindow : Window
         _images.Clear(); _alts.Clear(); await AddImagePathsAsync(paths); ImageList.SelectedIndex=0;
         if (ImageList.Items.Cast<ImageRow>().Any(row=>row.Thumbnail is null)) throw new InvalidOperationException("Media gallery thumbnails failed");
         ValidateImages(CurrentDraft);
-        await MoveImage(1);
-        if (CurrentDraft.Images[0] != paths[1] || PreviewImage.Source is null)
+        _alts[0] = "First image ALT";
+        _alts[1] = "Second image ALT";
+        await MoveImageToAsync(0, AttachmentOrder.Destination(0, 1, after: true));
+        if (CurrentDraft.Images[0] != paths[1] || CurrentDraft.AltFor(0) != "Second image ALT"
+            || CurrentDraft.AltFor(1) != "First image ALT" || PreviewImage.Source is null)
             throw new InvalidOperationException("WPF album ordering or preview failed");
         var restored = await _store.ReadDocumentAsync<Draft>("draft");
         if (restored is null || !restored.SameContent(CurrentDraft))
@@ -130,6 +136,17 @@ public partial class MainWindow : Window
             throw new InvalidOperationException("WPF album history selection failed");
         var edited = await workflow.EditAsync(new DemoTelegram(), sent, "Изменённая подпись", CancellationToken.None);
         if (!edited.Result.Confirmed) throw new InvalidOperationException("WPF demo edit failed");
+        App.TraceSmoke("history filters and opening a hidden result");
+        SwitchView(HistoryView);
+        HistoryQuery.Text = "Изменённая подпись";
+        ApplyHistoryFilters();
+        await LoadHistoryAsync();
+        if (HistoryList.Items.Cast<HistoryRow>().Single().Record.Id != sent.Id)
+            throw new InvalidOperationException("History did not filter the edited publication");
+        HistoryQuery.Text = "no matching publication";
+        ApplyHistoryFilters();
+        if (HistoryList.Items.Count != 0 || !await OpenHistoryRecordAsync(sent.Id) || _selected?.Id != sent.Id || HistoryQuery.Text.Length != 0)
+            throw new InvalidOperationException("Opening an existing publication did not clear the filter hiding it");
         App.TraceSmoke("draft collection and editor switching");
         await RunDraftCollectionSmokeAsync();
         SwitchView(HistoryView); UpdateLayout(); SwitchView(SettingsView); UpdateLayout(); SwitchView(QueueView); UpdateLayout(); SwitchView(ComposeView);
@@ -239,6 +256,8 @@ public partial class MainWindow : Window
     }
     private void RefreshImages(int selection = 0)
     {
+        if (_lastImageReplacement is { } last && !_images.Contains(last.NewPath)) ClearImageReplacement();
+        if (_attachmentUndo is { } undo && !undo.CanApply(CurrentDraft)) ClearAttachmentUndo();
         while (_alts.Count < _images.Count) _alts.Add("");
         if (_alts.Count > _images.Count) _alts.RemoveRange(_images.Count, _alts.Count - _images.Count);
         ImageList.Visibility = _images.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -256,6 +275,7 @@ public partial class MainWindow : Window
         PreviewImage.Source = null; PreviewImage.Visibility = Visibility.Collapsed;
         var index = ImageList.SelectedIndex;
         RemoveImageButton.IsEnabled = index >= 0;
+        ReplaceImageButton.IsEnabled = index >= 0;
         MoveImageUpButton.IsEnabled = index > 0;
         MoveImageDownButton.IsEnabled = index >= 0 && index < _images.Count - 1;
         if (ImageList.SelectedItem is not ImageRow row || !File.Exists(row.Path)) return;
@@ -290,25 +310,23 @@ public partial class MainWindow : Window
         if (_busy) return;
         var picker = new OpenFileDialog { Filter = "Изображения|*.jpg;*.jpeg;*.png", Multiselect = true };
         if (picker.ShowDialog(this) != true) return;
-        await Guard(() => AddImagePathsAsync(picker.FileNames));
+        await RunOperation(ct => AddImagePathsAsync(picker.FileNames, ct));
     }
 
-    private async void RemoveImage(object sender, RoutedEventArgs e)
-    {
-        if (_busy || ImageList.SelectedIndex < 0) return;
-        var index = ImageList.SelectedIndex;
-        _images.RemoveAt(index); if (index < _alts.Count) _alts.RemoveAt(index); RefreshImages(index); UpdatePreview(); await Guard(SaveDraftAsync);
-    }
-    private async Task MoveImage(int offset)
+    private async void RemoveImage(object sender, RoutedEventArgs e) => await RunOperation(async _ =>
     {
         var index = ImageList.SelectedIndex;
-        if (_busy || index < 0 || index + offset < 0 || index + offset >= _images.Count) return;
-        (_images[index], _images[index + offset]) = (_images[index + offset], _images[index]);
-        (_alts[index], _alts[index + offset]) = (_alts[index + offset], _alts[index]);
-        RefreshImages(index + offset); await SaveDraftAsync();
-    }
-    private async void MoveImageUp(object sender, RoutedEventArgs e) => await Guard(() => MoveImage(-1));
-    private async void MoveImageDown(object sender, RoutedEventArgs e) => await Guard(() => MoveImage(1));
+        if (index < 0) return;
+        MainContent.IsEnabled = false;
+        var before = CurrentDraft;
+        var after = before.RemoveImage(index);
+        await CommitImageDraftAsync(before, after, index);
+        RememberAttachmentUndo(before, after, "Вернуть удалённое изображение");
+        StatusLabel.Text = "Изображение убрано из черновика.";
+    });
+    private Task MoveImage(int offset) => MoveImageToAsync(ImageList.SelectedIndex, ImageList.SelectedIndex + offset);
+    private async void MoveImageUp(object sender, RoutedEventArgs e) => await RunOperation(_ => MoveImage(-1));
+    private async void MoveImageDown(object sender, RoutedEventArgs e) => await RunOperation(_ => MoveImage(1));
     private void ShowCompose(object sender, RoutedEventArgs e) => SwitchView(ComposeView);
     private async void ShowHistory(object sender, RoutedEventArgs e)
     { SwitchView(HistoryView); await Guard(LoadHistoryAsync); }
@@ -354,7 +372,7 @@ public partial class MainWindow : Window
         if (_busy) return;
         _busy = true; _operation = new CancellationTokenSource();
         ComposeActions.IsEnabled = false;
-        SendButton.IsEnabled = EditButton.IsEnabled = ResendPngButton.IsEnabled = false;
+        SendButton.IsEnabled = EditButton.IsEnabled = ResendPngButton.IsEnabled = ConfirmPngButton.IsEnabled = false;
         BusyBar.Visibility = CancelButton.Visibility = Visibility.Visible;
         try { await action(_operation.Token); }
         catch (OperationCanceledException) { StatusLabel.Text = "Операция отменена."; }
@@ -365,7 +383,7 @@ public partial class MainWindow : Window
             _busy = false; _operation.Dispose(); _operation = null;
             SendButton.IsEnabled = true; ComposeActions.IsEnabled = true;
             EditButton.IsEnabled = CanEdit(_selected);
-            ResendPngButton.IsEnabled = Workflow.CanResendTelegramOriginals(_selected);
+            UpdateResendPngButton();
             BusyBar.Visibility = CancelButton.Visibility = Visibility.Collapsed;
         }
     }
@@ -408,13 +426,12 @@ public partial class MainWindow : Window
         EditInput.Text = _selected?.EditText ?? "";
         EditInput.IsReadOnly = _selected?.Platform == "bluesky";
         EditButton.IsEnabled = !_busy && CanEdit(_selected);
-        var canResendPng = Workflow.CanResendTelegramOriginals(_selected);
-        ResendPngButton.IsEnabled = !_busy && canResendPng;
-        ResendPngButton.Visibility = canResendPng ? Visibility.Visible : Visibility.Collapsed;
+        UpdateResendPngButton();
         var originals = _selected?.Delivery.TelegramOriginals;
         var originalsSummary = originals?.State switch
         {
             TelegramOriginalsState.Pending => "\nPNG: ожидают отправки",
+            TelegramOriginalsState.Sent when originals.VerifiedByUser => $"\nPNG: все {originals.Count} подтверждены вручную",
             TelegramOriginalsState.Sent => $"\nPNG: отправлено {originals.MessageIds.Length} из {originals.Count}",
             TelegramOriginalsState.Refused => "\nPNG: не отправлены",
             TelegramOriginalsState.Unknown => "\nPNG: проверьте ответы к посту",
@@ -432,9 +449,34 @@ public partial class MainWindow : Window
         await LoadHistoryAsync();
         StatusLabel.Text = updated.Result.Confirmed ? (selected.Demo ? "ДЕМО: изменение сохранено." : "Изменение сохранено на площадке.") : updated.Result.Error;
     });
+    private void UpdateResendPngButton()
+    {
+        var needsVerification = Workflow.CanResendTelegramOriginalsAfterVerification(_selected);
+        var available = needsVerification || Workflow.CanResendTelegramOriginals(_selected);
+        ResendPngButton.Content = needsVerification ? "Дослать PNG после проверки…" : "Дослать PNG";
+        ResendPngButton.IsEnabled = !_busy && available;
+        ResendPngButton.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        var canConfirm = Store.CanConfirmTelegramOriginals(_selected);
+        ConfirmPngButton.IsEnabled = !_busy && canConfirm;
+        ConfirmPngButton.Visibility = canConfirm ? Visibility.Visible : Visibility.Collapsed;
+    }
+    private async void ConfirmTelegramPng(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (_selected is not { } post || !Store.CanConfirmTelegramOriginals(post)) return;
+        var count = post.Delivery.TelegramOriginals!.Count;
+        if (MessageBox.Show(this, $"Вы нашли все PNG-оригиналы ({count}) в ответах к этому посту? CrossPost отметит досылку как завершённую.",
+                "Подтвердить PNG", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        ct.ThrowIfCancellationRequested();
+        var confirmed = await _store.ConfirmTelegramOriginalsAsync(post.Id, post.Revision);
+        await LoadHistoryAsync();
+        await LoadQueueAsync();
+        StatusLabel.Text = confirmed is null ? "Запись изменилась. Проверьте её в истории." : "Наличие PNG подтверждено вручную.";
+    });
     private async void ResendTelegramPng(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
-        if (_selected is not { } post || !Workflow.CanResendTelegramOriginals(post)) return;
+        if (_selected is not { } post) return;
+        var needsVerification = Workflow.CanResendTelegramOriginalsAfterVerification(post);
+        if (!needsVerification && !Workflow.CanResendTelegramOriginals(post)) return;
         var options = post.Options!;
         var enabled = options.DestinationId.Length == 0 ? !_options.Demo :
             _destinations.Any(profile => profile.Id == options.DestinationId && profile.Enabled && !profile.Options.Demo);
@@ -442,10 +484,16 @@ public partial class MainWindow : Window
             throw new InvalidOperationException("Включите реальную отправку для исходного назначения Telegram.");
 
         var address = DestinationRouting.Address(options with { Chat = post.Delivery.ChatId });
-        if (MessageBox.Show(this, $"Отправить PNG ответом на сохранённое сообщение Telegram?\n{address}",
-            "Дослать PNG", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+        var prompt = needsVerification
+            ? $"{address}\n\nВы открыли сохранённый пост и убедились, что ни один PNG-оригинал не появился в ответах? Если оригиналы уже есть, досылка может их продублировать."
+            : $"Отправить PNG ответом на сохранённое сообщение Telegram?\n{address}";
+        if (MessageBox.Show(this, prompt, "Дослать PNG", MessageBoxButton.YesNo,
+            needsVerification ? MessageBoxImage.Warning : MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
 
-        var updated = await new Workflow(_store).ResendTelegramOriginalsAsync(_http, SecretVault.Load(), post.Id, ct);
+        var workflow = new Workflow(_store);
+        var token = SecretVault.Load();
+        var updated = needsVerification ? await workflow.ResendTelegramOriginalsAfterVerificationAsync(_http, token, post.Id, post.Revision, ct)
+            : await workflow.ResendTelegramOriginalsAsync(_http, token, post.Id, ct);
         await LoadHistoryAsync();
         StatusLabel.Text = updated.Delivery.TelegramOriginals?.State == TelegramOriginalsState.Sent
             ? "PNG досланы ответом на пост." : updated.Delivery.Error;

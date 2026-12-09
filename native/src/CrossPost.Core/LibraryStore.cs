@@ -103,6 +103,19 @@ public sealed partial class Store
         command.Parameters.AddWithValue("$id", id.ToString()); command.Parameters.AddWithValue("$post", postId.ToString());
         command.Parameters.AddWithValue("$json", JsonSerializer.Serialize(sample)); await command.ExecuteNonQueryAsync();
     }
+    public async Task SaveBlueskyMetricsAsync(IReadOnlyDictionary<Guid, MetricValues> samples, DateTimeOffset observed, CancellationToken ct)
+    {
+        if (samples.Count == 0) return;
+        using var connection = await OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        foreach (var (id, values) in samples)
+        {
+            ct.ThrowIfCancellationRequested();
+            await AddMetricAsync(connection, transaction, id, observed.ToUniversalTime(), values, "bluesky-public");
+        }
+        ct.ThrowIfCancellationRequested();
+        transaction.Commit();
+    }
     private static async Task ProjectNativeAsync(SqliteConnection connection, SqliteTransaction transaction, Publication publication, string? sourceJson = null)
     {
         var ids = publication.Delivery.AllMediaMessageIds.Concat(publication.Delivery.EditMessageId is { } id ? [id] : Array.Empty<long>())
@@ -171,7 +184,41 @@ public sealed partial class Store
             while (await reader.ReadAsync()) samples.Add(JsonSerializer.Deserialize<MetricSample>(reader.GetString(0))!);
         using var manual = connection.CreateCommand(); manual.Transaction = readTransaction; manual.CommandText = "SELECT work_id FROM library_manual"; var groups = new HashSet<Guid>();
         using (var reader = await manual.ExecuteReaderAsync()) while (await reader.ReadAsync()) groups.Add(Guid.Parse(reader.GetString(0)));
-        readTransaction.Commit(); return new(entries, samples, groups);
+        using var visibility = connection.CreateCommand(); visibility.Transaction = readTransaction;
+        visibility.CommandText = "SELECT post_id FROM library_calendar_hidden";
+        var hidden = new HashSet<Guid>();
+        using (var reader = await visibility.ExecuteReaderAsync()) while (await reader.ReadAsync()) hidden.Add(Guid.Parse(reader.GetString(0)));
+        readTransaction.Commit(); return new(entries, samples, groups, hidden);
+    }
+
+    public async Task<Guid[]> HideCalendarWorkAsync(Guid workId)
+    {
+        using var connection = await OpenAsync();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT OR IGNORE INTO library_calendar_hidden(post_id)
+            SELECT id FROM library_posts WHERE work_id=$work RETURNING post_id
+            """;
+        command.Parameters.AddWithValue("$work", workId.ToString());
+        var hidden = new List<Guid>();
+        using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) hidden.Add(Guid.Parse(reader.GetString(0)));
+        return hidden.ToArray();
+    }
+
+    public async Task RestoreCalendarPostsAsync(IEnumerable<Guid> ids)
+    {
+        using var connection = await OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        using var command = connection.CreateCommand(); command.Transaction = transaction;
+        command.CommandText = "DELETE FROM library_calendar_hidden WHERE post_id=$id";
+        var idParameter = command.Parameters.Add("$id", SqliteType.Text);
+        foreach (var id in ids)
+        {
+            idParameter.Value = id.ToString();
+            await command.ExecuteNonQueryAsync();
+        }
+        transaction.Commit();
     }
     internal static async Task GroupPostsAsync(SqliteConnection connection, SqliteTransaction transaction, Guid[] ids, bool split)
     {

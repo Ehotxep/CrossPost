@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 9;
+    private const int ProtocolVersion = 10;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -60,10 +60,10 @@ internal static class WorkerProcess
         }
         throw new InvalidOperationException("Фоновый процесс не подтвердил запуск. Проверьте worker-error.log в папке данных.");
     }
-    public static async Task RequireCompatibleIfRunningAsync()
+    public static async Task RequireCompatibleIfRunningAsync(string incompatibleMessage = "Остановите прежний фоновый процесс на вкладке «Очередь» перед изменением темы Telegram.")
     {
         if (IsRunning && await RequestAsync(ProtocolCommand, 1000) != "ok" && IsRunning)
-            throw new InvalidOperationException("Остановите прежний фоновый процесс на вкладке «Очередь» перед изменением темы Telegram.");
+            throw new InvalidOperationException(incompatibleMessage);
     }
 
     public static async Task<bool> CommandAsync(string command, int timeoutMilliseconds = 2000) =>

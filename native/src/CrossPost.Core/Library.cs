@@ -12,11 +12,13 @@ public record MetricValues(long? Views = null, long? Reactions = null, long? For
     public bool HasData => new[] { Views, Reactions, Forwards, Replies, Reach, Bookmarks }.Any(value => value.HasValue);
 }
 public record MetricSample(Guid Id, Guid PostId, DateTimeOffset? Observed, MetricValues Values, string Source, DateTimeOffset Recorded = default);
-public sealed class LibraryData(IReadOnlyList<LibraryPost> posts, IReadOnlyList<MetricSample> metrics, IReadOnlySet<Guid> manualWorks)
+public sealed class LibraryData(IReadOnlyList<LibraryPost> posts, IReadOnlyList<MetricSample> metrics, IReadOnlySet<Guid> manualWorks,
+    IReadOnlySet<Guid>? hiddenCalendarPosts = null)
 {
     public IReadOnlyList<LibraryPost> Posts { get; } = posts;
     public IReadOnlyList<MetricSample> Metrics { get; } = metrics;
     public IReadOnlySet<Guid> ManualWorks { get; } = manualWorks;
+    public IEnumerable<LibraryPost> CalendarPosts => Posts.Where(post => hiddenCalendarPosts?.Contains(post.Id) != true);
     public IReadOnlyDictionary<Guid, MetricSample> LatestMetrics { get; } = metrics.GroupBy(sample => sample.PostId)
         .ToDictionary(group => group.Key, group => group.OrderByDescending(sample => sample.Observed)
             .ThenByDescending(sample => sample.Recorded).ThenByDescending(sample => sample.Id).First());
@@ -31,7 +33,8 @@ public static class Library
     { "bsky" => "bluesky", "da" => "deviantart", "e6ai" => "blep.art", _ => value.ToLowerInvariant() };
     public static MetricSample? Latest(LibraryData data, Guid postId) => data.LatestMetrics.GetValueOrDefault(postId);
     // Only successful publications count. A later failed attempt does not replace a live post.
-    public static LibraryPost[] Representatives(LibraryData data) => data.Posts
+    public static LibraryPost[] Representatives(LibraryData data) => Representatives(data.Posts);
+    public static LibraryPost[] Representatives(IEnumerable<LibraryPost> posts) => posts
         .Where(post => post.State == DeliveryState.Sent && !post.Excluded && !post.Platform.StartsWith("demo.", StringComparison.Ordinal))
         .GroupBy(post => (post.WorkId, post.Platform, post.Target))
         .Select(group => group.OrderByDescending(post => post.Published).ThenByDescending(post => post.Id).First()).ToArray();

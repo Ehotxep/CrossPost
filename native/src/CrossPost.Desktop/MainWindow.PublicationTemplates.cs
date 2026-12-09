@@ -10,6 +10,7 @@ public partial class MainWindow
         await SwitchEditorDraftAsync(template.Apply(ReadEditorDraft()), _activeSavedDraft);
         var removed = template.Destinations.Except(_extraSelected).Count();
         StatusLabel.Text = $"Применён шаблон «{template.Name}»."
+            + (template.ImportedFromPython ? " Выберите назначения и проверьте параметры перед отправкой." : "")
             + (removed > 0 ? $" Удалённых назначений: {removed}." : "");
     }
 

@@ -71,7 +71,9 @@
            <TextBlock Text="или нажмите, чтобы выбрать JPEG и PNG. До 10 файлов." Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center" />
           </StackPanel>
          </Button>
-         <ListBox x:Name="ImageList" MaxHeight="220" Background="Transparent" BorderThickness="0" SelectionChanged="ImageSelected" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+         <ListBox x:Name="ImageList" MaxHeight="220" Background="Transparent" BorderThickness="0" SelectionChanged="ImageSelected" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled" AllowDrop="True"
+                  PreviewMouseLeftButtonDown="ImageDragStart" PreviewMouseMove="ImageDragMove" PreviewMouseLeftButtonUp="ImageDragRelease"
+                  PreviewKeyDown="ImageOrderKeyDown" DragOver="ImageOrderDragOver" DragLeave="ImageOrderDragLeave" Drop="ImageOrderDrop">
           <ListBox.ItemsPanel>
            <ItemsPanelTemplate>
             <StackPanel Orientation="Horizontal" />
@@ -91,9 +93,12 @@
          <WrapPanel x:Name="MediaManageBar" Margin="0,8,0,0">
           <Button Content="Добавить файлы" Click="PickImage" />
           <Button x:Name="RemoveImageButton" Content="Убрать" Click="RemoveImage" />
-          <Button x:Name="MoveImageUpButton" Content="↑" ToolTip="Переместить выше" Click="MoveImageUp" />
-          <Button x:Name="MoveImageDownButton" Content="↓" ToolTip="Переместить ниже" Click="MoveImageDown" />
+          <Button x:Name="ReplaceImageButton" Content="Заменить…" Click="ReplaceImage" IsEnabled="False" />
+          <Button x:Name="UndoImageReplacementButton" Content="Отменить замену" Click="UndoImageReplacement" Visibility="Collapsed" />
+          <Button x:Name="MoveImageUpButton" Content="←" ToolTip="Переместить влево (Alt+← в списке)" Click="MoveImageUp" />
+          <Button x:Name="MoveImageDownButton" Content="→" ToolTip="Переместить вправо (Alt+→ в списке)" Click="MoveImageDown" />
          </WrapPanel>
+         <Button x:Name="UndoAttachmentEditButton" Click="UndoAttachmentEdit" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,8,0,0" />
          <TextBlock x:Name="ImageLabel" Style="{StaticResource MutedTextStyle}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" />
          <Expander x:Name="MediaPreviewExpander" Header="Посмотреть выбранное изображение" Margin="0,10,0,0">
           <Image x:Name="PreviewImage" Visibility="Collapsed" Height="180" Stretch="Uniform" HorizontalAlignment="Left" Margin="0,10,0,0" />
@@ -207,6 +212,7 @@
           <TextBlock x:Name="ModeLabel" Style="{StaticResource MutedTextStyle}" FontSize="11" DockPanel.Dock="Right" HorizontalAlignment="Right" />
           <TextBlock Text="Как будет выглядеть" Style="{StaticResource SectionTitleStyle}" />
          </DockPanel>
+         <Button Content="Найти похожие публикации" Click="FindSimilarPublications" Style="{StaticResource CompactButtonStyle}" HorizontalAlignment="Left" Margin="0,8,0,0" />
          <TextBlock x:Name="PreviewHeading" Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="0,10,0,12" />
          <Border Style="{StaticResource InsetPanelStyle}">
           <TextBlock x:Name="PreviewText" TextWrapping="Wrap" />
@@ -316,6 +322,7 @@
    <Grid x:Name="HistoryView" Visibility="Collapsed">
     <Grid.RowDefinitions>
      <RowDefinition Height="Auto" />
+     <RowDefinition Height="Auto" />
      <RowDefinition Height="*" />
     </Grid.RowDefinitions>
     <Grid.ColumnDefinitions>
@@ -327,7 +334,40 @@
      <Button DockPanel.Dock="Right" Content="Обновить" HorizontalAlignment="Right" Click="RefreshHistory" />
      <Button Content="← Публикации" Click="ShowLibrary" HorizontalAlignment="Right" />
     </DockPanel>
-    <ListView Grid.Row="1" x:Name="HistoryList" ItemsSource="{Binding History}" SelectionChanged="HistorySelected" Background="#1A1D24" Foreground="#E8EAF0" Margin="0,12,16,0">
+    <WrapPanel Grid.Row="1" Grid.ColumnSpan="2" Margin="0,10,0,0">
+     <StackPanel Margin="0,0,10,0">
+      <TextBlock Text="Текст или назначение" Style="{StaticResource FieldLabelStyle}" />
+      <TextBox x:Name="HistoryQuery" Width="220" AutomationProperties.Name="Текст или назначение" KeyDown="HistoryQueryKeyDown" />
+     </StackPanel>
+     <StackPanel Margin="0,0,10,0">
+      <TextBlock Text="Площадка" Style="{StaticResource FieldLabelStyle}" />
+      <ComboBox x:Name="HistoryPlatform" SelectedIndex="0" Width="136" AutomationProperties.Name="Площадка">
+       <ComboBoxItem Content="Все площадки" /><ComboBoxItem Content="Telegram" Tag="telegram" />
+       <ComboBoxItem Content="Discord" Tag="discord" /><ComboBoxItem Content="Bluesky" Tag="bluesky" />
+      </ComboBox>
+     </StackPanel>
+     <StackPanel Margin="0,0,10,0">
+      <TextBlock Text="Результат" Style="{StaticResource FieldLabelStyle}" />
+      <ComboBox x:Name="HistoryResult" SelectedIndex="0" Width="185" AutomationProperties.Name="Результат">
+       <ComboBoxItem Content="Любой результат" /><ComboBoxItem Content="Отправлено" Tag="Sent" />
+       <ComboBoxItem Content="Не отправлено" Tag="Refused" /><ComboBoxItem Content="Отправлено частично" Tag="Partial" />
+       <ComboBoxItem Content="Результат неизвестен" Tag="Unknown" /><ComboBoxItem Content="Отправляется" Tag="Sending" />
+      </ComboBox>
+     </StackPanel>
+     <StackPanel Margin="0,0,10,0">
+      <TextBlock Text="С даты" Style="{StaticResource FieldLabelStyle}" />
+      <DatePicker x:Name="HistoryFrom" Width="138" AutomationProperties.Name="С даты" />
+     </StackPanel>
+     <StackPanel Margin="0,0,10,0">
+      <TextBlock Text="По дату" Style="{StaticResource FieldLabelStyle}" />
+      <DatePicker x:Name="HistoryTo" Width="138" AutomationProperties.Name="По дату" />
+     </StackPanel>
+     <WrapPanel VerticalAlignment="Center">
+      <Button Content="Найти" Click="SearchHistory" Style="{StaticResource CompactButtonStyle}" />
+      <Button Content="Сбросить" Click="ResetHistoryFilters" Style="{StaticResource CompactButtonStyle}" />
+     </WrapPanel>
+    </WrapPanel>
+    <ListView Grid.Row="2" x:Name="HistoryList" ItemsSource="{Binding History}" SelectionChanged="HistorySelected" Background="#1A1D24" Foreground="#E8EAF0" Margin="0,12,16,0">
      <ListView.View>
       <GridView>
        <GridViewColumn Header="Дата" Width="145" DisplayMemberBinding="{Binding CreatedText}" />
@@ -337,7 +377,7 @@
       </GridView>
      </ListView.View>
     </ListView>
-    <Border Style="{StaticResource CardStyle}" Margin="0,12,0,0" Grid.Row="1" Grid.Column="1">
+    <Border Style="{StaticResource CardStyle}" Margin="0,12,0,0" Grid.Row="2" Grid.Column="1">
      <ScrollViewer VerticalScrollBarVisibility="Auto">
       <StackPanel>
        <TextBlock x:Name="HistoryDetails" TextWrapping="Wrap" Margin="0,0,0,10" />
@@ -347,6 +387,7 @@
         <Button x:Name="EditButton" Content="Сохранить изменение" Click="EditPost" IsEnabled="False" />
         <Button Content="Открыть сообщение" Click="OpenPost" />
         <Button x:Name="ResendPngButton" Content="Дослать PNG" Click="ResendTelegramPng" Visibility="Collapsed" />
+        <Button x:Name="ConfirmPngButton" Content="Все PNG на месте…" Click="ConfirmTelegramPng" Visibility="Collapsed" />
        </WrapPanel>
       </StackPanel>
      </ScrollViewer>
@@ -386,10 +427,13 @@
      <WrapPanel>
       <Button x:Name="PauseJobButton" Content="Приостановить" Click="PauseJob" IsEnabled="False" />
       <Button x:Name="ResumeJobButton" Content="Продолжить / перенести" Click="ResumeJob" IsEnabled="False" />
+      <Button x:Name="SendQueuedJobNowButton" Content="Опубликовать сейчас" Click="SendQueuedJobNow" IsEnabled="False" />
+      <Button x:Name="EditQueuedTextButton" Content="Изменить текст…" Click="EditQueuedText" IsEnabled="False" />
       <Button x:Name="CancelJobButton" Content="Отменить задание" Click="CancelJob" IsEnabled="False" />
+      <Button x:Name="RetryJobButton" Content="Повторить отправку" Click="RetryJob" IsEnabled="False" />
       <Button x:Name="JobHistoryButton" Content="Результат в истории" Click="OpenJobHistory" IsEnabled="False" />
      </WrapPanel>
-     <TextBlock Text="Для переноса выберите дату и время ниже. Повтор неизвестной или частичной отправки автоматически не выполняется." TextWrapping="Wrap" Foreground="#B4B9C6" />
+     <TextBlock Text="Для переноса выберите дату и время ниже. При частичном или неизвестном результате сначала проверьте площадку." TextWrapping="Wrap" Foreground="#B4B9C6" />
      <WrapPanel Margin="0,5,0,0">
       <DatePicker x:Name="QueueDate" Width="145" Margin="0,4,10,4" />
       <TextBox x:Name="QueueClock" Width="85" Margin="0,4,10,4" />
@@ -422,6 +466,8 @@
            <Button Content="Сегодня" Click="TodayLibraryMonth" Style="{StaticResource LinkButtonStyle}" Margin="12,0,0,0"/>
           </StackPanel>
          </DockPanel>
+         <Button x:Name="RestoreCalendarWorkButton" Content="Вернуть скрытую карточку" Click="RestoreCalendarWork" Visibility="Collapsed"
+                 HorizontalAlignment="Left" Style="{StaticResource CompactButtonStyle}" Margin="0,0,0,8" />
          <UniformGrid Columns="7" Margin="0,0,0,6"><UniformGrid.Resources><Style TargetType="TextBlock" BasedOn="{StaticResource MutedTextStyle}"><Setter Property="FontSize" Value="11.5"/><Setter Property="Margin" Value="6,0,0,0"/></Style></UniformGrid.Resources>
           <TextBlock Text="Пн"/><TextBlock Text="Вт"/><TextBlock Text="Ср"/><TextBlock Text="Чт"/><TextBlock Text="Пт"/><TextBlock Text="Сб"/><TextBlock Text="Вс"/>
          </UniformGrid>
@@ -486,7 +532,7 @@
        <Image x:Name="WorkInspectorImage" Height="150" Stretch="Uniform" Margin="0,0,0,12"/>
        <TextBlock x:Name="WorkInspectorTitle" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,12"/>
        <TextBlock x:Name="WorkDetails" TextWrapping="Wrap" Foreground="#B4B9C6"/>
-       <WrapPanel Margin="0,12,0,0"><Button x:Name="OpenLibraryButton" Content="Открыть на площадке" Click="OpenLibraryPost"/><Button x:Name="SplitWorksButton" Content="Разъединить" Click="SplitWorks"/></WrapPanel>
+       <WrapPanel Margin="0,12,0,0"><Button x:Name="OpenLibraryButton" Content="Открыть на площадке" Click="OpenLibraryPost"/><Button x:Name="SplitWorksButton" Content="Разъединить" Click="SplitWorks"/><Button x:Name="HideCalendarWorkButton" Content="Скрыть из календаря" Click="HideCalendarWork"/></WrapPanel>
        <TextBlock Text="Несколько работ можно выделить с Ctrl или Shift и объединить кнопкой сверху." Style="{StaticResource MutedTextStyle}" FontSize="11.5" Margin="0,12,0,0"/>
       </StackPanel></ScrollViewer>
      </Border>
@@ -502,8 +548,9 @@
     <WrapPanel>
      <TextBlock Text="Статистика" Style="{StaticResource PageTitleStyle}" Margin="0,0,20,0" />
      <Button Content="Обновить локальные данные" Click="RefreshLibrary" />
+     <Button Content="Обновить замеры Bluesky" Click="RefreshBlueskyMetrics" />
     </WrapPanel>
-    <TextBlock Grid.Row="1" Text="Фактические импортированные замеры. Для каждой работы и назначения учитывается последняя успешная публикация. Демо и исключённые записи не учитываются. «—» означает отсутствие данных." TextWrapping="Wrap" Foreground="#B4B9C6" Margin="0,12,0,12" />
+    <TextBlock Grid.Row="1" Text="Сохранённые замеры. Для каждой работы и назначения учитывается последняя успешная публикация. «—» означает отсутствие данных." TextWrapping="Wrap" Foreground="#B4B9C6" Margin="0,12,0,12" />
     <ListView Grid.Row="2" x:Name="TotalsList" Background="#1A1D24" Foreground="#E8EAF0">
      <ListView.View>
       <GridView>
@@ -515,7 +562,7 @@
       </GridView>
      </ListView.View>
     </ListView>
-    <TextBlock Grid.Row="3" Text="Сеть и браузеры этот раздел не запускает. Подробные замеры по публикациям — в календаре. Сбор новых метрик и индекс успеха будут подключены отдельно." TextWrapping="Wrap" Foreground="#B4B9C6" Margin="0,20,0,0" />
+    <TextBlock Grid.Row="3" Text="Замеры Bluesky обновляются по кнопке через публичный API. Подробные замеры по публикациям доступны в календаре." TextWrapping="Wrap" Foreground="#B4B9C6" Margin="0,20,0,0" />
    </Grid>
    <Grid x:Name="SettingsView" Visibility="Collapsed">
     <Grid.RowDefinitions>
@@ -617,11 +664,14 @@
          <CheckBox x:Name="MigrationBluesky" Content="Перенести имя Bluesky (пароль приложения потребуется указать заново)" />
          <CheckBox x:Name="MigrationHashtags" Content="Заменить настройки хэштегов данными из Python" />
          <CheckBox x:Name="MigrationSignatures" Content="Заменить подписи поддерживаемых площадок данными из Python" />
-         <CheckBox x:Name="MigrationReplace" Content="Разрешить замену основных подключений, включая токен бота" Margin="0,12,0,8" />
+         <CheckBox x:Name="MigrationTranslation" Content="Перенести адрес, модель, стиль и API-ключ перевода" />
+         <CheckBox x:Name="MigrationReplace" Content="Разрешить замену существующих подключений и ключей" Margin="0,12,0,8" />
          <Button Content="Применить выбранные настройки" Click="ApplyMigrationSettings" HorizontalAlignment="Left" />
          <TextBlock Text="Черновики, шаблоны и задания для проверки" Style="{StaticResource SectionTitleStyle}" Margin="0,20,0,8" />
          <TextBlock Text="Расписание здесь на паузе: откройте запись в редакторе, проверьте текст и назначения, затем назначьте время заново. Неподдерживаемые поля остаются в защищённой копии." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" />
          <ListBox x:Name="MigrationItems" MaxHeight="230" Margin="0,10,0,8" />
+         <Button Content="Перенести сохранённые черновики" Click="ImportMigrationDrafts" HorizontalAlignment="Left" />
+         <Button Content="Перенести шаблоны публикации" Click="ImportMigrationTemplates" HorizontalAlignment="Left" />
          <Button Content="Открыть выбранное в редакторе…" Click="OpenMigrationDraft" HorizontalAlignment="Left" />
          <Button Content="Импортировать историю и статистику из копии" Click="ImportMigrationHistory" HorizontalAlignment="Left" />
          <Button Content="Открыть существующую защищённую копию…" Click="OpenMigrationArchive" HorizontalAlignment="Left" />

@@ -4,7 +4,8 @@ namespace CrossPost.Core;
 
 public enum QueueState { Pending, Paused, Running, Completed, Refused, Partial, Unknown, Cancelled }
 public record ScheduledPost(Guid Id, DateTimeOffset Created, DateTimeOffset Due, Draft Draft,
-    AppOptions Options, string BotId, QueueState State = QueueState.Pending, string Error = "", Guid? WorkId = null);
+    AppOptions Options, string BotId, QueueState State = QueueState.Pending, string Error = "", Guid? WorkId = null, bool SendNow = false,
+    Guid? EditToken = null);
 public sealed class QueuePausedException(string message) : Exception(message);
 
 public static class ScheduleTime

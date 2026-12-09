@@ -96,11 +96,13 @@ internal static class MigrationChecks
                     """);
                 const string draft = """{"title":"Русское название","text":"Текст","rating":"explicit","signature":false,"hashtags":["Loona_(helluva_boss)","Красная-лиса"],"variants":{"en":{"title":"English","text":"Body"}},"platform_texts":{"telegram":{"enabled":true,"title":"Telegram","text":"Custom"},"discord":{"enabled":true,"title":"Custom English","text":"Custom body"}},"files":["0123456789abcdef","fedcba9876543210"],"alts":{"0123456789abcdef":"Accessible description"}}""";
                 await File.WriteAllTextAsync(Path.Combine(source, "ui.json"), "{\"draft\":" + draft + "}");
-                await File.WriteAllTextAsync(Path.Combine(source, "templates.json"), "{\"items\":[{\"name\":\"Template\",\"draft\":" + draft + "}]}");
+                var templateDraft = draft.Insert(1, "\"profile\":{\"text_lang\":{\"bluesky\":\"en\"}},");
+                await File.WriteAllTextAsync(Path.Combine(source, "templates.json"),
+                    "{\"items\":[{\"id\":\"0123456789abcdef\",\"name\":\"Template\",\"updated\":\"2026-11-04T02:00:00+00:00\",\"draft\":" + templateDraft + "}]}");
                 using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path.Combine(source, "posts.db"), Pooling = false }.ToString()))
                 {
                     await db.OpenAsync(); using var command = db.CreateCommand();
-                    command.CommandText = "CREATE TABLE saved_drafts(id INTEGER,name TEXT,draft TEXT); CREATE TABLE scheduled(id INTEGER,draft TEXT,state TEXT); INSERT INTO saved_drafts VALUES(1,'Saved',$draft); INSERT INTO scheduled VALUES(1,$draft,'pending');";
+                    command.CommandText = "CREATE TABLE saved_drafts(id INTEGER,name TEXT,draft TEXT,status TEXT,updated TEXT); CREATE TABLE scheduled(id INTEGER,draft TEXT,state TEXT); INSERT INTO saved_drafts VALUES(1,'Saved',$draft,'ready','2026-11-03T02:00:00+00:00'); INSERT INTO scheduled VALUES(1,$draft,'pending');";
                     command.Parameters.AddWithValue("$draft", draft); await command.ExecuteNonQueryAsync();
                 }
                 using var archive = await EncryptedProfileArchive.CreateAsync(source, Path.Combine(root, "archive"), Wrap);
@@ -161,7 +163,51 @@ internal static class MigrationChecks
                 var json = JsonSerializer.Serialize(record); Check(!json.Contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") && !json.Contains("private-token") && !json.Contains("private-webhook") && !json.Contains("unknown-secret"), "Secrets leaked into SQLite document");
                 var store = new Store(Path.Combine(root, "native")); await store.InitializeAsync(); await store.SaveDocumentAsync("python-migration", record);
                 Check((await store.QueueAsync()).Count == 0 && (await store.HistoryAsync()).Count == 0, "Import activated scheduled posts");
+                var editor = new EditorDraft(new Draft("Текущая работа"), ["telegram"], []);
+                await store.SaveEditorDraftAsync(editor);
+                Check(await store.ImportPythonDraftsAsync(record) == (1, 0), "Named draft was not imported on its own");
+                var imported = (await store.SavedDraftsAsync()).Single();
+                Check(imported.Ready && imported.Name == "Saved" && imported.Updated == DateTimeOffset.Parse("2026-11-03T02:00:00+00:00")
+                    && imported.Editor.Draft.SameContent(current.Draft) && imported.Editor.Platforms.Length == 0
+                    && imported.Editor.Destinations.Length == 0 && imported.ImportWarnings!.Any(w => w.Contains("отсутствует")),
+                    "Imported draft lost metadata, content, warnings or enabled destinations");
+                Check((await store.ReadEditorDraftAsync()).SameContent(editor) && (await store.QueueAsync()).Count == 0, "Import changed the open draft or activated the queue");
+                await store.SaveEditorDraftAsync(imported.Editor, imported with { Name = "Изменено в C#" });
+                store = new Store(Path.Combine(root, "native"));
+                Check(await store.ImportPythonDraftsAsync(record with { Archive = Path.Combine(root, "another-copy") }) == (0, 1)
+                    && (await store.SavedDraftsAsync()).Single().Name == "Изменено в C#", "Reimport duplicated a draft or overwrote a local edit");
+                var item = record.Items.Single(row => row.Key == "template:0123456789abcdef");
+                Check(record.HasStableTemplateKeys && item.Draft.ForPlatform("bluesky").Title == "English"
+                    && await store.ImportPythonTemplatesAsync(record) == (1, 0), "Template ID, language override or import was lost");
+                var template = (await store.PublicationTemplatesAsync()).Single();
+                var preview = template.Apply(new(new Draft(ImagePath: "keep.png", AltTexts: ["Keep ALT"]), ["discord"], []));
+                Check(template.ImportedFromPython && template.Content.Images.Length == 0 && template.Content.AltTexts is null
+                    && template.Updated == DateTimeOffset.Parse("2026-11-04T02:00:00+00:00") && template.Platforms.Length == 0
+                    && preview.Draft.Images.SequenceEqual(["keep.png"]) && preview.Draft.AltFor(0) == "Keep ALT", "Imported template copied attachments, lost its date or selected a destination");
+                var reordered = record.Items.Reverse().Select(row => row.Key == item.Key ? row with { Name = "Another template name" } : row).ToArray();
+                Check(await store.ImportPythonTemplatesAsync(record with { Items = reordered }) == (0, 1)
+                    && (await store.PublicationTemplatesAsync()).Single().Name == "Template", "Template import depended on order or overwrote an existing template");
                 Check(!Directory.GetDirectories(archive.Folder, "reading-*").Any(), "Plaintext database staging retained");
+            }
+            finally { Directory.Delete(root, true); }
+        });
+        await run("translation migration reads a compatible endpoint, style and key from an encrypted Python profile", async () =>
+        {
+            var root = Root();
+            try
+            {
+                var source = Path.Combine(root, "python"); Directory.CreateDirectory(source);
+                var path = Path.Combine(source, "publish.json");
+                await File.WriteAllTextAsync(path, """{"translate":{"base":"http://127.0.0.1:11434/v1/chat/completions/","model":"translator","style":"Кратко","api_key":"sample-key"}}""");
+                using var archive = await EncryptedProfileArchive.CreateAsync(source, Path.Combine(root, "translation"), Wrap);
+                var (options, key) = await PythonProfile.ReadTranslationMigrationAsync(archive);
+                Check(options.Address == "http://127.0.0.1:11434/v1" && options.Model == "translator" && options.Style == "Кратко"
+                    && key == "sample-key" && !JsonSerializer.Serialize(options).Contains(key), "Translation migration mixed its key into public settings or lost a field");
+
+                await File.WriteAllTextAsync(path, """{"translate":{"base":"http://remote.example.test/v1","api_key":"sample-key"}}""");
+                using var invalid = await EncryptedProfileArchive.CreateAsync(source, Path.Combine(root, "rejected"), Wrap);
+                await Fails(() => PythonProfile.ReadTranslationMigrationAsync(invalid));
+                await PythonProfile.SettingsAsync(invalid);
             }
             finally { Directory.Delete(root, true); }
         });
