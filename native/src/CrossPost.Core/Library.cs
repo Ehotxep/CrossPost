@@ -23,7 +23,8 @@ public sealed class LibraryData(IReadOnlyList<LibraryPost> posts, IReadOnlyList<
         .ToDictionary(group => group.Key, group => group.OrderByDescending(sample => sample.Observed)
             .ThenByDescending(sample => sample.Recorded).ThenByDescending(sample => sample.Id).First());
 }
-public record PlatformTotals(string Platform, string Target, int Publications, long? Views, long? Reactions, int WithViews, int WithReactions);
+public record PlatformTotals(string Platform, string Target, int Publications, long? Views, long? Reactions, int WithViews, int WithReactions,
+    long? Forwards = null, long? Replies = null, int WithForwards = 0, int WithReplies = 0);
 public record ImportReport(Guid BatchId, string Snapshot, string Backup, int Publications, int Measurements, int ArchivedSchedules, string[] Notes);
 
 public static class Library
@@ -42,9 +43,17 @@ public static class Library
         .GroupBy(post => (post.Platform, post.Target)).Select(group =>
         {
             var metrics = group.Select(post => Latest(data, post.Id)?.Values).ToArray();
-            var views = metrics.Where(value => value?.Views is not null).Select(value => value!.Views!.Value).ToArray();
-            var reactions = metrics.Where(value => value?.Reactions is not null).Select(value => value!.Reactions!.Value).ToArray();
+            (long? Total, int Count) Sum(Func<MetricValues, long?> select)
+            {
+                var known = metrics.OfType<MetricValues>().Select(select).OfType<long>().ToArray();
+                return (known.Length == 0 ? null : known.Sum(), known.Length);
+            }
+            var views = Sum(value => value.Views);
+            var reactions = Sum(value => value.Reactions);
+            var forwards = Sum(value => value.Forwards);
+            var replies = Sum(value => value.Replies);
             return new PlatformTotals(group.Key.Platform, group.Key.Target, group.Count(),
-                views.Length == 0 ? null : views.Sum(), reactions.Length == 0 ? null : reactions.Sum(), views.Length, reactions.Length);
+                views.Total, reactions.Total, views.Count, reactions.Count,
+                forwards.Total, replies.Total, forwards.Count, replies.Count);
         }).OrderBy(row => row.Platform).ThenBy(row => row.Target).ToArray();
 }

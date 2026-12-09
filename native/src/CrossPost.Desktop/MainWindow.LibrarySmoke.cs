@@ -1,3 +1,4 @@
+using System.Net.Http;
 using System.IO;
 using System.Windows;
 using CrossPost.Core;
@@ -37,6 +38,51 @@ public partial class MainWindow
         if (WorkList.Items.Count != 2) throw new InvalidOperationException("Splitting did not restore work list");
         var repeat = await Task.Run(() => new LegacyImporter(_store).ImportAsync(sourcePath));
         if (repeat.Publications != 0 || repeat.Measurements != 0) throw new InvalidOperationException("Repeated UI import duplicated data");
+        await RunBlueskyMetricsSmokeAsync();
         Width = 1100; Height = 800; SwitchView(ComposeView);
     }
+    private async Task RunBlueskyMetricsSmokeAsync()
+    {
+        const string did = "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa";
+        const string uri = "at://" + did + "/app.bsky.feed.post/3test";
+        const string link = "https://bsky.app/profile/stats.bsky.social/post/3test";
+        var id = Guid.NewGuid();
+        await _store.SavePublicationAsync(new(id, DateTimeOffset.UtcNow, new("Public statistics"), false, did,
+            new(DeliveryState.Sent, did, Link: link), "Public statistics", Platform: "bluesky"));
+        var handler = new BlueskyMetricsSmokeHandler(did, uri);
+        using var http = new HttpClient(handler);
+        SwitchView(LibraryStatsView);
+        UpdateLayout();
+        if (!RefreshBlueskyMetricsButton.IsVisible || !RefreshBlueskyMetricsButton.IsEnabled)
+            throw new InvalidOperationException("Bluesky metrics action is unavailable on the statistics screen");
+        await UpdateBlueskyMetricsAsync(http, CancellationToken.None);
+        var row = TotalsList.Items.Cast<TotalsRow>().Single(item => item.Platform == "bluesky");
+        var saved = Library.Latest(await _store.LibraryAsync(), id);
+        if (handler.Requests != 2 || saved?.Values is not { Views: null, Reactions: 0, Forwards: 6, Replies: 1 } ||
+            row.ViewsLabel != "—" || row.ReactionsLabel != "0 (1/1)" || row.ForwardsLabel != "6 (1/1)" ||
+            row.RepliesLabel != "1 (1/1)" || !StatusLabel.Text.Contains("1 из 1", StringComparison.Ordinal))
+            throw new InvalidOperationException("Bluesky statistics refresh lost the saved counters or their coverage");
+    }
+
+    private sealed class BlueskyMetricsSmokeHandler(string did, string uri) : HttpMessageHandler
+    {
+        public int Requests { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri is not { Scheme: "https" } address ||
+                request.Headers.Authorization is not null || request.Method != HttpMethod.Get)
+                throw new InvalidOperationException("Bluesky statistics request left the public API");
+            object data = (++Requests, address.Host, address.AbsolutePath, Uri.UnescapeDataString(address.Query)) switch
+            {
+                (1, "bsky.social", "/xrpc/com.atproto.identity.resolveHandle", "?handle=stats.bsky.social") => new { did },
+                (2, "public.api.bsky.app", "/xrpc/app.bsky.feed.getPosts", var query) when query == "?uris=" + uri =>
+                    new { posts = new[] { new { uri, likeCount = 0, repostCount = 4, quoteCount = 2, replyCount = 1 } } },
+                _ => throw new InvalidOperationException("Unexpected Bluesky statistics request")
+            };
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                { Content = new StringContent(System.Text.Json.JsonSerializer.Serialize(data)) });
+        }
+    }
+
 }

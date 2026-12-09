@@ -1,3 +1,4 @@
+using System.Net.Http;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Media.Imaging;
@@ -43,6 +44,8 @@ public record TotalsRow(PlatformTotals Value)
     public string Platform => Value.Platform; public string Target => Value.Target; public int Publications => Value.Publications;
     public string ViewsLabel => Value.Views is { } value ? $"{value:N0} ({Value.WithViews}/{Publications})" : "—";
     public string ReactionsLabel => Value.Reactions is { } value ? $"{value:N0} ({Value.WithReactions}/{Publications})" : "—";
+    public string ForwardsLabel => Value.Forwards is { } value ? $"{value:N0} ({Value.WithForwards}/{Publications})" : "—";
+    public string RepliesLabel => Value.Replies is { } value ? $"{value:N0} ({Value.WithReplies}/{Publications})" : "—";
 }
 public partial class MainWindow
 {
@@ -172,19 +175,24 @@ public partial class MainWindow
     private async void RefreshBlueskyMetrics(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
         MainContent.IsEnabled = false;
+        await UpdateBlueskyMetricsAsync(_http, ct);
+    });
+
+    private async Task UpdateBlueskyMetricsAsync(HttpClient http, CancellationToken ct)
+    {
         var posts = Library.Representatives(await _store.LibraryAsync()).Where(post => post.Platform == "bluesky").ToArray();
-        var eligible = posts.Where(post => BlueskyMetrics.PostUri(post) is not null).ToArray();
+        var eligible = posts.Where(BlueskyMetrics.CanRead).ToArray();
         if (eligible.Length == 0)
         {
             StatusLabel.Text = "В истории нет публикаций Bluesky с доступным идентификатором поста.";
             return;
         }
         StatusLabel.Text = "Получаю публичные счётчики Bluesky…";
-        var samples = await new BlueskyMetrics(_http).ReadAsync(eligible, ct);
+        var samples = await new BlueskyMetrics(http).ReadAsync(eligible, ct);
         await _store.SaveBlueskyMetricsAsync(samples, DateTimeOffset.UtcNow, ct);
         await LoadLibraryAsync();
         StatusLabel.Text = $"Обновлено публикаций Bluesky: {samples.Count} из {posts.Length}.";
-    });
+    }
     private void LibraryFilterChanged(object sender, RoutedEventArgs e) { if (_loaded) RenderLibrary(); }
     private void PreviousLibraryMonth(object sender, RoutedEventArgs e) { _libraryMonth = _libraryMonth.AddMonths(-1); _libraryDay = null; RenderLibrary(); }
     private void NextLibraryMonth(object sender, RoutedEventArgs e) { _libraryMonth = _libraryMonth.AddMonths(1); _libraryDay = null; RenderLibrary(); }

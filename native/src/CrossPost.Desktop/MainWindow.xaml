@@ -553,7 +553,7 @@
     <WrapPanel>
      <TextBlock Text="Статистика" Style="{StaticResource PageTitleStyle}" Margin="0,0,20,0" />
      <Button Content="Обновить локальные данные" Click="RefreshLibrary" />
-     <Button Content="Обновить замеры Bluesky" Click="RefreshBlueskyMetrics" />
+     <Button x:Name="RefreshBlueskyMetricsButton" Content="Обновить замеры Bluesky" Click="RefreshBlueskyMetrics" />
     </WrapPanel>
     <TextBlock Grid.Row="1" Text="Сохранённые замеры. Для каждой работы и назначения учитывается последняя успешная публикация. «—» означает отсутствие данных." TextWrapping="Wrap" Foreground="#B4B9C6" Margin="0,12,0,12" />
     <ListView Grid.Row="2" x:Name="TotalsList" Background="#1A1D24" Foreground="#E8EAF0">
@@ -563,7 +563,9 @@
        <GridViewColumn Header="Назначение" Width="180" DisplayMemberBinding="{Binding Target}" />
        <GridViewColumn Header="Публикаций" Width="100" DisplayMemberBinding="{Binding Publications}" />
        <GridViewColumn Header="Просмотры" Width="140" DisplayMemberBinding="{Binding ViewsLabel}" />
-       <GridViewColumn Header="Реакции" Width="140" DisplayMemberBinding="{Binding ReactionsLabel}" />
+       <GridViewColumn Header="Реакции" Width="100" DisplayMemberBinding="{Binding ReactionsLabel}" />
+       <GridViewColumn Header="Репосты и цитаты" Width="135" DisplayMemberBinding="{Binding ForwardsLabel}" />
+       <GridViewColumn Header="Ответы" Width="100" DisplayMemberBinding="{Binding RepliesLabel}" />
       </GridView>
      </ListView.View>
     </ListView>
