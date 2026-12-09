@@ -12,7 +12,11 @@ public sealed class BlueskyClient(HttpClient http, string identifier, string app
     private const string Gateway = "https://bsky.social";
     private sealed class Session(string did, string handle, string pds, string jwt)
     { public string Did { get; } = did; public string Handle { get; } = handle; public string Pds { get; } = pds; public string Jwt { get; } = jwt; }
-    private sealed class ApiFailure(string message, bool unknown) : Exception(message) { public bool Unknown { get; } = unknown; }
+    private sealed class ApiFailure(string message, bool unknown, bool transient = false) : Exception(message)
+    {
+        public bool Unknown { get; } = unknown;
+        public bool Transient { get; } = transient;
+    }
     public static string NormalizeHandle(string value)
     {
         value = value.Trim().TrimStart('@');
@@ -57,13 +61,20 @@ public sealed class BlueskyClient(HttpClient http, string identifier, string app
                     transient = failure.RootElement.TryGetProperty("error", out var code) && code.ToString() is "UpstreamFailure" or "UpstreamTimeout" or "InternalServerError" or "NotEnoughResources";
                 }
                 catch (Exception parseError) when (parseError is JsonException or InvalidOperationException) { }
-                throw new ApiFailure($"Bluesky: HTTP {(int)response.StatusCode}. Проверьте вход, ограничения и доступность сервера. Автоматического повтора нет.", postMutation && (!knownRefusal || transient));
+                var retryable = response.StatusCode != HttpStatusCode.TooManyRequests &&
+                    (transient || response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.BadGateway
+                        or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout or HttpStatusCode.InternalServerError);
+                throw new ApiFailure($"Bluesky: HTTP {(int)response.StatusCode}. Проверьте вход, ограничения и доступность сервера.", postMutation && (!knownRefusal || transient), retryable);
             }
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)); return document.RootElement.Clone();
         }
         catch (ApiFailure) { throw; }
         catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException or JsonException)
-        { throw new ApiFailure(postMutation ? "Bluesky не подтвердил создание поста. Проверьте ссылку перед повтором." : "Подготовка Bluesky не завершена; запись поста не отправлялась.", postMutation); }
+        {
+            var transient = !ct.IsCancellationRequested && error is (HttpRequestException or OperationCanceledException);
+            throw new ApiFailure(postMutation ? "Bluesky не подтвердил создание поста. Проверьте ссылку перед повтором."
+                : "Подготовка Bluesky не завершена; запись поста не отправлялась.", postMutation, transient);
+        }
     }
     private async Task<Session> LoginAsync(CancellationToken ct)
     {
@@ -85,6 +96,25 @@ public sealed class BlueskyClient(HttpClient http, string identifier, string app
     { var session = await LoginAsync(ct); return new(session.Did, session.Handle, session.Pds); }
     public async Task<string> CheckAsync(CancellationToken ct)
     { var info = await InspectAsync(ct); return $"{info.Handle} • {info.Did}"; }
+
+    private async Task<JsonElement> UploadImageAsync(Session session, string path, string mime, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                using var file = new StreamContent(File.OpenRead(path));
+                file.Headers.ContentType = new MediaTypeHeaderValue(mime);
+                return await CallAsync(session.Pds, "com.atproto.repo.uploadBlob", file, session.Jwt, false, ct);
+            }
+            catch (ApiFailure error) when (error.Transient && attempt < 3)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(attempt), ct);
+            }
+        }
+    }
+
     public async Task<Delivery> SendAsync(string chat, Draft draft, CancellationToken ct, Func<Delivery, Task>? checkpoint = null)
     {
         draft = draft.ForPlatform("bluesky"); draft.Validate("bluesky");
@@ -99,11 +129,9 @@ public sealed class BlueskyClient(HttpClient http, string identifier, string app
         {
             for (var index = 0; index < draft.Images.Length; index++)
             {
-                ct.ThrowIfCancellationRequested();
-                using var file = new StreamContent(File.OpenRead(draft.Images[index]));
-                var mime = Path.GetExtension(draft.Images[index]).Equals(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
-                file.Headers.ContentType = new MediaTypeHeaderValue(mime);
-                var uploaded = await CallAsync(session.Pds, "com.atproto.repo.uploadBlob", file, session.Jwt, false, ct);
+                var path = draft.Images[index];
+                var mime = Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
+                var uploaded = await UploadImageAsync(session, path, mime, ct);
                 var blob = uploaded.GetProperty("blob");
                 var cid = blob.GetProperty("ref").GetProperty("$link").GetString() ?? "";
                 if (!Regex.IsMatch(cid, @"^[A-Za-z0-9]+$") || blob.GetProperty("mimeType").GetString() != mime
@@ -111,8 +139,12 @@ public sealed class BlueskyClient(HttpClient http, string identifier, string app
                 blobs.Add(new { alt = draft.AltFor(index), image = blob.Clone() }); blobIds.Add(cid);
             }
         }
-        catch (Exception error) when (error is ApiFailure or IOException or UnauthorizedAccessException or OperationCanceledException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
-        { return new(DeliveryState.Refused, chat, Kind: "bluesky", Error: "Подготовка изображений Bluesky не завершена; пост не создавался. Автоматического повтора нет."); }
+        catch (Exception error) when (ct.IsCancellationRequested && error is (ApiFailure or OperationCanceledException))
+        { return new(DeliveryState.Refused, chat, Kind: "bluesky", Error: "Загрузка изображений Bluesky отменена. Пост не создавался."); }
+        catch (ApiFailure error)
+        { return new(DeliveryState.Refused, chat, Kind: "bluesky", Error: "Не удалось загрузить изображение. " + error.Message); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        { return new(DeliveryState.Refused, chat, Kind: "bluesky", Error: "Подготовка изображений Bluesky не завершена. Пост не создавался."); }
         var rkey = Guid.NewGuid().ToString("N"); var uri = $"at://{session.Did}/app.bsky.feed.post/{rkey}";
         var link = $"https://bsky.app/profile/{session.Did}/post/{rkey}";
         var pending = new Delivery(DeliveryState.Sending, session.Did, Kind: "bluesky", Link: link, RemoteMessageId: uri, SentText: rich.Text);

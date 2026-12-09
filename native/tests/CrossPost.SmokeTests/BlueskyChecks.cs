@@ -141,15 +141,72 @@ internal static class BlueskyChecks
             }
             finally { Directory.Delete(folder, true); }
         });
-        await run("failed Bluesky upload never proceeds to createRecord and never retries forever", async () =>
+        await run("Bluesky retries only the stalled image before a single createRecord", async () =>
+        {
+            var folder = Folder();
+            try
+            {
+                var files = await Images(folder, 2);
+                await File.WriteAllTextAsync(files[0], "first");
+                await File.WriteAllTextAsync(files[1], "second");
+                async Task<HttpResponseMessage> CheckUpload(HttpRequestMessage request, CancellationToken ct,
+                    string content, HttpResponseMessage response)
+                {
+                    Check(request.RequestUri?.AbsolutePath.EndsWith(".uploadBlob", StringComparison.Ordinal) == true &&
+                        await request.Content!.ReadAsStringAsync(ct) == content, "Upload retry changed the file or called createRecord");
+                    return response;
+                }
+                var handler = new ScriptedHandler((_, _) => Task.FromResult(Session()),
+                    (request, ct) => CheckUpload(request, ct, "first", Blob("first")),
+                    (request, ct) => CheckUpload(request, ct, "second", Json(new { error = "UpstreamTimeout" }, HttpStatusCode.GatewayTimeout)),
+                    (request, ct) => CheckUpload(request, ct, "second", Blob("second")),
+                    async (request, ct) =>
+                    {
+                        Check(request.RequestUri?.AbsolutePath.EndsWith(".createRecord", StringComparison.Ordinal) == true, "Expected a single post creation");
+                        return await Confirm(request, ct);
+                    });
+                using var http = new HttpClient(handler);
+                var sent = await new BlueskyClient(http, "test", Password, Did)
+                    .SendAsync(Did, new(ImagePath: files[0], AdditionalImagePaths: files[1..]), CancellationToken.None);
+                Check(sent.State == DeliveryState.Sent && sent.AttachmentIds?.SequenceEqual(["first", "second"]) == true &&
+                    handler.Calls == 5, "Retry lost the confirmed image order or repeated post creation");
+            }
+            finally { Directory.Delete(folder, true); }
+        });
+        await run("failed Bluesky upload stops after bounded attempts without createRecord", async () =>
         {
             var folder = Folder();
             try
             {
                 var files = await Images(folder, 1);
-                var handler = new ScriptedHandler((_, _) => Task.FromResult(Session()), (_, _) => throw new HttpRequestException(Password + Jwt)); using var http = new HttpClient(handler);
+                Task<HttpResponseMessage> Drop(HttpRequestMessage _, CancellationToken ct) => throw new HttpRequestException(Password + Jwt);
+                var handler = new ScriptedHandler((_, _) => Task.FromResult(Session()), Drop, Drop, Drop);
+                using var http = new HttpClient(handler);
                 var sent = await new BlueskyClient(http, "test", Password, Did).SendAsync(Did, new(ImagePath: files[0]), CancellationToken.None);
-                Check(sent.State == DeliveryState.Refused && handler.Calls == 2 && !sent.Error.Contains(Password), "Upload failure became a post/retry or leaked credentials");
+                Check(sent.State == DeliveryState.Refused && handler.Calls == 4 &&
+                    !sent.Error.Contains(Password) && !sent.Error.Contains(Jwt), "Upload failure exceeded the retry budget, created a post or leaked credentials");
+            }
+            finally { Directory.Delete(folder, true); }
+        });
+        await run("Bluesky upload does not retry rate limits, invalid media or cancellation", async () =>
+        {
+            var folder = Folder();
+            try
+            {
+                var file = (await Images(folder, 1))[0];
+                foreach (var status in new[] { HttpStatusCode.TooManyRequests, HttpStatusCode.UnsupportedMediaType, HttpStatusCode.ServiceUnavailable })
+                {
+                    using var cancelled = new CancellationTokenSource();
+                    var handler = new ScriptedHandler((_, _) => Task.FromResult(Session()), (_, _) =>
+                    {
+                        if (status == HttpStatusCode.ServiceUnavailable) cancelled.Cancel();
+                        return Task.FromResult(Json(new { error = "UploadFailed" }, status));
+                    });
+                    using var http = new HttpClient(handler);
+                    var sent = await new BlueskyClient(http, "test", Password, Did)
+                        .SendAsync(Did, new(ImagePath: file), cancelled.Token);
+                    Check(sent.State == DeliveryState.Refused && handler.Calls == 2, "Upload was retried after rate limit, refusal or cancellation");
+                }
             }
             finally { Directory.Delete(folder, true); }
         });

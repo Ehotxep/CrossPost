@@ -28,12 +28,13 @@ public record DiscordWebhookInfo(string Id, string ChannelId, string GuildId, st
 public sealed class DiscordClient(HttpClient http, DiscordEndpoint endpoint, string expectedChannel, bool spoiler = false, bool suppressEmbeds = true) : IPublisher
 {
     private sealed class DiscordFailure(string message, bool unknown) : Exception(message) { public bool Unknown { get; } = unknown; }
-    private static string Id(JsonElement root, string name)
+    private static string? ReadId(JsonElement root, string name)
     {
-        var value = root.GetProperty(name).ToString();
-        if (!Regex.IsMatch(value, @"^[1-9]\d{0,31}$")) throw new JsonException("Invalid Discord identity");
-        return value;
+        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty(name, out var property)) return null;
+        var value = property.ToString();
+        return Regex.IsMatch(value, @"^[1-9]\d{0,31}$") ? value : null;
     }
+    private static string Id(JsonElement root, string name) => ReadId(root, name) ?? throw new JsonException("Invalid Discord identity");
     private static bool Refused(HttpStatusCode status) => status is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized
         or HttpStatusCode.Forbidden or HttpStatusCode.NotFound or HttpStatusCode.RequestEntityTooLarge
         or HttpStatusCode.UnsupportedMediaType or HttpStatusCode.UnprocessableEntity or HttpStatusCode.TooManyRequests;
@@ -104,9 +105,17 @@ public sealed class DiscordClient(HttpClient http, DiscordEndpoint endpoint, str
             var root = await CallAsync(HttpMethod.Post, new Uri(endpoint.Uri + "?wait=true"), form, true, ct);
             var message = Id(root, "id"); var channel = Id(root, "channel_id");
             if (channel != expectedChannel || (root.TryGetProperty("webhook_id", out _) && Id(root, "webhook_id") != endpoint.Id)) throw new JsonException();
-            var attachments = root.TryGetProperty("attachments", out var files) ? files.EnumerateArray().Select(value => Id(value, "id")).ToArray() : [];
-            delivered = new(attachments.Length == names.Length ? DeliveryState.Sent : DeliveryState.Partial, channel,
-                Kind: "discord", Error: attachments.Length == names.Length ? "" : "Сообщение создано, но не все вложения подтверждены. Проверьте канал.",
+            string[] attachments = [];
+            var complete = names.Length == 0;
+            if (root.TryGetProperty("attachments", out var files))
+            {
+                var isArray = files.ValueKind == JsonValueKind.Array;
+                if (isArray)
+                    attachments = files.EnumerateArray().Select(file => ReadId(file, "id")).OfType<string>().Distinct().ToArray();
+                complete = isArray && files.GetArrayLength() == names.Length && attachments.Length == names.Length;
+            }
+            delivered = new(complete ? DeliveryState.Sent : DeliveryState.Partial, channel,
+                Kind: "discord", Error: complete ? "" : "Сообщение создано. Discord вернул неполные данные о вложениях. Проверьте канал.",
                 Link: info.GuildId.Length == 0 ? null : $"https://discord.com/channels/{info.GuildId}/{channel}/{message}", RemoteMessageId: message, AttachmentIds: attachments);
         }
         catch (DiscordFailure error) { return new(error.Unknown ? DeliveryState.Unknown : DeliveryState.Refused, chat, Kind: "discord", Error: error.Message); }

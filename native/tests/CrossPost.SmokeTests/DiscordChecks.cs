@@ -112,10 +112,18 @@ internal static class DiscordChecks
             var folder = Folder();
             try
             {
-                var images = await Images(folder, 2); var handler = new ScriptedHandler((_, _) => Task.FromResult(Info()), (_, _) => Task.FromResult(Message(1)));
-                using var http = new HttpClient(handler);
-                var sent = await new DiscordClient(http, Endpoint, "456").SendAsync("456", new("Title", ImagePath: images[0], AdditionalImagePaths: images[1..]), CancellationToken.None);
-                Check(sent is { State: DeliveryState.Partial, RemoteMessageId: "9007199254740993123" } && sent.AttachmentIds?.Length == 1, "Partial confirmation lost");
+                var images = await Images(folder, 2);
+                foreach (var attachments in new[] { """[{"id":"11"}]""", """[{},{"id":"11"}]""", """[{"id":"11"},{"id":"11"}]""" })
+                {
+                    var handler = new ScriptedHandler((_, _) => Task.FromResult(Info()), (_, _) => Task.FromResult(Json(
+                        $$"""{"id":"9007199254740993123","channel_id":"456","attachments":{{attachments}}}""")));
+                    using var http = new HttpClient(handler);
+                    var sent = await new DiscordClient(http, Endpoint, "456").SendAsync("456",
+                        new("Title", ImagePath: images[0], AdditionalImagePaths: images[1..]), CancellationToken.None);
+                    Check(sent is { State: DeliveryState.Partial, RemoteMessageId: "9007199254740993123",
+                        Link: "https://discord.com/channels/789/456/9007199254740993123" } &&
+                        sent.AttachmentIds?.SequenceEqual(["11"]) == true && handler.Calls == 2, "Partial confirmation lost or retried");
+                }
             }
             finally { Directory.Delete(folder, true); }
         });
