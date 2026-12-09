@@ -425,7 +425,7 @@ public partial class MainWindow : Window
     {
         _selected = (HistoryList.SelectedItem as HistoryRow)?.Record;
         EditInput.Text = _selected?.EditText ?? "";
-        EditInput.IsReadOnly = _selected?.Platform == "bluesky" || _selected?.Delivery.Kind == "telegram-forward";
+        EditInput.IsReadOnly = _selected?.Platform is "bluesky" or "vk" || _selected?.Delivery.Kind == "telegram-forward";
         UpdateTelegramForwardTargets();
         EditButton.IsEnabled = !_busy && CanEdit(_selected);
         UpdateResendPngButton();
@@ -508,7 +508,7 @@ public partial class MainWindow : Window
     private void CancelOperation(object sender, RoutedEventArgs e) => _operation?.Cancel();
     private void OpenPost(object sender, RoutedEventArgs e)
     {
-        if (_selected?.Delivery.Link is { } link && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme == "https" && (uri.Host == "t.me" || uri.Host == "discord.com" || uri.Host == "bsky.app"))
+        if (_selected?.Delivery.Link is { } link && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme == "https" && (uri.Host == "t.me" || uri.Host == "discord.com" || uri.Host == "bsky.app" || uri.Host == "vk.com"))
             Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
     }
     private void OpenData(object sender, RoutedEventArgs e) => Process.Start(new ProcessStartInfo(App.DataFolder) { UseShellExecute = true });

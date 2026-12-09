@@ -20,24 +20,32 @@ public partial class MainWindow
         var discord = _destinations.Single(p => p.Options.Platform == "discord");
         if (SecretVault.LoadDestination(discord.Id) != secret || SecretVault.Load("discord").Length != 0)
             throw new InvalidOperationException("Webhook destination secret leaked into the primary connection");
+        ResetDestinationEditor(); DestinationPlatform.SelectedIndex = 2; DestinationName.Text = "VK Art";
+        DestinationVkGroup.Text = "-42";
+        const string vkToken = "vk1.a.isolated-test-token";
+        DestinationSecret.Password = vkToken;
+        await SaveDestinationAsync(CancellationToken.None);
+        var vk = _destinations.Single(p => p.Options.Platform == "vk");
+        if (SecretVault.LoadDestination(vk.Id) != vkToken || vk.Options.Chat != "42")
+            throw new InvalidOperationException("VK destination did not normalize its group or protect the token");
         // Re-read settings to verify they survive a fresh window; secrets never go into documents.
         await InitializeDestinationsAsync();
-        if (_destinations.Length != 3 || ExtraDestinations.Items.Count != 3) throw new InvalidOperationException("Saved destinations lost");
+        if (_destinations.Length != 4 || ExtraDestinations.Items.Count != 4) throw new InvalidOperationException("Saved destinations lost");
         DestinationSettingsList.SelectedItem = _destinations.Single(p => p.Options.Chat == "-100222");
         if (DestinationTopic.Text != "77" || DestinationPngOriginals.IsChecked != true) throw new InvalidOperationException("Saved topic is missing from the destination editor");
         var json = System.Text.Json.JsonSerializer.Serialize(_destinations);
-        if (json.Contains("abcdefghijklmnopqrstuvwxyz")) throw new InvalidOperationException("Webhook secret present in settings JSON");
+        if (json.Contains("abcdefghijklmnopqrstuvwxyz") || json.Contains(vkToken)) throw new InvalidOperationException("Webhook secret present in settings JSON");
         foreach (var profile in _destinations) _extraSelected.Add(profile.Id);
         TargetTelegram.IsChecked = TargetDiscord.IsChecked = TargetBluesky.IsChecked = false;
         BlueskyRating.SelectedIndex = 2; RefreshDestinations();
         var targets = SelectedTargets();
-        if (targets.Length != 2 || targets.Any(t => t.Options.Chat == "-100111")) throw new InvalidOperationException("Rating filter selected a wrong channel");
+        if (targets.Length != 3 || targets.Any(t => t.Options.Chat == "-100111")) throw new InvalidOperationException("Rating filter selected a wrong channel");
         var jobs = await new QueuePlanner(_store).AddBatchAsync(CurrentDraft, targets, DateTimeOffset.UtcNow.AddSeconds(20));
         if (jobs.Single(j => j.Options.Platform == "telegram").Options.TelegramTopicId != 77)
             throw new InvalidOperationException("Queued Telegram destination lost its topic");
         await _store.SaveDocumentAsync("destination-worker-smoke-ids", jobs.Select(j => j.Id).ToArray());
         BlueskyRating.SelectedIndex = 0; RefreshDestinations();
-        if (SelectedTargets().Length != 2 || SelectedTargets().Any(t => t.Options.Chat == "-100222")) throw new InvalidOperationException("SFW filter selected adult channel");
+        if (SelectedTargets().Length != 3 || SelectedTargets().Any(t => t.Options.Chat == "-100222")) throw new InvalidOperationException("SFW filter selected adult channel");
         var originalProfiles = _destinations;
         _destinations = _destinations.Select(p => p.Id == discord.Id ? p with { Options = p.Options with { Demo = false } } : p).ToArray();
         RenderTargetSummary();

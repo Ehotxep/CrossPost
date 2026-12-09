@@ -5,7 +5,7 @@ namespace CrossPost.Core;
 
 public sealed partial class Store
 {
-    public const int SchemaVersion = 10;
+    public const int SchemaVersion = 11;
     internal Task<SqliteConnection> OpenForImportAsync() => OpenAsync();
     public async Task<string> BackupAsync(string reason)
     {
@@ -136,6 +136,13 @@ public sealed partial class Store
                 target = parts[1] + "/" + parts[2];
                 ids = ids.Append("url:" + uri.GetLeftPart(UriPartial.Path).TrimEnd('/')).Distinct().ToArray();
             }
+        }
+        if (publication.Platform == "vk")
+        {
+            target = "-" + target;
+            var prefix = "wall" + target + "_";
+            if (publication.Delivery.RemoteMessageId is { } vkPost && vkPost.StartsWith(prefix, StringComparison.Ordinal))
+                ids = ids.Append(vkPost[prefix.Length..]).ToArray();
         }
         if (publication.Platform == "bluesky" && publication.Delivery.RemoteMessageId is { } atUri)
         {

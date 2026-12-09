@@ -49,9 +49,10 @@ public partial class MainWindow
     }
     private void ShowDestinations(object sender, RoutedEventArgs e) { SelectSettingsCategory("destinations"); SwitchView(SettingsView); }
     private void NewDestination(object sender, RoutedEventArgs e) { if (!_busy) ResetDestinationEditor(); }
+    private string DestinationPlatformKey => DestinationPlatform.SelectedIndex switch { 1 => "discord", 2 => "vk", _ => "telegram" };
     private void ResetDestinationEditor()
     {
-        _editingDestination = null; DestinationSettingsList.SelectedItem = null; DestinationName.Clear(); DestinationAddress.Clear(); DestinationTopic.Clear(); DestinationSecret.Clear();
+        _editingDestination = null; DestinationSettingsList.SelectedItem = null; DestinationName.Clear(); DestinationAddress.Clear(); DestinationTopic.Clear(); DestinationVkGroup.Clear(); DestinationSecret.Clear();
         DestinationPlatform.SelectedIndex = 0; DestinationDemo.IsChecked = DestinationEnabled.IsChecked = true;
         DestinationPngOriginals.IsChecked = DestinationPngDiscussion.IsChecked = DestinationTelegramSpoiler.IsChecked = false;
         DestinationSpoiler.IsChecked = false; DestinationEmbeds.IsChecked = true; DestinationRating.SelectedIndex = 0;
@@ -60,23 +61,26 @@ public partial class MainWindow
     private void DestinationPlatformChanged(object sender, SelectionChangedEventArgs e) => UpdateDestinationEditorVisibility();
     private void UpdateDestinationEditorVisibility()
     {
-        if (DestinationSecretPanel is null) return;
-        var discord = DestinationPlatform.SelectedIndex == 1;
-        DestinationSecretPanel.Visibility = discord ? Visibility.Visible : Visibility.Collapsed;
-        DestinationTelegramPanel.Visibility = discord ? Visibility.Collapsed : Visibility.Visible;
-        DestinationDiscordOptions.Visibility = discord ? Visibility.Visible : Visibility.Collapsed;
+        if (DestinationDiscordOptions is null || DestinationVkPanel is null) return;
+        var platform = DestinationPlatformKey;
+        DestinationSecretPanel.Visibility = platform == "telegram" ? Visibility.Collapsed : Visibility.Visible;
+        DestinationSecretLabel.Text = platform == "vk" ? "Пользовательский токен ВКонтакте" : "Webhook Discord — секретная ссылка";
+        DestinationTelegramPanel.Visibility = platform == "telegram" ? Visibility.Visible : Visibility.Collapsed;
+        DestinationDiscordOptions.Visibility = platform == "discord" ? Visibility.Visible : Visibility.Collapsed;
+        DestinationVkPanel.Visibility = platform == "vk" ? Visibility.Visible : Visibility.Collapsed;
     }
     private void DestinationSettingsSelected(object sender, SelectionChangedEventArgs e)
     {
         if (_busy || DestinationSettingsList.SelectedItem is not DestinationProfile profile) return;
         _editingDestination = profile.Id; DestinationEditorHeading.Text = "Изменить назначение";
-        DestinationName.Text = profile.Name; DestinationPlatform.SelectedIndex = profile.Options.Platform == "discord" ? 1 : 0;
+        DestinationName.Text = profile.Name; DestinationPlatform.SelectedIndex = profile.Options.Platform switch { "discord" => 1, "vk" => 2, _ => 0 };
+        DestinationVkGroup.Text = profile.Options.Platform == "vk" ? profile.Options.Chat : "";
         DestinationAddress.Text = profile.Options.Platform == "telegram" ? profile.Options.Chat : "";
         DestinationTopic.Text = profile.Options.TelegramTopicId?.ToString(CultureInfo.InvariantCulture) ?? "";
         DestinationPngOriginals.IsChecked = profile.Options.SendTelegramPngOriginals;
         DestinationPngDiscussion.IsChecked = profile.Options.TelegramPngInDiscussion;
         DestinationTelegramSpoiler.IsChecked = profile.Options.Platform == "telegram" && profile.Options.Spoiler;
-        DestinationSecret.Password = profile.Options.Platform == "discord" ? SecretVault.LoadDestination(profile.Id) : "";
+        DestinationSecret.Password = profile.Options.Platform is "discord" or "vk" ? SecretVault.LoadDestination(profile.Id) : "";
         DestinationDemo.IsChecked = profile.Options.Demo; DestinationEnabled.IsChecked = profile.Enabled;
         DestinationSpoiler.IsChecked = profile.Options.Spoiler; DestinationEmbeds.IsChecked = profile.Options.SuppressEmbeds;
         DestinationRating.SelectedIndex = RatingIndex(profile.Options.RatingRule); UpdateDestinationEditorVisibility();
@@ -106,7 +110,7 @@ public partial class MainWindow
         var id = _editingDestination ?? Guid.NewGuid().ToString("N");
         if ((await _store.QueueAsync()).Any(j => j.Options.DestinationId == id && j.State == QueueState.Running)) throw new InvalidOperationException("Назначение сейчас отправляет пост. Дождитесь завершения перед изменением.");
         var name = DestinationName.Text.Trim(); if (name.Length is 0 or > 100) throw new InvalidOperationException("Введите название назначения до 100 символов.");
-        var platform = DestinationPlatform.SelectedIndex == 1 ? "discord" : "telegram";
+        var platform = DestinationPlatformKey;
         var demo = DestinationDemo.IsChecked != false; var rating = RatingRule(DestinationRating);
         var chat = DestinationAddress.Text.Trim(); var credential = ""; var secret = DestinationSecret.Password.Trim();
         int? topicId = null;
@@ -116,6 +120,12 @@ public partial class MainWindow
             if (demo && chat.Length == 0) chat = "demo-" + id;
             else if (!Regex.IsMatch(chat, @"^(?:@[A-Za-z][A-Za-z0-9_]{3,}|-?[1-9]\d{0,30})$")) throw new InvalidOperationException("Укажите @имя или числовой ID канала или группы Telegram.");
             if (!demo) credential = TelegramClient.BotId(SecretVault.Load());
+        }
+        else if (platform == "vk")
+        {
+            chat = VkClient.NormalizeGroup(DestinationVkGroup.Text);
+            if (!demo) credential = await new VkClient(_http, secret, chat).InspectAsync(ct);
+            await WorkerProcess.RequireCompatibleIfRunningAsync();
         }
         else if (secret.Length > 0)
         {
@@ -139,14 +149,14 @@ public partial class MainWindow
         var updated = _destinations.Where(p => p.Id != id).Append(profile).ToArray();
         ct.ThrowIfCancellationRequested(); MainContent.IsEnabled = false;
         await MigrationSettingsCommit.ApplyAsync(_store, new() { ["destinations"] = updated },
-            new() { ["destination:" + id] = platform == "discord" ? secret : "" });
+            new() { ["destination:" + id] = platform is "discord" or "vk" ? secret : "" });
         _destinations = updated; RefreshDestinations(); ResetDestinationEditor(); RenderTargetSummary();
-        StatusLabel.Text = "Назначение сохранено. Проверка Discord только читает канал; посты не публиковались.";
+        StatusLabel.Text = "Назначение сохранено. Сообщения не публиковались.";
     }
     private async void DeleteDestination(object sender, RoutedEventArgs e)
     {
         if (_busy || _editingDestination is not { } id) return;
-        if (MessageBox.Show(this, "Удалить назначение и его webhook? Редактирование старых сообщений через это назначение станет недоступно. Чтобы сохранить его, вместо удаления снимите флажок «Назначение включено».", "Удаление назначения", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
+        if (MessageBox.Show(this, "Удалить назначение и его сохранённые данные подключения? Редактирование старых сообщений через это назначение станет недоступно. Чтобы сохранить его, вместо удаления снимите флажок «Назначение включено».", "Удаление назначения", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         await RunOperation(async _ =>
         {
             if ((await _store.QueueAsync()).Any(j => j.Options.DestinationId == id && j.State is QueueState.Pending or QueueState.Paused or QueueState.Running)) throw new InvalidOperationException("Сначала завершите или отмените задания этого назначения.");

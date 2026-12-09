@@ -1176,6 +1176,7 @@ await TelegramTopicChecks.RunAsync(Run);
 await DestinationChecks.RunAsync(Run);
 await DiscordChecks.RunAsync(Run);
 await BlueskyChecks.RunAsync(Run);
+await VkChecks.RunAsync(Run);
 await Run("public Bluesky metrics use saved post identity and keep absent counters unknown", async () =>
 {
     var folder = TemporaryFolder();

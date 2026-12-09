@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 11;
+    private const int ProtocolVersion = 12;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -143,6 +143,13 @@ internal static class WorkerProcess
                             {
                                 var profiles = await store.ReadDocumentAsync<DestinationProfile[]>("destinations") ?? [];
                                 DestinationRouting.RequireForJob(job, profiles);
+                                if (job.Options.Platform == "vk")
+                                {
+                                    if (job.Options.Demo) return new DemoVk();
+                                    var vkToken = SecretVault.LoadDestination(job.Options.DestinationId);
+                                    if (string.IsNullOrWhiteSpace(vkToken)) throw new QueuePausedException("Укажите токен ВКонтакте для этого назначения.");
+                                    return new VkClient(http, vkToken, job.Options.Chat, job.BotId);
+                                }
                                 if (job.Options.Platform == "discord")
                                 {
                                     if (job.Options.Demo) return (IPublisher)new DemoDiscord();
@@ -251,6 +258,9 @@ internal static class WorkerProcess
                 var post = await WaitFor(id);
                 if (post.Options?.DestinationId.Length is not > 0 || post.Draft.ContentLabel != "explicit")
                     throw new InvalidOperationException("Worker lost destination identity or rating");
+                if (post.Platform == "vk" && (post.Delivery.Kind != "vk" || post.Delivery.ChatId != "42" ||
+                    post.Created.UtcDateTime < closed))
+                    throw new InvalidOperationException("VK demo job was not handled by the background worker");
                 if (post.Platform == "telegram")
                 {
                     if (post.Options.TelegramTopicId != 77 || !post.Options.SendTelegramPngOriginals)

@@ -19,7 +19,7 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
     public string Html => WebUtility.HtmlEncode(PlainText);
     public void Validate(string platform = "telegram", bool allowImagePreparation = false)
     {
-        if (platform is not ("telegram" or "discord" or "bluesky")) throw new InvalidOperationException("Эта площадка ещё не поддерживается.");
+        if (platform is not ("telegram" or "discord" or "bluesky" or "vk")) throw new InvalidOperationException("Эта площадка ещё не поддерживается.");
         var textLimit = PublishLimits.Text(platform);
         var actual = ForPlatform(platform);
         var content = platform == "bluesky" ? BlueskyText.Build(actual.PlainText).Text : actual.PlainText;

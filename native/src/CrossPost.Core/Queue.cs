@@ -25,6 +25,8 @@ public record PublishTarget(AppOptions Options, string CredentialId)
 {
     public void ValidateConnection()
     {
+        if (Options.Platform == "vk" && (Options.DestinationId.Length == 0 || VkClient.NormalizeGroup(Options.Chat) != Options.Chat))
+            throw new InvalidOperationException("Сохраните назначение ВКонтакте с числовым ID сообщества.");
         if (!Options.Demo && (string.IsNullOrWhiteSpace(Options.Chat) || string.IsNullOrWhiteSpace(CredentialId)))
             throw new InvalidOperationException($"{PublishLimits.Name(Options.Platform)}: сохраните настройки назначения.");
     }

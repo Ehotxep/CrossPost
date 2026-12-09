@@ -343,7 +343,7 @@
       <TextBlock Text="Площадка" Style="{StaticResource FieldLabelStyle}" />
       <ComboBox x:Name="HistoryPlatform" SelectedIndex="0" Width="136" AutomationProperties.Name="Площадка">
        <ComboBoxItem Content="Все площадки" /><ComboBoxItem Content="Telegram" Tag="telegram" />
-       <ComboBoxItem Content="Discord" Tag="discord" /><ComboBoxItem Content="Bluesky" Tag="bluesky" />
+       <ComboBoxItem Content="Discord" Tag="discord" /><ComboBoxItem Content="Bluesky" Tag="bluesky" /><ComboBoxItem Content="ВКонтакте" Tag="vk" />
       </ComboBox>
      </StackPanel>
      <StackPanel Margin="0,0,10,0">
@@ -694,7 +694,7 @@
         <Button Content="Новое назначение" Click="NewDestination" HorizontalAlignment="Left" />
         <TextBlock x:Name="DestinationEditorHeading" Text="Новое назначение" Style="{StaticResource SectionTitleStyle}" Margin="0,15,0,8" />
         <TextBlock Text="Название" /><TextBox x:Name="DestinationName" />
-        <ComboBox x:Name="DestinationPlatform" SelectionChanged="DestinationPlatformChanged"><ComboBoxItem Content="Telegram" /><ComboBoxItem Content="Discord" /></ComboBox>
+        <ComboBox x:Name="DestinationPlatform" SelectionChanged="DestinationPlatformChanged"><ComboBoxItem Content="Telegram" /><ComboBoxItem Content="Discord" /><ComboBoxItem Content="ВКонтакте" /></ComboBox>
         <StackPanel x:Name="DestinationTelegramPanel">
           <TextBlock Text="Канал или группа: @имя или -100…" /><TextBox x:Name="DestinationAddress" />
           <TextBlock Text="ID темы форума (необязательно)" />
@@ -704,7 +704,12 @@
           <CheckBox x:Name="DestinationPngDiscussion" Content="Отправлять PNG в обсуждение канала" ToolTip="Для обсуждений используйте бота, у которого CrossPost читает обновления Telegram. Webhook и другие получатели обновлений могут мешать отправке." />
           <Button Content="Проверить права бота" Click="CheckAdditionalTelegramDestination" HorizontalAlignment="Left" />
         </StackPanel>
-        <StackPanel x:Name="DestinationSecretPanel" Visibility="Collapsed"><TextBlock Text="Webhook Discord — секретная ссылка" /><PasswordBox x:Name="DestinationSecret" /></StackPanel>
+        <StackPanel x:Name="DestinationSecretPanel" Visibility="Collapsed"><TextBlock x:Name="DestinationSecretLabel" Text="Webhook Discord — секретная ссылка" /><PasswordBox x:Name="DestinationSecret" /></StackPanel>
+        <StackPanel x:Name="DestinationVkPanel" Visibility="Collapsed">
+          <TextBlock Text="Числовой ID сообщества ВКонтакте" />
+          <TextBox x:Name="DestinationVkGroup" />
+          <TextBlock Text="Для публикации нужен пользовательский токен администратора сообщества." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" />
+        </StackPanel>
         <TextBlock Text="Какие посты сюда отправлять" />
         <ComboBox x:Name="DestinationRating" SelectedIndex="0"><ComboBoxItem Content="Любой рейтинг" /><ComboBoxItem Content="Только SFW" /><ComboBoxItem Content="Только 18+" /></ComboBox>
         <CheckBox x:Name="DestinationEnabled" Content="Назначение включено" IsChecked="True" Margin="0,10,0,0" />
