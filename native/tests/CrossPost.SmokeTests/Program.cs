@@ -1100,6 +1100,46 @@ await Run("an unknown queued send remains unknown across restart without a retry
     }
     finally { Directory.Delete(folder, true); }
 });
+await Run("a stalled Telegram PNG request times out and stays unknown in the queue and journal after restart", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder);
+        await store.InitializeAsync();
+        var path = (await MakeImages(folder, 1))[0];
+        var now = DateTimeOffset.UtcNow;
+        var job = await new QueuePlanner(store).AddAsync(new("Stalled PNG", ImagePath: path),
+            new(false, "@saved_target"), "123", now);
+        var handler = new ScriptedHandler(async (request, ct) =>
+        {
+            Check(request.RequestUri?.AbsolutePath.EndsWith("/sendPhoto", StringComparison.Ordinal) == true,
+                "Expected a Telegram photo upload");
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            throw new InvalidOperationException("The stalled request should be cancelled by HttpClient");
+        });
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(500) };
+        var runner = new QueueRunner(store);
+        Task<IPublisher> Client(ScheduledPost _) => Task.FromResult<IPublisher>(new TelegramClient(http, token));
+        Check(await runner.RunNextAsync(now, Client, CancellationToken.None), "PNG job did not run");
+
+        var reopened = new Store(folder);
+        await reopened.InitializeAsync(recoverUnfinished: false);
+        await reopened.RecoverQueueAsync();
+        var queued = (await reopened.QueueAsync()).Single();
+        var publication = (await reopened.PublicationJournalAsync(problemsOnly: true)).Items.Single();
+        var events = await reopened.PublicationEventsAsync(job.Id);
+        Check(queued.Id == job.Id && queued.State == QueueState.Unknown &&
+            queued.Error?.Contains("не ответил за отведённое время", StringComparison.Ordinal) == true &&
+            publication.Id == job.Id && publication.Delivery.State == DeliveryState.Unknown &&
+            publication.Delivery.Error == queued.Error && events.Count == 2 &&
+            events[^1].Message == "Результат отправки неизвестен. Проверьте площадку.",
+            "Timeout diagnosis or unknown result lost on restart");
+        Check(!await new QueueRunner(reopened).RunNextAsync(DateTimeOffset.UtcNow, Client, CancellationToken.None) &&
+            handler.Calls == 1, "An uncertain PNG upload was automatically retried");
+    }
+    finally { Directory.Delete(folder, true); }
+});
 await Run("invalid queued media is refused before constructing a client", async () =>
 {
     var folder = TemporaryFolder();

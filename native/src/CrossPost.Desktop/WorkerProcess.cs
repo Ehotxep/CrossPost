@@ -285,10 +285,29 @@ internal static class WorkerProcess
             await Stop();
             if ((await store.QueueAsync()).Single(value => value.Id == pending.Id).State != QueueState.Pending)
                 throw new InvalidOperationException("Stopping worker lost a pending job");
+
+            var now = DateTimeOffset.UtcNow;
+            var interrupted = await new QueuePlanner(store).AddAsync(new("Interrupted demo album",
+                ImagePath: sent.Draft.ImagePath, AdditionalImagePaths: sent.Draft.AdditionalImagePaths),
+                new(), "demo", now);
+            // Leave the durable state a stopped process would leave after starting an album request.
+            if ((await store.ClaimDueAsync(now))?.Id != interrupted.Id)
+                throw new InvalidOperationException("Could not prepare the interrupted job");
+            await store.SavePublicationAsync(new Publication(interrupted.Id, now, interrupted.Draft, true, "demo",
+                new(DeliveryState.Sending, "demo"), interrupted.Draft.PlainText, QueueId: interrupted.Id));
+
             await store.ChangeQueueAsync(pending.Id, QueueState.Pending, DateTimeOffset.UtcNow);
             Start(); await WaitFor(pending.Id); await Stop();
+            var recovered = (await store.QueueAsync()).Single(value => value.Id == interrupted.Id);
+            var problem = (await store.PublicationJournalAsync(problemsOnly: true)).Items.Single(value => value.Id == interrupted.Id);
+            var steps = await store.PublicationEventsAsync(interrupted.Id);
+            if (recovered.State != QueueState.Unknown || new QueueRow(recovered).Status != "Проверьте канал" ||
+                problem.Delivery.State != DeliveryState.Unknown ||
+                steps.Count != 2 || steps[^1].Message != "Результат отправки неизвестен. Проверьте площадку." ||
+                (await store.RetriedQueueIdsAsync()).Contains(interrupted.Id))
+                throw new InvalidOperationException("Restart lost the interrupted album diagnosis or retried it");
             await File.WriteAllTextAsync(Path.Combine(App.DataFolder, "worker-smoke-ready.txt"),
-                "Scheduled album sent after window exit; user-only IPC; stop/restart preserved and completed pending job");
+                "Scheduled album sent after window exit; user-only IPC; restart completed pending work and kept interrupted delivery unknown");
             return 0;
         }
         catch (Exception error)

@@ -36,6 +36,8 @@ public sealed class TelegramClient(HttpClient http, string token, int? topicId =
             return root.GetProperty("result").Clone();
         }
         catch (ApiFailure) { throw; }
+        catch (OperationCanceledException error) when (!ct.IsCancellationRequested && error.InnerException is TimeoutException)
+        { throw new ApiFailure("Telegram не ответил за отведённое время. Результат запроса неизвестен. Проверьте канал перед повтором.", true); }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException or KeyNotFoundException or InvalidOperationException)
         { throw new ApiFailure("Ответ Telegram не подтверждён. Проверьте канал перед повтором.", true); }
     }
