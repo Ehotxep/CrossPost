@@ -263,7 +263,7 @@ public static class PythonProfile
                     && !f.Path[("uploads/" + uid + "/").Length..].Contains('/')).ToArray();
                 if (candidates.Length != 1) { warnings.Add("Исходное вложение отсутствует или неоднозначно: " + uid); continue; }
                 var relative = candidates[0].Path; var extension = Path.GetExtension(relative).ToLowerInvariant();
-                if (!Draft.IsEditorMedia(relative)) { warnings.Add("Формат сохранён в копии; редактор принимает JPEG, PNG, GIF и MP4."); continue; }
+                if (!Draft.IsEditorMedia(relative)) { warnings.Add("Формат сохранён в копии; редактор принимает JPEG, PNG, GIF, MP4 и WebM."); continue; }
                 if (!media.TryGetValue(uid, out var target))
                 {
                     target = Path.Combine(mediaFolder, uid + extension);

@@ -8,7 +8,7 @@ public partial class MainWindow
 {
     private void PlayVideoPreview(object sender, RoutedEventArgs e)
     {
-        if (ImageList.SelectedItem is not ImageRow row || !Draft.IsMp4(row.Path) || !File.Exists(row.Path)) return;
+        if (ImageList.SelectedItem is not ImageRow row || !Draft.IsVideo(row.Path) || !File.Exists(row.Path)) return;
         VideoPreview.Source = new Uri(Path.GetFullPath(row.Path));
         VideoPreview.Play();
     }
@@ -29,7 +29,7 @@ public partial class MainWindow
     {
         if (VideoPreview.Source is null) return;
         CloseVideoPreview();
-        StatusLabel.Text = "Windows не смог воспроизвести выбранный MP4.";
+        StatusLabel.Text = "Воспроизведение этого видео недоступно в Windows.";
     }
 
     private void CloseVideoPreview()
@@ -39,7 +39,7 @@ public partial class MainWindow
         VideoPreview.Source = null;
     }
 
-    private async Task<Draft> RunVideoPreviewSmokeAsync()
+    private async Task<(Draft Telegram, Draft Discord)> RunVideoPreviewSmokeAsync()
     {
         var before = CurrentDraft;
         await CommitImageDraftAsync(before, before with { ImagePath = null, AdditionalImagePaths = [], AltTexts = [], BooruImageTags = [] }, -1);
@@ -66,7 +66,26 @@ public partial class MainWindow
         var preview = PublicationPreview.Build(video, new());
         if (preview.Error is not null || !preview.Media.Contains("Видео MP4"))
             throw new InvalidOperationException("MP4 did not reach Telegram publication preview");
-        await CommitImageDraftAsync(video, before, 0);
-        return video;
+        var webm = Path.Combine(App.DataFolder, "discord-preview.webm");
+        // One generated black VP9 frame in a WebM container.
+        await File.WriteAllBytesAsync(webm, Convert.FromBase64String("""
+            GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAHoEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZU
+            rmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggHS7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+            AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxM
+            YXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAaQAAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIzyMeVS21z4OcgQAitZyDdW5k
+            iIEAhoVWX1ZQOYOBASPjg4QL68IA4JCwgRC6gRCagQJVsIRVuYEBElTDZ0B/c3OfY8CAZ8iZRaOHRU5DT0RFUkSHjExhdmY2MS43
+            LjEwM3Nz2mPAi2PFiM8jHlUttc+DZ8ilRaOHRU5DT0RFUkSHmExhdmM2MS4xOS4xMDEgbGlidnB4LXZwOWfIoUWjiERVUkFUSU9O
+            RIeTMDA6MDA6MDAuMjAwMDAwMDAwAB9DtnWl54EAo6CBAACAgkmDQgAA8AD2ADgkHBhKAAAwYAAAEL///UiMABxTu2uRu4+zgQC3
+            iveBAfGCAajwgQM=
+            """));
+        await ReplaceImageAtAsync(0, webm, CancellationToken.None);
+        var discordVideo = CurrentDraft;
+        if (discordVideo.Images.Single() != webm || VideoPreviewPanel.Visibility != Visibility.Visible || PreviewImage.Source is not null)
+            throw new InvalidOperationException("WebM did not reach the WPF video preview");
+        var discordPreview = PublicationPreview.Build(discordVideo, new(Platform: "discord"));
+        if (discordPreview.Error is not null || !discordPreview.Media.Contains("Видео WebM"))
+            throw new InvalidOperationException("WebM did not reach Discord publication preview");
+        await CommitImageDraftAsync(discordVideo, before, 0);
+        return (video, discordVideo);
     }
 }

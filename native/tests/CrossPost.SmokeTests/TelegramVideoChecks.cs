@@ -34,7 +34,7 @@ internal static class TelegramVideoChecks
                     var draft = new Draft(Text: loseResponse ? new string('x', 1025) : "Caption <test>", ImagePath: path, ContentLabel: "erotic");
                     var options = new AppOptions(false, "-10042", Spoiler: true, TelegramTopicId: 17);
                     Check(PublicationPreview.Build(draft, options) is { Error: null, ImageCount: 1 } preview &&
-                        preview.Media.Contains("Видео MP4") && PublicationPreview.Build(draft, new(Platform: "discord")).Error is not null,
+                        preview.Media.Contains("Видео MP4") && PublicationPreview.Build(draft, new(Platform: "bluesky")).Error is not null,
                         "MP4 preview accepted an unsupported destination or lost its format");
                     var store = new Store(Path.Combine(folder.FullName, loseResponse ? "lost" : "success"));
                     await store.InitializeAsync();
@@ -86,7 +86,7 @@ internal static class TelegramVideoChecks
                 Check(PublicationPreview.Build(invalid, new()).Error?.Contains("заголовка MP4") == true,
                     "A renamed file was accepted as MP4");
                 var mixed = new Draft(ImagePath: path, AdditionalImagePaths: ["second.png"]);
-                Check(PublicationPreview.Build(mixed, new()).Error?.Contains("один MP4") == true, "A mixed photo/video draft was accepted");
+                Check(PublicationPreview.Build(mixed, new()).Error?.Contains("один файл") == true, "A mixed photo/video draft was accepted");
             }
             finally { folder.Delete(true); }
         });

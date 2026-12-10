@@ -96,8 +96,10 @@ public sealed partial class DiscordClient(HttpClient http, DiscordEndpoint endpo
             form.Add(new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json"), "payload_json");
             for (var index = 0; index < draft.Images.Length; index++)
             {
-                var file = new StreamContent(File.OpenRead(draft.Images[index]));
-                file.Headers.ContentType = new MediaTypeHeaderValue(Path.GetExtension(draft.Images[index]).Equals(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg");
+                var path = draft.Images[index];
+                var mime = Draft.IsMp4(path) ? "video/mp4" : Draft.IsWebM(path) ? "video/webm" : Draft.ImageMimeType(path);
+                var file = new StreamContent(File.OpenRead(path));
+                file.Headers.ContentType = new MediaTypeHeaderValue(mime);
                 form.Add(file, $"files[{index}]", names[index]);
             }
             if (form.Headers.ContentLength is not { } length || length > PublishLimits.DiscordRequest)

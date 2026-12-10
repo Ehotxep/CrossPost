@@ -78,7 +78,7 @@ public partial class MainWindow
         try
         {
             var file = new FileInfo(path);
-            if (!file.Exists || Draft.IsMp4(path)) return null;
+            if (!file.Exists || Draft.IsVideo(path)) return null;
             if (_thumbnails.TryGetValue(path,out var cached) && cached.Modified==file.LastWriteTimeUtc && cached.Length==file.Length) return cached.Bitmap;
             var image = new BitmapImage(); image.BeginInit(); image.CacheOption=BitmapCacheOption.OnLoad;
             image.DecodePixelWidth=256; image.UriSource=new Uri(file.FullName); image.EndInit(); image.Freeze();

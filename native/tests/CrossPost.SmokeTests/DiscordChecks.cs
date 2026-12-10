@@ -13,6 +13,8 @@ internal static class DiscordChecks
     { id = "9007199254740993123", channel_id = channel, webhook_id = "123", attachments = Enumerable.Range(0, attachments).Select(index => new { id = "9007199254740994" + index }) }));
     private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
     private static string Folder() { var path = Path.Combine(Path.GetTempPath(), "crosspost-discord-" + Guid.NewGuid()); Directory.CreateDirectory(path); return path; }
+    private static readonly byte[] Mp4Header = Convert.FromHexString("000000146674797069736F6D000000006D703432");
+    private static readonly byte[] WebMHeader = Convert.FromHexString("1A45DFA39F4286810142F7810142F2810442F381084282847765626D4287810242858102");
     private static async Task<string[]> Images(string folder, int count)
     {
         var paths = Enumerable.Range(0, count).Select(index => Path.Combine(folder, "image" + index + ".png")).ToArray();
@@ -69,6 +71,84 @@ internal static class DiscordChecks
                 var sent = await new DiscordClient(http, Endpoint, "456", true).SendAsync("456", new(Text: text, ImagePath: images[0], AdditionalImagePaths: images[1..]), CancellationToken.None);
                 Check(sent is { State: DeliveryState.Sent, RemoteMessageId: "9007199254740993123" } && sent.AttachmentIds?.Length == 2, "Confirmation/IDs lost");
                 Check(sent.Link == "https://discord.com/channels/789/456/9007199254740993123", "Wrong message link");
+            }
+            finally { Directory.Delete(folder, true); }
+        });
+        await run("Discord queue preserves MP4 and WebM originals and never resends an unconfirmed video", async () =>
+        {
+            var folder = Folder();
+            try
+            {
+                var options = new AppOptions(false, "456", "discord", Spoiler: true);
+                var store = new Store(folder);
+                await store.InitializeAsync();
+                foreach (var (name, data, mime, confirmed) in new[]
+                {
+                    ("Original.MP4", Mp4Header, "video/mp4", true),
+                    ("Original.WebM", WebMHeader, "video/webm", false)
+                })
+                {
+                    var path = Path.Combine(folder, name);
+                    await File.WriteAllBytesAsync(path, data);
+                    var draft = new Draft(Text: "Video", ImagePath: path);
+                    var preview = PublicationPreview.Build(draft, options);
+                    Check(preview.Error is null && preview.Media.Contains(mime == "video/mp4" ? "MP4" : "WebM"), "Discord preview lost the video format");
+                    var now = DateTimeOffset.UtcNow;
+                    var job = await new QueuePlanner(store).AddAsync(draft, options, "123", now);
+                    File.Delete(path);
+                    var handler = new ScriptedHandler((_, _) => Task.FromResult(Info()), async (request, ct) =>
+                    {
+                        Check(request.Method == HttpMethod.Post && request.RequestUri?.Query == "?wait=true", "Video send did not request confirmation");
+                        var parts = ((MultipartFormDataContent)request.Content!).ToDictionary(part => part.Headers.ContentDisposition!.Name!.Trim('"'));
+                        var file = parts["files[0]"];
+                        using var payload = JsonDocument.Parse(await parts["payload_json"].ReadAsStringAsync(ct));
+                        var filename = "SPOILER_" + name;
+                        Check(payload.RootElement.GetProperty("attachments")[0].GetProperty("filename").GetString() == filename &&
+                            file.Headers.ContentDisposition?.FileName?.Trim('"') == filename && file.Headers.ContentType?.MediaType == mime &&
+                            (await file.ReadAsByteArrayAsync(ct)).SequenceEqual(data), "Discord upload lost the original video or spoiler filename");
+                        if (!confirmed) throw new TaskCanceledException();
+                        return Message(1);
+                    });
+                    using var http = new HttpClient(handler);
+                    Task<IPublisher> Client(ScheduledPost row) => Task.FromResult<IPublisher>(
+                        new DiscordClient(http, Endpoint, row.Options.Chat, row.Options.Spoiler));
+                    Check(await new QueueRunner(store).RunNextAsync(now, Client, CancellationToken.None), "Discord video did not run");
+                    var reopened = new Store(folder);
+                    await reopened.InitializeAsync();
+                    await reopened.RecoverQueueAsync();
+                    var saved = await reopened.PublicationAsync(job.Id);
+                    Check(confirmed ? saved?.Delivery is { State: DeliveryState.Sent, RemoteMessageId: "9007199254740993123", AttachmentIds.Length: 1 }
+                        : saved?.Delivery is { State: DeliveryState.Unknown, RemoteMessageId: null }, "Discord video result was lost after restart");
+                    Check(!await new QueueRunner(reopened).RunNextAsync(now, Client, CancellationToken.None) && handler.Calls == 2,
+                        "Discord video was resent without confirmation");
+                }
+            }
+            finally { Directory.Delete(folder, true); }
+        });
+        await run("Discord validates WebM header, destinations, video count and limit before queueing", async () =>
+        {
+            var folder = Folder();
+            try
+            {
+                var path = Path.Combine(folder, "clip.webm");
+                var draft = new Draft(ImagePath: path);
+                var options = new AppOptions(Platform: "discord");
+                await File.WriteAllBytesAsync(path, WebMHeader);
+                Check(PublicationPreview.Build(draft, new()).Error is not null &&
+                    PublicationPreview.Build(draft with { AdditionalImagePaths = ["photo.png"] }, options).Error?.Contains("один файл") == true,
+                    "Telegram accepted WebM or Discord accepted mixed video and photos");
+                using (var file = File.OpenWrite(path)) file.SetLength(PublishLimits.DiscordImage + 1);
+                Check(PublicationPreview.Build(draft, options).Error?.Contains("20 MiB") == true, "Discord video limit was not checked");
+
+                var wrongDocType = WebMHeader.ToArray();
+                "mkv!"u8.CopyTo(wrongDocType.AsSpan(24, 4));
+                var incompleteHeader = WebMHeader[..25];
+                foreach (var invalid in new[] { Mp4Header, wrongDocType, incompleteHeader })
+                {
+                    await File.WriteAllBytesAsync(path, invalid);
+                    Check(PublicationPreview.Build(draft, options).Error?.Contains("заголовка WebM") == true,
+                        "A mislabeled WebM file was accepted");
+                }
             }
             finally { Directory.Delete(folder, true); }
         });

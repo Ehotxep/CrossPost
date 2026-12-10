@@ -129,7 +129,7 @@ public partial class MainWindow : Window
         var restored = await _store.ReadDocumentAsync<Draft>("draft");
         if (restored is null || !restored.SameContent(CurrentDraft))
             throw new InvalidOperationException("WPF draft persistence failed");
-        var video = await RunVideoPreviewSmokeAsync();
+        var (telegramVideo, discordVideo) = await RunVideoPreviewSmokeAsync();
         var workflow = new Workflow(_store);
         var sent = await workflow.SendAsync(new DemoTelegram(), "demo", new(), CurrentDraft, CancellationToken.None);
         await LoadHistoryAsync(); HistoryList.SelectedItem = History.Single(row => row.Record.Id == sent.Id);
@@ -188,8 +188,10 @@ public partial class MainWindow : Window
         var due = DateTimeOffset.UtcNow.AddSeconds(20);
         var queued = await planner.AddAsync(CurrentDraft, new(), "demo", due);
         await _store.SaveDocumentAsync("worker-smoke-id", queued.Id);
-        var videoJob = await planner.AddAsync(video, new(), "demo", due);
-        await _store.SaveDocumentAsync("telegram-video-smoke-id", videoJob.Id);
+        var telegramVideoJob = await planner.AddAsync(telegramVideo, new(), "demo", due);
+        await _store.SaveDocumentAsync("telegram-video-smoke-id", telegramVideoJob.Id);
+        var discordVideoJob = await planner.AddAsync(discordVideo, new(Platform: "discord"), "demo", due);
+        await _store.SaveDocumentAsync("discord-video-smoke-id", discordVideoJob.Id);
         WorkerProcess.Start();
         for (var attempt = 0; attempt < 100 && !WorkerProcess.IsRunning; attempt++) await Task.Delay(100);
         if (!WorkerProcess.IsRunning) throw new InvalidOperationException("Background worker failed to start");
@@ -257,11 +259,12 @@ public partial class MainWindow : Window
             CountLabel.Foreground = overLimit ? System.Windows.Media.Brushes.Salmon : System.Windows.Media.Brushes.LightSlateGray;
             CountLabel.Text = $"{PublishLimits.Count(content, CurrentOptions.Platform)} / {PublishLimits.Text(CurrentOptions.Platform)} символов • {Draft.LanguageName(source.LanguageFor(CurrentOptions.Platform))}" + (overLimit ? " • Превышен лимит текста" : "") +
                 (CurrentOptions.Platform == "telegram" && _images.Count > 0 && draft.PlainText.Length > 1024
-                    ? $" • Текст уйдёт отдельным сообщением перед {(_images.Any(Draft.IsMp4) ? "видео" : "фото")}" : "");
+                    ? $" • Текст уйдёт отдельным сообщением перед {(_images.Any(Draft.IsVideo) ? "видео" : "фото")}" : "");
         }
         catch (InvalidOperationException error) { CountLabel.Foreground = System.Windows.Media.Brushes.Salmon; PreviewText.Text = "Текст для этой площадки ещё не готов."; CountLabel.Text = error.Message; }
         var gifs = _images.Count(Draft.IsGif);
-        ImageLabel.Text = _images.Any(Draft.IsMp4) ? "Видео MP4" : gifs > 0 ? $"Файлов: {_images.Count} · GIF: {gifs}" : _images.Count == 0 ? "Изображения не выбраны"
+        var video = _images.FirstOrDefault(Draft.IsVideo);
+        ImageLabel.Text = video is not null ? $"Видео {(Draft.IsMp4(video) ? "MP4" : "WebM")}" : gifs > 0 ? $"Файлов: {_images.Count} · GIF: {gifs}" : _images.Count == 0 ? "Изображения не выбраны"
             : $"{_images.Count} / {(CurrentOptions.Platform == "bluesky" ? 4 : 10)} • " + (CurrentOptions.Platform == "bluesky" ? "изображения Bluesky" : CurrentOptions.Platform == "discord" ? "вложения Discord" : _images.Count == 1 ? "одно фото" : "альбом, подпись под первым фото");
     }
     private void RefreshImages(int selection = 0)
@@ -294,7 +297,7 @@ public partial class MainWindow : Window
         MoveImageUpButton.IsEnabled = index > 0;
         MoveImageDownButton.IsEnabled = index >= 0 && index < _images.Count - 1;
         if (ImageList.SelectedItem is not ImageRow row || !File.Exists(row.Path)) return;
-        if (Draft.IsMp4(row.Path))
+        if (Draft.IsVideo(row.Path))
         {
             VideoPreviewPanel.Visibility = Visibility.Visible;
             return;
@@ -318,9 +321,11 @@ public partial class MainWindow : Window
     private void ValidateImages(Draft candidate, bool allowPreparation = false)
     {
         // The editor can open the file before the user selects its destination.
-        var platform = candidate.Images.Any(Draft.IsMp4) ? "telegram" : candidate.Images.Any(Draft.IsGif) ? "floofgens" : CurrentOptions.Platform;
+        var platform = candidate.Images.Any(Draft.IsWebM) ? "discord"
+            : candidate.Images.Any(Draft.IsMp4) ? "telegram"
+            : candidate.Images.Any(Draft.IsGif) ? "floofgens" : CurrentOptions.Platform;
         candidate.Validate(platform, allowPreparation);
-        foreach (var path in candidate.Images.Where(path => !Draft.IsMp4(path)))
+        foreach (var path in candidate.Images.Where(path => !Draft.IsVideo(path)))
         {
             using var stream = File.OpenRead(path);
             var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
@@ -331,7 +336,7 @@ public partial class MainWindow : Window
     private async void PickImage(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        var picker = new OpenFileDialog { Filter = "Медиа|*.jpg;*.jpeg;*.png;*.gif;*.mp4", Multiselect = true };
+        var picker = new OpenFileDialog { Filter = EditorMediaFilter, Multiselect = true };
         if (picker.ShowDialog(this) != true) return;
         await RunOperation(ct => AddImagePathsAsync(picker.FileNames, ct));
     }

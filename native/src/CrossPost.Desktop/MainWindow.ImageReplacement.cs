@@ -7,6 +7,7 @@ namespace CrossPost.Desktop;
 
 public partial class MainWindow
 {
+    private const string EditorMediaFilter = "Медиа|*.jpg;*.jpeg;*.png;*.gif;*.mp4;*.webm";
     private sealed record ImageReplacement(string OldPath, string NewPath, string OldAlt, string OldTags);
     private ImageReplacement? _lastImageReplacement;
 
@@ -15,7 +16,7 @@ public partial class MainWindow
         var index = ImageList.SelectedIndex;
         if (index < 0) return;
         CloseVideoPreview();
-        var picker = new OpenFileDialog { Title = "Заменить выбранное вложение", Filter = "Медиа|*.jpg;*.jpeg;*.png;*.gif;*.mp4" };
+        var picker = new OpenFileDialog { Title = "Заменить выбранное вложение", Filter = EditorMediaFilter };
         if (picker.ShowDialog(this) != true) return;
         MainContent.IsEnabled = false;
         await ReplaceImageAtAsync(index, picker.FileName, ct);
@@ -27,7 +28,7 @@ public partial class MainWindow
         var oldPath = draft.Images[index];
         if (StringComparer.OrdinalIgnoreCase.Equals(oldPath, path)) return;
         var updated = draft.ReplaceImage(index, path);
-        var media = updated.Images.Any(Draft.IsMp4)
+        var media = updated.Images.Any(Draft.IsVideo)
             ? new Draft(ImagePath: updated.ImagePath, AdditionalImagePaths: updated.AdditionalImagePaths)
             : new Draft(ImagePath: path);
         ValidateImages(media, allowPreparation: CurrentOptions.Platform == "bluesky");

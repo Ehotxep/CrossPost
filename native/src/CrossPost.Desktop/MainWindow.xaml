@@ -61,14 +61,14 @@
        <Border x:Name="MediaCard" Style="{StaticResource CardStyle}" AllowDrop="True" DragOver="ImageFilesDragOver" Drop="ImageFilesDrop">
         <StackPanel>
          <DockPanel Margin="0,0,0,14">
-          <TextBlock Text="JPEG / PNG / GIF / MP4" Style="{StaticResource MutedTextStyle}" FontSize="12" DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right" />
+          <TextBlock Text="JPEG / PNG / GIF / MP4 / WebM" Style="{StaticResource MutedTextStyle}" FontSize="12" DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right" />
           <TextBlock Text="Файлы" Style="{StaticResource SectionTitleStyle}" />
          </DockPanel>
          <Button x:Name="FileDropButton" Style="{StaticResource DropAreaStyle}" Click="PickImage">
           <StackPanel HorizontalAlignment="Center">
            <TextBlock Text="" FontSize="1" Visibility="Collapsed" />
            <TextBlock Text="Перетащите картинки сюда" FontWeight="SemiBold" HorizontalAlignment="Center" />
-           <TextBlock Text="До 10 изображений или один MP4." Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center" />
+           <TextBlock Text="До 10 изображений или одно видео." Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center" />
           </StackPanel>
          </Button>
          <ListBox x:Name="ImageList" MaxHeight="220" Background="Transparent" BorderThickness="0" SelectionChanged="ImageSelected" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled" AllowDrop="True"
