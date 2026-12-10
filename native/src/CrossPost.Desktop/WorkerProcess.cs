@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 14;
+    private const int ProtocolVersion = 15;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -109,7 +109,7 @@ internal static class WorkerProcess
         if (owner is null) return 0;
         using (owner)
         using (var stopping = new CancellationTokenSource())
-        using (var floofgensHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan })
+        using (var booruHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan })
         using (var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(90) })
         {
             var gate = new object();
@@ -144,13 +144,13 @@ internal static class WorkerProcess
                             {
                                 var profiles = await store.ReadDocumentAsync<DestinationProfile[]>("destinations") ?? [];
                                 DestinationRouting.RequireForJob(job, profiles);
-                                if (job.Options.Platform == "floofgens")
+                                if (BooruClient.Supports(job.Options.Platform))
                                 {
-                                    if (job.Options.Demo) return new DemoFloofgens();
+                                    if (job.Options.Demo) return new DemoBooru(job.Options.Platform);
                                     var key = SecretVault.LoadDestination(job.Options.DestinationId);
                                     if (string.IsNullOrWhiteSpace(key) || job.BotId != job.Options.Chat)
-                                        throw new QueuePausedException("Проверьте сохранённое подключение floofgens.net.");
-                                    return new FloofgensClient(floofgensHttp, job.Options.Chat, key, job.Options.FloofgensTags);
+                                        throw new QueuePausedException($"Проверьте сохранённое подключение {PublishLimits.Name(job.Options.Platform)}.");
+                                    return new BooruClient(booruHttp, job.Options.Platform, job.Options.Chat, key, job.Options.BooruTags);
                                 }
                                 if (job.Options.Platform == "deviantart")
                                 {
@@ -161,11 +161,11 @@ internal static class WorkerProcess
                                         var session = ReadDeviantArtSession(job.Options.DestinationId);
                                         if (session is null || session.UserId != job.BotId || session.UserId != job.Options.Chat)
                                             throw new InvalidOperationException("Подключение DeviantArt изменилось. Проверьте назначение.");
-                                        var client = new DeviantArtClient(http, session, job.Options.DeviantArtAiGenerated, job.Options.DeviantArtNoAi);
+                                        var client = new DeviantArtClient(http, session, job.Options.DeviantArtAiGenerated, job.Options.DeviantArtNoAi, job.Options.DeviantArtGalleryId);
                                         var renewed = await client.RefreshAsync(operation.Token);
                                         if (renewed == session) return client;
                                         SecretVault.Save(JsonSerializer.Serialize(renewed), "destination:" + job.Options.DestinationId);
-                                        return new DeviantArtClient(http, renewed, job.Options.DeviantArtAiGenerated, job.Options.DeviantArtNoAi);
+                                        return new DeviantArtClient(http, renewed, job.Options.DeviantArtAiGenerated, job.Options.DeviantArtNoAi, job.Options.DeviantArtGalleryId);
                                     }
                                     catch (InvalidOperationException error) { throw new QueuePausedException(error.Message); }
                                 }
@@ -313,9 +313,18 @@ internal static class WorkerProcess
             var floofgensId = await store.ReadDocumentAsync<Guid?>("floofgens-worker-smoke-id") ?? throw new InvalidOperationException("floofgens queue job missing");
             var floofgens = await WaitFor(floofgensId);
             if (floofgens.Platform != "floofgens" || floofgens.Delivery.Kind != "floofgens" ||
-                floofgens.Options?.FloofgensTags != "tag_one tag_two tag_three" || floofgens.Draft.Hashtags != "tag_four" ||
+                floofgens.Options?.BooruTags != "tag_one tag_two tag_three" || floofgens.Draft.Hashtags != "tag_four" ||
                 floofgens.Created.UtcDateTime < closed)
                 throw new InvalidOperationException("floofgens demo job did not preserve tags in the background worker");
+            foreach (var platform in new[] { "blep.art", "e621" })
+            {
+                var id = await store.ReadDocumentAsync<Guid?>(platform + "-worker-smoke-id")
+                    ?? throw new InvalidOperationException("Booru demo job missing");
+                var post = await WaitFor(id);
+                if (post.Platform != platform || post.Delivery.Kind != platform ||
+                    post.Options?.BooruTags != "first second third" || post.Created.UtcDateTime < closed)
+                    throw new InvalidOperationException("Booru job changed its platform or settings");
+            }
             var batch = await store.ReadDocumentAsync<Guid[]>("batch-worker-smoke-ids") ?? throw new InvalidOperationException("Linked batch missing");
             var expectedTexts = await store.ReadDocumentAsync<Dictionary<string,string>>("batch-worker-smoke-texts") ?? throw new InvalidOperationException("Expected text variants missing");
             foreach (var id in batch)

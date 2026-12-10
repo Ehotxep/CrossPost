@@ -34,7 +34,7 @@ public sealed class DeviantArtLogin
     public Uri AuthorizationUrl => new("https://www.deviantart.com/oauth2/authorize?" + string.Join("&", new KeyValuePair<string, string>[]
     {
         new("response_type", "code"), new("client_id", _clientId), new("redirect_uri", Redirect),
-        new("scope", "basic user stash publish"), new("state", _state),
+        new("scope", "basic user browse stash publish"), new("state", _state),
         new("code_challenge", Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(_verifier)))), new("code_challenge_method", "S256")
     }.Select(pair => pair.Key + "=" + Uri.EscapeDataString(pair.Value))));
 

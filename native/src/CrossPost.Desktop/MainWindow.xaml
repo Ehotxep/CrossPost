@@ -343,7 +343,7 @@
       <TextBlock Text="Площадка" Style="{StaticResource FieldLabelStyle}" />
       <ComboBox x:Name="HistoryPlatform" SelectedIndex="0" Width="136" AutomationProperties.Name="Площадка">
        <ComboBoxItem Content="Все площадки" /><ComboBoxItem Content="Telegram" Tag="telegram" />
-       <ComboBoxItem Content="Discord" Tag="discord" /><ComboBoxItem Content="Bluesky" Tag="bluesky" /><ComboBoxItem Content="ВКонтакте" Tag="vk" /><ComboBoxItem Content="DeviantArt" Tag="deviantart" /><ComboBoxItem Content="floofgens.net" Tag="floofgens" />
+       <ComboBoxItem Content="Discord" Tag="discord" /><ComboBoxItem Content="Bluesky" Tag="bluesky" /><ComboBoxItem Content="ВКонтакте" Tag="vk" /><ComboBoxItem Content="DeviantArt" Tag="deviantart" /><ComboBoxItem Content="floofgens.net" Tag="floofgens" /><ComboBoxItem Content="blep.art" Tag="blep.art" /><ComboBoxItem Content="e621" Tag="e621" />
       </ComboBox>
      </StackPanel>
      <StackPanel Margin="0,0,10,0">
@@ -699,7 +699,7 @@
         <Button Content="Новое назначение" Click="NewDestination" HorizontalAlignment="Left" />
         <TextBlock x:Name="DestinationEditorHeading" Text="Новое назначение" Style="{StaticResource SectionTitleStyle}" Margin="0,15,0,8" />
         <TextBlock Text="Название" /><TextBox x:Name="DestinationName" />
-        <ComboBox x:Name="DestinationPlatform" SelectionChanged="DestinationPlatformChanged"><ComboBoxItem Content="Telegram" /><ComboBoxItem Content="Discord" /><ComboBoxItem Content="ВКонтакте" /><ComboBoxItem Content="DeviantArt" /><ComboBoxItem Content="floofgens.net" /></ComboBox>
+        <ComboBox x:Name="DestinationPlatform" SelectionChanged="DestinationPlatformChanged"><ComboBoxItem Content="Telegram" /><ComboBoxItem Content="Discord" /><ComboBoxItem Content="ВКонтакте" /><ComboBoxItem Content="DeviantArt" /><ComboBoxItem Content="floofgens.net" /><ComboBoxItem Content="blep.art" /><ComboBoxItem Content="e621" /></ComboBox>
         <StackPanel x:Name="DestinationTelegramPanel">
           <TextBlock Text="Канал или группа: @имя или -100…" /><TextBox x:Name="DestinationAddress" />
           <TextBlock Text="ID темы форума (необязательно)" />
@@ -724,12 +724,16 @@
           <PasswordBox x:Name="DeviantArtCallbackAddress" />
           <CheckBox x:Name="DeviantArtAiGenerated" Content="Маркировать как созданное с помощью ИИ" IsChecked="True" />
           <CheckBox x:Name="DeviantArtNoAi" Content="Добавить метку NoAI" IsChecked="True" />
+          <TextBlock Text="Папка галереи DeviantArt" />
+          <ComboBox x:Name="DeviantArtGalleryPicker" DisplayMemberPath="Name" />
+          <Button Content="Обновить список папок" Click="LoadDeviantArtGalleries" HorizontalAlignment="Left" />
         </StackPanel>
-        <StackPanel x:Name="DestinationFloofgensPanel" Visibility="Collapsed">
-          <TextBlock Text="Имя аккаунта floofgens.net" />
-          <TextBox x:Name="DestinationFloofgensUser" />
+        <StackPanel x:Name="DestinationBooruPanel" Visibility="Collapsed">
+          <TextBlock Text="Имя аккаунта" />
+          <TextBox x:Name="DestinationBooruUser" />
+          <TextBlock x:Name="DestinationE621Rules" Text="Публикуйте только работы, разрешённые правилами e621. ИИ-арт на e621 запрещён." TextWrapping="Wrap" Visibility="Collapsed" />
           <TextBlock Text="Теги назначения через пробел (можно дополнить в черновике)" TextWrapping="Wrap" />
-          <TextBox x:Name="DestinationFloofgensTags" />
+          <TextBox x:Name="DestinationBooruTags" />
         </StackPanel>
         <TextBlock Text="Какие посты сюда отправлять" />
         <ComboBox x:Name="DestinationRating" SelectedIndex="0"><ComboBoxItem Content="Любой рейтинг" /><ComboBoxItem Content="Только SFW" /><ComboBoxItem Content="Только 18+" /></ComboBox>

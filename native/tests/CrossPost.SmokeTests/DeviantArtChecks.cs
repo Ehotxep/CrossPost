@@ -59,6 +59,23 @@ internal static class DeviantArtChecks
                 !renewed.ToString().Contains("fixture-secret"), "OAuth identity or rotated credentials were lost");
         });
 
+        await run("DeviantArt reads gallery folders across pages without publishing", async () =>
+        {
+            var handler = new ScriptedHandler(User, (request, _) =>
+            {
+                Check(request.Method == HttpMethod.Get && request.RequestUri?.AbsolutePath.EndsWith("/gallery/folders", StringComparison.Ordinal) == true &&
+                    request.RequestUri.Query.Contains("offset=0"), "Gallery request did not start with a read");
+                return Task.FromResult(Json($$"""{"results":[{"folderid":"{{FirstWork}}","name":"First"}],"has_more":true,"next_offset":50}"""));
+            }, (request, _) =>
+            {
+                Check(request.Method == HttpMethod.Get && request.RequestUri?.Query.Contains("offset=50") == true, "Gallery request did not advance");
+                return Task.FromResult(Json($$"""{"results":[{"folderid":"{{SecondWork}}","name":"Second"}],"has_more":false}"""));
+            });
+            using var http = new HttpClient(handler);
+            var folders = await new DeviantArtClient(http, Session).GalleriesAsync(CancellationToken.None);
+            Check(folders.Select(folder => folder.Id).SequenceEqual([FirstWork, SecondWork]) && handler.Calls == 3, "Gallery list was incomplete");
+        });
+
         await run("DeviantArt queue preserves each confirmed work and never repeats an uncertain publish", async () =>
         {
             var folder = Directory.CreateTempSubdirectory("crosspost-da-");
@@ -71,7 +88,7 @@ internal static class DeviantArtChecks
                     var store = new Store(Path.Combine(folder.FullName, loseSecond ? "lost" : "complete"));
                     await store.InitializeAsync();
                     var draft = new Draft("Title", "Body #art", files[0], [files[1]], ContentLabel: "erotic");
-                    var options = new AppOptions(false, UserId, "deviantart", DestinationId: "fixture", DeviantArtAiGenerated: false);
+                    var options = new AppOptions(false, UserId, "deviantart", DestinationId: "fixture", DeviantArtAiGenerated: false, DeviantArtGalleryId: SecondWork);
                     var now = DateTimeOffset.UtcNow;
                     var job = await new QueuePlanner(store).AddAsync(draft, options, UserId, now);
                     Task<HttpResponseMessage> Upload(HttpRequestMessage request, CancellationToken ct) =>
@@ -81,7 +98,7 @@ internal static class DeviantArtChecks
                         var fields = HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(ct));
                         Check(request.RequestUri?.AbsolutePath.EndsWith("/stash/publish", StringComparison.Ordinal) == true &&
                             fields["itemid"] == "1234" && fields["is_mature"] == "true" && fields["mature_level"] == "moderate" &&
-                            fields["is_ai_generated"] == "false" && fields["noai"] == "true" && fields["tags[]"] == "art", "Publish metadata was lost");
+                            fields["is_ai_generated"] == "false" && fields["noai"] == "true" && fields["tags[]"] == "art" && fields["galleryids[]"] == SecondWork, "Publish metadata was lost");
                         return Json($$"""{"deviationid":"{{FirstWork}}","url":"{{FirstLink}}"}""");
                     }, async (request, ct) =>
                     {
@@ -101,7 +118,7 @@ internal static class DeviantArtChecks
                     });
                     using var http = new HttpClient(handler);
                     Task<IPublisher> Client(ScheduledPost queued) => Task.FromResult<IPublisher>(
-                        new DeviantArtClient(http, Session, queued.Options.DeviantArtAiGenerated, queued.Options.DeviantArtNoAi));
+                        new DeviantArtClient(http, Session, queued.Options.DeviantArtAiGenerated, queued.Options.DeviantArtNoAi, queued.Options.DeviantArtGalleryId));
                     var runner = new QueueRunner(store);
                     Check(await runner.RunNextAsync(now, Client, CancellationToken.None) && handler.Calls == 5,
                         "Queue did not publish the series");

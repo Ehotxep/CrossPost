@@ -8,17 +8,31 @@ using System.Text.RegularExpressions;
 
 namespace CrossPost.Core;
 
-public sealed class FloofgensClient(HttpClient http, string username, string key, string configuredTags) : IPublisher
+public sealed class BooruClient(HttpClient http, string platform, string username, string key, string configuredTags) : IPublisher
 {
-    public const string Host = "floofgens.net";
-    private const string Site = "https://" + Host;
+    public static bool Supports(string? platform) => platform is "floofgens" or "blep.art" or "e621";
+
+    public static string HostFor(string platform) => platform switch
+    {
+        "floofgens" => "floofgens.net",
+        "blep.art" => "blep.art",
+        "e621" => "e621.net",
+        _ => throw new InvalidOperationException("Неизвестная площадка для загрузки.")
+    };
+
+    public static bool IsPostLink(Uri uri) => uri.Scheme == "https" && uri.Port == 443 && uri.UserInfo.Length == 0 &&
+        uri.Host is ("floofgens.net" or "blep.art" or "e621.net") && PositivePostId(uri.AbsolutePath) is not null;
+
+    private string Host => HostFor(platform);
+    private string Site => "https://" + Host;
+    private string Name => PublishLimits.Name(platform);
     public static readonly TimeSpan UploadTimeout = TimeSpan.FromMinutes(2);
 
     public static string NormalizeUsername(string value)
     {
         var name = value.Trim().ToLowerInvariant();
         if (!Regex.IsMatch(name, @"\A[a-z0-9_-]{1,64}\z"))
-            throw new InvalidOperationException("Укажите имя аккаунта floofgens.net без пробелов.");
+            throw new InvalidOperationException("Укажите имя аккаунта без пробелов.");
         return name;
     }
 
@@ -32,7 +46,7 @@ public sealed class FloofgensClient(HttpClient http, string username, string key
     {
         var name = NormalizeUsername(username);
         if (string.IsNullOrWhiteSpace(key) || key.Any(char.IsWhiteSpace))
-            throw new InvalidOperationException("Укажите API-ключ floofgens.net.");
+            throw new InvalidOperationException($"Укажите API-ключ {Name}.");
         var request = new HttpRequestMessage(method, Site + path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Basic", Convert.ToBase64String(Encoding.UTF8.GetBytes(name + ":" + key)));
         request.Headers.UserAgent.ParseAdd($"CrossPostNative/1.0 (by {name} on {Host})");
@@ -46,7 +60,7 @@ public sealed class FloofgensClient(HttpClient http, string username, string key
             using var request = Request(HttpMethod.Get, "/favorites.json?limit=1");
             using var response = await http.SendAsync(request, ct);
             if (!response.IsSuccessStatusCode)
-                throw new InvalidOperationException($"floofgens.net: проверка подключения вернула HTTP {(int)response.StatusCode}.");
+                throw new InvalidOperationException($"{Name}: проверка подключения вернула HTTP {(int)response.StatusCode}.");
             using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
             var root = document.RootElement;
             if (root.ValueKind != JsonValueKind.Array && Property(root, "posts").ValueKind != JsonValueKind.Array &&
@@ -56,18 +70,18 @@ public sealed class FloofgensClient(HttpClient http, string username, string key
         }
         catch (Exception error) when (error is HttpRequestException or IOException or JsonException ||
             error is OperationCanceledException && !ct.IsCancellationRequested)
-        { throw new InvalidOperationException("floofgens.net не подтвердил доступ к API."); }
+        { throw new InvalidOperationException($"{Name} не подтвердил доступ к API."); }
     }
 
     public async Task<Delivery> SendAsync(string chat, Draft draft, CancellationToken ct, Func<Delivery, Task>? checkpoint = null)
     {
-        draft = draft.ForPlatform("floofgens");
-        draft.Validate("floofgens");
-        if (chat != NormalizeUsername(username)) throw new InvalidOperationException("Аккаунт floofgens.net не совпадает с назначением.");
+        draft = draft.ForPlatform(platform);
+        draft.Validate(platform);
+        if (chat != NormalizeUsername(username)) throw new InvalidOperationException($"Аккаунт {Name} не совпадает с назначением.");
         var tags = Tags(configuredTags, draft.Hashtags);
-        if (tags.Length < 4) throw new InvalidOperationException("floofgens.net требует минимум четыре тега.");
+        if (tags.Length < 4) throw new InvalidOperationException($"{Name} требует минимум четыре тега.");
         var rating = draft.ContentLabel switch { "sfw" => "s", "erotic" => "q", "explicit" => "e", _ => throw new InvalidOperationException("Выберите рейтинг.") };
-        var pending = new Delivery(DeliveryState.Sending, chat, Kind: "floofgens");
+        var pending = new Delivery(DeliveryState.Sending, chat, Kind: platform);
         var posts = new List<PublishedItem>();
         var found = 0;
         var paths = draft.Images;
@@ -143,7 +157,7 @@ public sealed class FloofgensClient(HttpClient http, string username, string key
             using var response = await http.SendAsync(request, timeout.Token);
             var status = response.StatusCode;
             if (status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
-                return (null, false, false, $"floofgens.net отклонил загрузку (HTTP {(int)status}).");
+                return (null, false, false, $"{Name} отклонил загрузку (HTTP {(int)status}).");
             var validationFailure = status is HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge or
                 HttpStatusCode.UnsupportedMediaType or HttpStatusCode.UnprocessableEntity;
             var raw = await response.Content.ReadAsStringAsync(timeout.Token);
@@ -154,7 +168,7 @@ public sealed class FloofgensClient(HttpClient http, string username, string key
                 post = document.RootElement.Clone();
             }
             catch (JsonException) when (validationFailure)
-            { return (null, false, false, $"floofgens.net отклонил загрузку (HTTP {(int)status})."); }
+            { return (null, false, false, $"{Name} отклонил загрузку (HTTP {(int)status})."); }
             var id = Id(Property(post, "post_id"));
             if (response.IsSuccessStatusCode && Property(post, "success").ValueKind == JsonValueKind.True && id is not null)
                 return (id, false, false, "");
@@ -165,8 +179,8 @@ public sealed class FloofgensClient(HttpClient http, string username, string key
                 return (id, id is null, true, "Сайт сообщил о дубликате без подтверждённого ID поста.");
             }
             var rejected = validationFailure || response.IsSuccessStatusCode && Property(post, "success").ValueKind == JsonValueKind.False;
-            return (null, !rejected, false, rejected ? "floofgens.net отклонил загрузку. Проверьте формат и теги файла."
-                : $"floofgens.net не подтвердил загрузку (HTTP {(int)status}).");
+            return (null, !rejected, false, rejected ? $"{Name} отклонил загрузку. Проверьте формат и теги файла."
+                : $"{Name} не подтвердил загрузку (HTTP {(int)status}).");
         }
         catch (OperationCanceledException)
         { return (null, true, false, ct.IsCancellationRequested ? "Отмена во время отправки." : "Сервер не ответил за отведённое время."); }
@@ -204,28 +218,33 @@ public sealed class FloofgensClient(HttpClient http, string username, string key
         long.TryParse(value.ToString(), NumberStyles.None, CultureInfo.InvariantCulture, out var id) && id > 0
         ? id.ToString(CultureInfo.InvariantCulture) : null;
 
-    private static string? LocationId(JsonElement value)
+    private string? LocationId(JsonElement value)
     {
         if (value.ValueKind != JsonValueKind.String || !Uri.TryCreate(new Uri(Site), value.GetString(), out var uri) ||
             uri.Scheme != "https" || uri.Host != Host || uri.Port != 443 || uri.UserInfo.Length != 0)
             return null;
-        var match = Regex.Match(uri.AbsolutePath, @"\A/posts/([1-9][0-9]{0,18})/?\z");
+        return PositivePostId(uri.AbsolutePath);
+    }
+
+    private static string? PositivePostId(string path)
+    {
+        var match = Regex.Match(path, @"\A/posts/([1-9][0-9]{0,18})/?\z");
         return match.Success ? match.Groups[1].Value : null;
     }
 
     public Task<EditResult> EditAsync(Publication publication, string text, CancellationToken ct) =>
-        Task.FromResult(new EditResult(false, Error: "Редактирование записей floofgens.net пока недоступно."));
+        Task.FromResult(new EditResult(false, Error: "Редактирование записей этой площадки пока недоступно."));
 }
 
-public sealed class DemoFloofgens : IPublisher
+public sealed class DemoBooru(string platform) : IPublisher
 {
-    public Task<string> CheckAsync(CancellationToken ct) => Task.FromResult("ДЕМО floofgens.net");
+    public Task<string> CheckAsync(CancellationToken ct) => Task.FromResult("ДЕМО " + PublishLimits.Name(platform));
     public Task<Delivery> SendAsync(string chat, Draft draft, CancellationToken ct, Func<Delivery, Task>? checkpoint = null)
     {
         ct.ThrowIfCancellationRequested();
-        draft.Validate("floofgens");
-        return Task.FromResult(new Delivery(DeliveryState.Sent, chat, Kind: "floofgens", RemoteMessageId: Guid.NewGuid().ToString("N")));
+        draft.Validate(platform);
+        return Task.FromResult(new Delivery(DeliveryState.Sent, chat, Kind: platform, RemoteMessageId: Guid.NewGuid().ToString("N")));
     }
     public Task<EditResult> EditAsync(Publication publication, string text, CancellationToken ct) =>
-        Task.FromResult(new EditResult(false, Error: "Редактирование записей floofgens.net пока недоступно."));
+        Task.FromResult(new EditResult(false, Error: "Редактирование записей этой площадки пока недоступно."));
 }

@@ -16,8 +16,32 @@ public partial class MainWindow
         DeviantArtClientId.Text = session?.ClientId ?? "";
         DeviantArtAiGenerated.IsChecked = profile?.Options.DeviantArtAiGenerated ?? true;
         DeviantArtNoAi.IsChecked = profile?.Options.DeviantArtNoAi ?? true;
+        var saved = profile?.Options.DeviantArtGalleryId;
+        var folders = string.IsNullOrEmpty(saved) ? Array.Empty<DeviantArtGallery>() : [new(saved, saved)];
+        SetDeviantArtGalleries(folders, saved ?? "");
         if (profile is not null) DestinationSecret.Password = session?.ClientSecret ?? "";
     }
+
+    private void SetDeviantArtGalleries(DeviantArtGallery[] folders, string selected)
+    {
+        DeviantArtGallery[] choices = [new("", "Основная галерея"), .. folders];
+        DeviantArtGalleryPicker.ItemsSource = choices;
+        DeviantArtGalleryPicker.SelectedItem = choices.FirstOrDefault(folder => folder.Id == selected) ?? choices[0];
+    }
+
+    private async void LoadDeviantArtGalleries(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (DestinationDemo.IsChecked != false || _editingDestination is not { } id)
+            throw new InvalidOperationException("Сохраните подключённое назначение DeviantArt, затем обновите список папок.");
+        using var credentialLock = SecretVault.LockDestination(id);
+        var saved = WorkerProcess.ReadDeviantArtSession(id) ?? throw new InvalidOperationException("Подключите аккаунт DeviantArt.");
+        var renewed = await new DeviantArtClient(_http, saved).RefreshAsync(ct);
+        if (renewed != saved)
+            SecretVault.Save(System.Text.Json.JsonSerializer.Serialize(renewed), "destination:" + id);
+        var folders = await new DeviantArtClient(_http, renewed).GalleriesAsync(ct);
+        SetDeviantArtGalleries(folders, (DeviantArtGalleryPicker.SelectedItem as DeviantArtGallery)?.Id ?? "");
+        StatusLabel.Text = $"Папок DeviantArt: {folders.Length}. Выберите папку и сохраните назначение.";
+    });
 
     private async void StartDeviantArtLogin(object sender, RoutedEventArgs e) => await Guard(() =>
     {

@@ -43,7 +43,7 @@ public sealed partial record Draft
         return this with
         {
             Title = title.Trim(), Text = body.Trim(), EnglishTitle = "", EnglishText = "",
-            PlatformTexts = null, Language = "ru", Signatures = null, Hashtags = platform == "floofgens" ? Hashtags : null, HashtagSettings = null
+            PlatformTexts = null, Language = "ru", Signatures = null, Hashtags = BooruClient.Supports(platform) ? Hashtags : null, HashtagSettings = null
         };
     }
     private bool SameTextVariants(Draft other) => IncludeSignature == other.IncludeSignature && Hashtags == other.Hashtags && EnglishTitle == other.EnglishTitle && EnglishText == other.EnglishText && Language == other.Language

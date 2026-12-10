@@ -17,9 +17,9 @@ internal static class FloofgensChecks
         if (!value) throw new InvalidOperationException(message);
     }
 
-    private static void CheckRequest(HttpRequestMessage request, HttpMethod method, string path)
+    private static void CheckRequest(HttpRequestMessage request, HttpMethod method, string path, string host = "floofgens.net")
     {
-        Check(request.RequestUri is { Host: "floofgens.net", Scheme: "https" } uri && uri.AbsolutePath == path &&
+        Check(request.RequestUri is { Scheme: "https" } uri && uri.Host == host && uri.AbsolutePath == path &&
             request.Method == method && request.Headers.Authorization is { Scheme: "Basic", Parameter: { } credential } &&
             credential == Convert.ToBase64String(Encoding.UTF8.GetBytes(Username + ":" + Key)) &&
             request.Headers.UserAgent.ToString().StartsWith("CrossPostNative/", StringComparison.Ordinal),
@@ -28,7 +28,8 @@ internal static class FloofgensChecks
 
     public static async Task RunAsync(Func<string, Func<Task>, Task> run)
     {
-        await run("floofgens freezes original bytes and tags, confirms one timed-out upload by MD5 and links the next post", async () =>
+        foreach (var (platform, host) in new[] { ("floofgens", "floofgens.net"), ("blep.art", "blep.art"), ("e621", "e621.net") })
+        await run($"{platform} freezes original bytes and tags, confirms one timed-out upload by MD5 and links the next post", async () =>
         {
             var folder = Directory.CreateTempSubdirectory("crosspost-floofgens-");
             try
@@ -41,14 +42,14 @@ internal static class FloofgensChecks
                 var digest = Convert.ToHexString(MD5.HashData(Encoding.UTF8.GetBytes(image))).ToLowerInvariant();
                 var store = new Store(Path.Combine(folder.FullName, "data"));
                 await store.InitializeAsync();
-                var options = new AppOptions(false, Username, "floofgens", DestinationId: "fixture", FloofgensTags: ConfiguredTags);
+                var options = new AppOptions(false, Username, platform, DestinationId: "fixture", BooruTags: ConfiguredTags);
                 var draft = new Draft("Title", "Description", first, [second], ContentLabel: "erotic", Hashtags: "#green_eyes rating:e blue_hair");
                 var now = DateTimeOffset.UtcNow;
                 var job = await new QueuePlanner(store).AddAsync(draft, options, Username, now);
                 await File.WriteAllTextAsync(first, "changed");
                 var handler = new ScriptedHandler(async (request, ct) =>
                 {
-                    CheckRequest(request, HttpMethod.Post, "/uploads.json");
+                    CheckRequest(request, HttpMethod.Post, "/uploads.json", host);
                     var fields = ((MultipartFormDataContent)request.Content!).ToDictionary(part => part.Headers.ContentDisposition!.Name!.Trim('"'));
                     Check(await fields["upload[tag_string]"].ReadAsStringAsync(ct) == "female blue_hair artist_(name) green_eyes" &&
                         await fields["upload[rating]"].ReadAsStringAsync(ct) == "q" &&
@@ -59,7 +60,7 @@ internal static class FloofgensChecks
                     throw new TaskCanceledException("simulated timeout");
                 }, (request, _) =>
                 {
-                    CheckRequest(request, HttpMethod.Get, "/posts.json");
+                    CheckRequest(request, HttpMethod.Get, "/posts.json", host);
                     Check(Uri.UnescapeDataString(request.RequestUri!.Query) == "?tags=md5:" + digest + "&limit=2",
                         "Floofgens searched for a different file");
                     return Task.FromResult(Json($$$"""
@@ -68,17 +69,18 @@ internal static class FloofgensChecks
                         """));
                 }, async (request, ct) =>
                 {
-                    CheckRequest(request, HttpMethod.Post, "/uploads.json");
+                    CheckRequest(request, HttpMethod.Post, "/uploads.json", host);
                     var pending = await store.PublicationAsync(job.Id);
                     var multipart = (MultipartFormDataContent)request.Content!;
                     var parent = multipart.Single(part => part.Headers.ContentDisposition!.Name!.Trim('"') == "upload[parent_id]");
-                    Check(pending?.Delivery is { State: DeliveryState.Sending, PublishedItems.Length: 1, Link: "https://floofgens.net/posts/123" } &&
+                    Check(pending?.Delivery is { State: DeliveryState.Sending, PublishedItems.Length: 1 } &&
+                        pending.Delivery.Link == $"https://{host}/posts/123" &&
                         await parent.ReadAsStringAsync(ct) == "123", "Floofgens did not checkpoint and use the recovered parent");
                     return Json("""{"success":true,"post_id":124}""");
                 });
                 using var http = new HttpClient(handler);
                 var runner = new QueueRunner(store);
-                Task<IPublisher> Client(ScheduledPost row) => Task.FromResult<IPublisher>(new FloofgensClient(http, row.Options.Chat, Key, row.Options.FloofgensTags));
+                Task<IPublisher> Client(ScheduledPost row) => Task.FromResult<IPublisher>(new BooruClient(http, row.Options.Platform, row.Options.Chat, Key, row.Options.BooruTags));
                 Check(await runner.RunNextAsync(now, Client, CancellationToken.None), "Floofgens job did not run");
                 var sent = await store.PublicationAsync(job.Id);
                 Check(sent?.Delivery is { State: DeliveryState.Sent, PublishedItems: { Length: 2 } items } && handler.Calls == 3 &&
@@ -100,13 +102,13 @@ internal static class FloofgensChecks
                 var store = new Store(Path.Combine(folder.FullName, "data"));
                 await store.InitializeAsync();
                 var now = DateTimeOffset.UtcNow;
-                var options = new AppOptions(false, Username, "floofgens", DestinationId: "fixture", FloofgensTags: ConfiguredTags + " green_eyes");
+                var options = new AppOptions(false, Username, "floofgens", DestinationId: "fixture", BooruTags: ConfiguredTags + " green_eyes");
                 var job = await new QueuePlanner(store).AddAsync(new("Post", ImagePath: path), options, Username, now);
                 var handler = new ScriptedHandler((_, _) => throw new HttpRequestException(Key), (_, _) => Task.FromResult(Json($$$"""
                     {"posts":[{"id":9,"file":{"md5":"{{{digest}}}"},"flags":{"deleted":true}},{"id":8,"file":{"md5":"wrong"},"flags":{"deleted":false}}]}
                     """)));
                 using var http = new HttpClient(handler);
-                Task<IPublisher> Client(ScheduledPost row) => Task.FromResult<IPublisher>(new FloofgensClient(http, Username, Key, row.Options.FloofgensTags));
+                Task<IPublisher> Client(ScheduledPost row) => Task.FromResult<IPublisher>(new BooruClient(http, "floofgens", Username, Key, row.Options.BooruTags));
                 await new QueueRunner(store).RunNextAsync(now, Client, CancellationToken.None);
                 var reopened = new Store(store.Folder);
                 await reopened.InitializeAsync();

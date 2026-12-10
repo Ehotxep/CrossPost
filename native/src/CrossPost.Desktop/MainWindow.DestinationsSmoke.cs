@@ -35,21 +35,31 @@ public partial class MainWindow
         if (SecretVault.LoadDestination(deviantArt.Id).Length != 0 || deviantArt.Options.DeviantArtAiGenerated)
             throw new InvalidOperationException("DeviantArt did not preserve demo mode or its AI setting");
         ResetDestinationEditor(); DestinationPlatform.SelectedIndex = 4; DestinationName.Text = "floofgens demo";
-        DestinationFloofgensUser.Text = "Example_Artist"; DestinationFloofgensTags.Text = "tag_one tag_two tag_three";
+        DestinationBooruUser.Text = "Example_Artist"; DestinationBooruTags.Text = "tag_one tag_two tag_three";
         const string floofgensKey = "floofgens-fixture-key";
         DestinationSecret.Password = floofgensKey;
         await SaveDestinationAsync(CancellationToken.None);
         var floofgens = _destinations.Single(p => p.Options.Platform == "floofgens");
         if (floofgens.Options.Chat != "example_artist" || SecretVault.LoadDestination(floofgens.Id) != floofgensKey)
             throw new InvalidOperationException("floofgens destination did not save credentials separately");
+        foreach (var (index, platform) in new[] { (5, "blep.art"), (6, "e621") })
+        {
+            ResetDestinationEditor(); DestinationPlatform.SelectedIndex = index; DestinationName.Text = platform + " demo";
+            DestinationBooruUser.Text = "Example_Artist"; DestinationBooruTags.Text = "first second third";
+            DestinationSecret.Password = platform + "-fixture-key";
+            await SaveDestinationAsync(CancellationToken.None);
+            var profile = _destinations.Single(p => p.Options.Platform == platform);
+            if (SecretVault.LoadDestination(profile.Id) != platform + "-fixture-key")
+                throw new InvalidOperationException("Booru destination key was stored under the wrong site");
+        }
         // Re-read settings to verify they survive a fresh window; secrets never go into documents.
         await InitializeDestinationsAsync();
-        if (_destinations.Length != 6 || ExtraDestinations.Items.Count != 6) throw new InvalidOperationException("Saved destinations lost");
+        if (_destinations.Length != 8 || ExtraDestinations.Items.Count != 8) throw new InvalidOperationException("Saved destinations lost");
         DestinationSettingsList.SelectedItem = _destinations.Single(p => p.Options.Chat == "-100222");
         if (DestinationTopic.Text != "77" || DestinationPngOriginals.IsChecked != true) throw new InvalidOperationException("Saved topic is missing from the destination editor");
         var json = System.Text.Json.JsonSerializer.Serialize(_destinations);
         if (json.Contains("abcdefghijklmnopqrstuvwxyz") || json.Contains(vkToken) || json.Contains(floofgensKey)) throw new InvalidOperationException("Webhook secret present in settings JSON");
-        foreach (var profile in _destinations.Where(p => p.Id != floofgens.Id)) _extraSelected.Add(profile.Id);
+        foreach (var profile in _destinations.Where(p => !BooruClient.Supports(p.Options.Platform))) _extraSelected.Add(profile.Id);
         TargetTelegram.IsChecked = TargetDiscord.IsChecked = TargetBluesky.IsChecked = false;
         BlueskyRating.SelectedIndex = 2; RefreshDestinations();
         var targets = SelectedTargets();
@@ -72,6 +82,11 @@ public partial class MainWindow
             throw new InvalidOperationException("floofgens preview rejected the combined draft and destination tags");
         var floofgensJob = await new QueuePlanner(_store).AddAsync(floofgensDraft, floofgensTarget.Options, floofgensTarget.CredentialId, DateTimeOffset.UtcNow.AddSeconds(20));
         await _store.SaveDocumentAsync("floofgens-worker-smoke-id", floofgensJob.Id);
+        foreach (var profile in _destinations.Where(p => p.Options.Platform is "blep.art" or "e621"))
+        {
+            var job = await new QueuePlanner(_store).AddAsync(floofgensDraft, profile.Options, "demo", DateTimeOffset.UtcNow.AddSeconds(20));
+            await _store.SaveDocumentAsync(profile.Options.Platform + "-worker-smoke-id", job.Id);
+        }
         var originalProfiles = _destinations;
         _destinations = _destinations.Select(p => p.Id == discord.Id ? p with { Options = p.Options with { Demo = false } } : p).ToArray();
         RenderTargetSummary();

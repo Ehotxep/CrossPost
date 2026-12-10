@@ -5,7 +5,9 @@ using System.Text.RegularExpressions;
 
 namespace CrossPost.Core;
 
-public sealed class DeviantArtClient(HttpClient http, DeviantArtSession session, bool aiGenerated = true, bool noAi = true) : IPublisher
+public sealed record DeviantArtGallery(string Id, string Name);
+
+public sealed class DeviantArtClient(HttpClient http, DeviantArtSession session, bool aiGenerated = true, bool noAi = true, string galleryId = "") : IPublisher
 {
     public Task<DeviantArtSession> RefreshAsync(CancellationToken ct) =>
         DeviantArtApi.RefreshAsync(http, session, ct);
@@ -16,6 +18,31 @@ public sealed class DeviantArtClient(HttpClient http, DeviantArtSession session,
         if (id != session.UserId)
             throw new InvalidOperationException("Вход DeviantArt принадлежит другому аккаунту.");
         return name;
+    }
+
+    public async Task<DeviantArtGallery[]> GalleriesAsync(CancellationToken ct)
+    {
+        await CheckAsync(ct);
+        var folders = new Dictionary<string, DeviantArtGallery>(StringComparer.Ordinal);
+        var offset = 0;
+        while (true)
+        {
+            var root = await DeviantArtApi.RequestAsync(http, HttpMethod.Get,
+                DeviantArtApi.Api + "gallery/folders?limit=50&offset=" + offset.ToString(CultureInfo.InvariantCulture),
+                null, session.AccessToken, "чтение папок галереи", false, ct);
+            if (!root.TryGetProperty("results", out var results) || results.ValueKind != JsonValueKind.Array)
+                throw new InvalidOperationException("DeviantArt вернул неполный список папок.");
+            foreach (var item in results.EnumerateArray())
+                if (Guid.TryParse(DeviantArtApi.String(item, "folderid"), out var id) &&
+                    DeviantArtApi.String(item, "name") is { Length: > 0 } name)
+                    folders.TryAdd(id.ToString("D"), new(id.ToString("D"), name));
+            if (!root.TryGetProperty("has_more", out var more) || more.ValueKind != JsonValueKind.True) break;
+            if (!root.TryGetProperty("next_offset", out var next) || next.ValueKind != JsonValueKind.Number ||
+                !next.TryGetInt32(out var position) || position <= offset)
+                throw new InvalidOperationException("DeviantArt вернул неверную страницу списка папок.");
+            offset = position;
+        }
+        return folders.Values.ToArray();
     }
 
     public async Task<Delivery> SendAsync(string chat, Draft draft, CancellationToken ct, Func<Delivery, Task>? checkpoint = null)
@@ -107,6 +134,7 @@ public sealed class DeviantArtClient(HttpClient http, DeviantArtSession session,
             new("allow_comments", "true"), new("allow_free_download", "false"), new("feature", "true"),
             new("is_ai_generated", Flag(aiGenerated)), new("noai", Flag(noAi))
         };
+        if (galleryId.Length > 0) fields.Add(new("galleryids[]", galleryId));
         if (mature)
         {
             fields.Add(new("mature_level", "moderate"));

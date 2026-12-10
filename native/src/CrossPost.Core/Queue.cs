@@ -25,8 +25,8 @@ public record PublishTarget(AppOptions Options, string CredentialId)
 {
     public void ValidateConnection()
     {
-        if (Options.Platform == "floofgens" && (Options.DestinationId.Length == 0 || FloofgensClient.NormalizeUsername(Options.Chat) != Options.Chat))
-            throw new InvalidOperationException("Сохраните назначение floofgens.net с именем аккаунта.");
+        if (BooruClient.Supports(Options.Platform) && (Options.DestinationId.Length == 0 || BooruClient.NormalizeUsername(Options.Chat) != Options.Chat))
+            throw new InvalidOperationException($"Сохраните назначение {PublishLimits.Name(Options.Platform)} с именем аккаунта.");
         if (Options.Platform == "vk" && (Options.DestinationId.Length == 0 || VkClient.NormalizeGroup(Options.Chat) != Options.Chat))
             throw new InvalidOperationException("Сохраните назначение ВКонтакте с числовым ID сообщества.");
         if (Options.Platform == "deviantart" && (Options.DestinationId.Length == 0 ||
@@ -66,7 +66,7 @@ public sealed class QueuePlanner(Store store)
                 for (var index = 0; index < draft.Images.Length; index++)
                 {
                     var path = draft.Images[index];
-                    var preserveName = target.Options.Platform == "floofgens" ||
+                    var preserveName = BooruClient.Supports(target.Options.Platform) ||
                         target.Options is { Platform: "telegram", SendTelegramPngOriginals: true } && Draft.IsPng(path);
                     var copy = preserveName
                         ? Path.Combine(folder, index.ToString(System.Globalization.CultureInfo.InvariantCulture), Path.GetFileName(path))

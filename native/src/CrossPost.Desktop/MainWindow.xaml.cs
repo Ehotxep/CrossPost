@@ -427,7 +427,7 @@ public partial class MainWindow : Window
     {
         _selected = (HistoryList.SelectedItem as HistoryRow)?.Record;
         EditInput.Text = _selected?.EditText ?? "";
-        EditInput.IsReadOnly = _selected?.Platform is "bluesky" or "vk" or "deviantart" or "floofgens" || _selected?.Delivery.Kind == "telegram-forward";
+        EditInput.IsReadOnly = _selected?.Platform is "bluesky" or "vk" or "deviantart" || BooruClient.Supports(_selected?.Platform) || _selected?.Delivery.Kind == "telegram-forward";
         UpdateTelegramForwardTargets();
         PublishedWorkLinks.ItemsSource = _selected?.Delivery.PublishedItems;
         PublishedWorkLinks.SelectedIndex = 0;
@@ -446,7 +446,7 @@ public partial class MainWindow : Window
             _ => ""
         };
         HistoryDetails.Text = _selected is null ? "Выберите запись." :
-            $"{new HistoryRow(_selected).Mode} • {_selected.Delivery.ChatId} • {new HistoryRow(_selected).Status}\nИзображений: {(_selected.Platform is "deviantart" or "floofgens" ? _selected.Delivery.PublishedItems?.Length ?? 0 : _selected.Platform is "discord" or "bluesky" ? _selected.Delivery.AttachmentIds?.Length ?? 0 : _selected.Delivery.AllMediaMessageIds.Length)} • ID сообщения: {_selected.Delivery.RemoteMessageId ?? _selected.Delivery.EditMessageId?.ToString()}\n{_selected.Delivery.Error}\n{_selected.EditState}\nЯзык: {Draft.LanguageName(_selected.Options?.TextLanguage ?? "ru")}" + originalsSummary + (_selected.Platform == "bluesky" ? "\nBluesky не поддерживает редактирование опубликованного поста." : "");
+            $"{new HistoryRow(_selected).Mode} • {_selected.Delivery.ChatId} • {new HistoryRow(_selected).Status}\nИзображений: {((_selected.Platform == "deviantart" || BooruClient.Supports(_selected.Platform)) ? _selected.Delivery.PublishedItems?.Length ?? 0 : _selected.Platform is "discord" or "bluesky" ? _selected.Delivery.AttachmentIds?.Length ?? 0 : _selected.Delivery.AllMediaMessageIds.Length)} • ID сообщения: {_selected.Delivery.RemoteMessageId ?? _selected.Delivery.EditMessageId?.ToString()}\n{_selected.Delivery.Error}\n{_selected.EditState}\nЯзык: {Draft.LanguageName(_selected.Options?.TextLanguage ?? "ru")}" + originalsSummary + (_selected.Platform == "bluesky" ? "\nBluesky не поддерживает редактирование опубликованного поста." : "");
     }
     private async void EditPost(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
@@ -514,7 +514,7 @@ public partial class MainWindow : Window
     private void OpenPost(object sender, RoutedEventArgs e)
     {
         var link = (PublishedWorkLinks.SelectedItem as PublishedItem)?.Link ?? _selected?.Delivery.Link;
-        if (link is not null && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme == "https" && (uri.Host == "t.me" || uri.Host == "discord.com" || uri.Host == "bsky.app" || uri.Host == "vk.com" || uri.Host == FloofgensClient.Host || DeviantArtClient.IsWorkLink(uri)))
+        if (link is not null && Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme == "https" && (uri.Host == "t.me" || uri.Host == "discord.com" || uri.Host == "bsky.app" || uri.Host == "vk.com" || BooruClient.IsPostLink(uri) || DeviantArtClient.IsWorkLink(uri)))
             Process.Start(new ProcessStartInfo(link) { UseShellExecute = true });
     }
     private void OpenData(object sender, RoutedEventArgs e) => Process.Start(new ProcessStartInfo(App.DataFolder) { UseShellExecute = true });

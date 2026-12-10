@@ -5,7 +5,7 @@ namespace CrossPost.Core;
 
 public sealed partial class Store
 {
-    public const int SchemaVersion = 13;
+    public const int SchemaVersion = 14;
     internal Task<SqliteConnection> OpenForImportAsync() => OpenAsync();
     public async Task<string> BackupAsync(string reason)
     {
@@ -139,7 +139,7 @@ public sealed partial class Store
         }
         if (publication.Delivery.PublishedItems is { } items)
             ids = ids.Concat(items.SelectMany(item => new[] { item.Id, "url:" + item.Link })).Distinct().ToArray();
-        if (publication.Platform == "floofgens") target = FloofgensClient.Host;
+        if (BooruClient.Supports(publication.Platform)) target = BooruClient.HostFor(publication.Platform);
         if (publication.Platform == "vk")
         {
             target = "-" + target;
