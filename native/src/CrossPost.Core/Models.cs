@@ -12,6 +12,20 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
     public string[] Images => (ImagePath is null ? Array.Empty<string>() : new[] { ImagePath })
         .Concat(AdditionalImagePaths ?? []).ToArray();
     internal static bool IsPng(string path) => Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase);
+    public static bool IsGif(string path) => Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsEditorImage(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".gif";
+
+    internal static string ImageMimeType(string path) => IsGif(path) ? "image/gif" : IsPng(path) ? "image/png" : "image/jpeg";
+
+    private static void ValidateGif(string path)
+    {
+        using var stream = File.OpenRead(path);
+        Span<byte> signature = stackalloc byte[6];
+        if (stream.ReadAtLeast(signature, signature.Length, false) != signature.Length ||
+            !(signature.SequenceEqual("GIF87a"u8) || signature.SequenceEqual("GIF89a"u8)))
+            throw new InvalidOperationException("Файл с расширением GIF не содержит заголовок GIF.");
+    }
     public bool SameContent(Draft other) => Title == other.Title && Text == other.Text
         && Images.SequenceEqual(other.Images, StringComparer.OrdinalIgnoreCase) && Enumerable.Range(0, Images.Length).All(index => AltFor(index) == other.AltFor(index)) && Enumerable.Range(0, Images.Length).All(index => BooruTagsFor(index) == other.BooruTagsFor(index))
         && ContentLabel == other.ContentLabel && SameTextVariants(other);
@@ -47,8 +61,14 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
         foreach (var path in Images)
         {
             if (!File.Exists(path)) throw new InvalidOperationException("Выбранное изображение не найдено.");
-            if (!new[] { ".jpg", ".jpeg", ".png" }.Contains(Path.GetExtension(path).ToLowerInvariant()))
-                throw new InvalidOperationException("Поддерживаются изображения JPEG и PNG.");
+            if (!IsEditorImage(path))
+                throw new InvalidOperationException("Редактор поддерживает JPEG, PNG и GIF.");
+            if (IsGif(path))
+            {
+                if (platform != "deviantart" && !BooruClient.Supports(platform))
+                    throw new InvalidOperationException($"{PublishLimits.Name(platform)}: отправка GIF пока недоступна. Выберите поддерживаемое назначение.");
+                ValidateGif(path);
+            }
             var size = new FileInfo(path).Length;
             if (size > imageLimit)
                 throw new InvalidOperationException(platform == "bluesky" ? "Bluesky: подготовьте копии изображений до 2 000 000 байт кнопкой в редакторе." : $"Изображение должно быть не больше {imageLimit / 1024 / 1024} MiB для выбранной площадки.");

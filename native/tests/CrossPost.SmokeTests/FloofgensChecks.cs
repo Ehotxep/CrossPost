@@ -111,6 +111,52 @@ internal static class FloofgensChecks
             finally { folder.Delete(true); }
         });
 
+        await run("GIF preview and queue preserve original GIF bytes and reject unsupported destinations", async () =>
+        {
+            var folder = Directory.CreateTempSubdirectory("crosspost-gif-");
+            try
+            {
+                var gif = Path.Combine(folder.FullName, "original.GIF");
+                var bytes = Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
+                await File.WriteAllBytesAsync(gif, bytes);
+                var draft = new Draft("GIF", ImagePath: gif);
+                var options = new AppOptions(false, Username, "floofgens", DestinationId: "gif", BooruTags: ConfiguredTags);
+                Check(PublicationPreview.Build(draft, options) is { Error: null, ImageCount: 1 } preview &&
+                    preview.Media.Contains("GIF без перекодирования") &&
+                    PublicationPreview.Build(draft, new(Platform: "deviantart")).Error is null &&
+                    PublicationPreview.Build(draft, new()).Error?.Contains("отправка GIF") == true, "GIF preview accepted the wrong platform");
+                var store = new Store(Path.Combine(folder.FullName, "data"));
+                await store.InitializeAsync();
+                var now = DateTimeOffset.UtcNow;
+                var planner = new QueuePlanner(store);
+                var rejected = false;
+                try { await planner.AddBatchAsync(draft, [new(options, Username), new(new(), "demo")], now); }
+                catch (InvalidOperationException) { rejected = true; }
+                Check(rejected && (await store.QueueAsync()).Count == 0, "A GIF batch was only partially validated");
+                var queued = await planner.AddAsync(draft, options, Username, now);
+                await File.WriteAllTextAsync(gif, "not a GIF anymore");
+                Check(PublicationPreview.Build(draft, options).Error?.Contains("заголовок GIF") == true, "A renamed file was accepted as GIF");
+                var handler = new ScriptedHandler(async (request, ct) =>
+                {
+                    CheckRequest(request, HttpMethod.Post, "/uploads.json");
+                    var fields = ((MultipartFormDataContent)request.Content!).ToDictionary(part => part.Headers.ContentDisposition!.Name!.Trim('"'));
+                    var upload = fields["upload[file]"];
+                    Check(upload.Headers.ContentType?.MediaType == "image/gif" &&
+                        upload.Headers.ContentDisposition?.FileName?.Trim('"') == "original.GIF" &&
+                        (await upload.ReadAsByteArrayAsync(ct)).SequenceEqual(bytes) &&
+                        (await fields["upload[tag_string]"].ReadAsStringAsync(ct)).Split(' ').Contains("animated"),
+                        "GIF bytes, filename, MIME type or automatic tag changed");
+                    return Json("""{"success":true,"post_id":125}""");
+                });
+                using var http = new HttpClient(handler);
+                await new QueueRunner(store).RunNextAsync(now, row => Task.FromResult<IPublisher>(
+                    new BooruClient(http, row.Options.Platform, Username, Key, row.Options.BooruTags)), CancellationToken.None);
+                Check(handler.Calls == 1 && (await store.PublicationAsync(queued.Id))?.Delivery.State == DeliveryState.Sent,
+                    "Queued GIF was not confirmed on the supported route");
+            }
+            finally { folder.Delete(true); }
+        });
+
         await run("Booru tags move with files and undo restores removed tags", () =>
         {
             var draft = new Draft(ImagePath: "first.png", AdditionalImagePaths: ["second.png"], BooruImageTags: ["first_tag", "second_tag"]);

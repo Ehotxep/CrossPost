@@ -89,6 +89,13 @@ public partial class MainWindow
         if (BooruTagPanel.Visibility != System.Windows.Visibility.Visible)
             throw new InvalidOperationException("Per-image booru tags are unavailable");
         BooruImageTagsInput.Text = "file_tag";
+        var beforeGif = CurrentDraft;
+        var gif = Path.Combine(App.DataFolder, "stage-five-preview.gif");
+        await File.WriteAllBytesAsync(gif, Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"));
+        await AddImagePathsAsync([gif]);
+        if (CurrentDraft.Images.Last() != gif || GifPreviewLabel.Visibility != System.Windows.Visibility.Visible ||
+            PreviewImage.Source is null || ImageList.SelectedItem is not ImageRow { Thumbnail: not null })
+            throw new InvalidOperationException("GIF could not be added and previewed in the WPF editor");
         var floofgensDraft = CurrentDraft with { Hashtags = "tag_four" };
         if (!floofgensDraft.Images.Select((_, index) => floofgensDraft.BooruTagsFor(index)).Contains("file_tag"))
             throw new InvalidOperationException("Per-image booru tags were not saved in the draft");
@@ -101,6 +108,7 @@ public partial class MainWindow
             var job = await new QueuePlanner(_store).AddAsync(floofgensDraft, profile.Options, "demo", DateTimeOffset.UtcNow.AddSeconds(20));
             await _store.SaveDocumentAsync(profile.Options.Platform + "-worker-smoke-id", job.Id);
         }
+        await CommitImageDraftAsync(CurrentDraft, beforeGif, 0);
         BooruImageTagsInput.Text = "";
         var originalProfiles = _destinations;
         _destinations = _destinations.Select(p => p.Id == discord.Id ? p with { Options = p.Options with { Demo = false } } : p).ToArray();

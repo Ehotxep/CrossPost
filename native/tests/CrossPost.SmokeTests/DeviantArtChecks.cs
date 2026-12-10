@@ -81,8 +81,10 @@ internal static class DeviantArtChecks
             var folder = Directory.CreateTempSubdirectory("crosspost-da-");
             try
             {
-                var files = new[] { Path.Combine(folder.FullName, "first.png"), Path.Combine(folder.FullName, "second.jpg") };
-                foreach (var path in files) await File.WriteAllTextAsync(path, Path.GetFileName(path));
+                var files = new[] { Path.Combine(folder.FullName, "first.png"), Path.Combine(folder.FullName, "second.gif") };
+                await File.WriteAllTextAsync(files[0], Path.GetFileName(files[0]));
+                var gif = Convert.FromBase64String("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7");
+                await File.WriteAllBytesAsync(files[1], gif);
                 foreach (var loseSecond in new[] { false, true })
                 {
                     var store = new Store(Path.Combine(folder.FullName, loseSecond ? "lost" : "complete"));
@@ -103,10 +105,12 @@ internal static class DeviantArtChecks
                     }, async (request, ct) =>
                     {
                         var first = await store.PublicationAsync(job.Id);
-                        var body = await request.Content!.ReadAsStringAsync(ct);
+                        var parts = ((MultipartFormDataContent)request.Content!).ToDictionary(part => part.Headers.ContentDisposition!.Name!.Trim('"'));
+                        var file = parts["file"];
                         Check(request.RequestUri?.AbsolutePath.EndsWith("/stash/submit", StringComparison.Ordinal) == true &&
-                            first?.Delivery.PublishedItems?.Single().Id == FirstWork && body.Contains("Title (2/2)") &&
-                            body.Contains("second.jpg"), "The first work was not saved before uploading the next one");
+                            first?.Delivery.PublishedItems?.Single().Id == FirstWork &&
+                            await parts["title"].ReadAsStringAsync(ct) == "Title (2/2)" && file.Headers.ContentType?.MediaType == "image/gif" &&
+                            (await file.ReadAsByteArrayAsync(ct)).SequenceEqual(gif), "The first work or second GIF was not preserved");
                         return Json("""{"itemid":"5678"}""");
                     }, async (_, _) =>
                     {

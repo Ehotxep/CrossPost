@@ -14,7 +14,7 @@ public partial class MainWindow
     {
         var index = ImageList.SelectedIndex;
         if (index < 0) return;
-        var picker = new OpenFileDialog { Title = "Заменить выбранное изображение", Filter = "Изображения|*.jpg;*.jpeg;*.png" };
+        var picker = new OpenFileDialog { Title = "Заменить выбранное изображение", Filter = "Изображения|*.jpg;*.jpeg;*.png;*.gif" };
         if (picker.ShowDialog(this) != true) return;
         MainContent.IsEnabled = false;
         await ReplaceImageAtAsync(index, picker.FileName, ct);

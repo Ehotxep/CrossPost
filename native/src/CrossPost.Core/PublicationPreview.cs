@@ -17,6 +17,9 @@ public sealed record PublicationPreview(string Language, string Text, int TextCo
             if (platform == "telegram" && images.Length > 0 && rendered.PlainText.Length > PublishLimits.TelegramCaption)
                 media = ("Длинный текст будет отправлен отдельным сообщением перед фото. " + media).TrimEnd();
 
+            var gifs = images.Count(Draft.IsGif);
+            if (gifs > 0 && (platform == "deviantart" || BooruClient.Supports(platform)))
+                media = $"GIF без перекодирования: {gifs}.";
             string? error = null;
             try
             {

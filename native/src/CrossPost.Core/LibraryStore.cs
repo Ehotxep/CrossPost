@@ -5,7 +5,7 @@ namespace CrossPost.Core;
 
 public sealed partial class Store
 {
-    public const int SchemaVersion = 16;
+    public const int SchemaVersion = 17;
     internal Task<SqliteConnection> OpenForImportAsync() => OpenAsync();
     public async Task<string> BackupAsync(string reason)
     {

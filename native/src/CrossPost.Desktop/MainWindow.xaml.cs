@@ -254,7 +254,8 @@ public partial class MainWindow : Window
                 (CurrentOptions.Platform == "telegram" && _images.Count > 0 && draft.PlainText.Length > 1024 ? " • Текст уйдёт отдельным сообщением перед фото" : "");
         }
         catch (InvalidOperationException error) { CountLabel.Foreground = System.Windows.Media.Brushes.Salmon; PreviewText.Text = "Текст для этой площадки ещё не готов."; CountLabel.Text = error.Message; }
-        ImageLabel.Text = _images.Count == 0 ? "Изображения не выбраны"
+        var gifs = _images.Count(Draft.IsGif);
+        ImageLabel.Text = gifs > 0 ? $"Файлов: {_images.Count} · GIF: {gifs}" : _images.Count == 0 ? "Изображения не выбраны"
             : $"{_images.Count} / {(CurrentOptions.Platform == "bluesky" ? 4 : 10)} • " + (CurrentOptions.Platform == "bluesky" ? "изображения Bluesky" : CurrentOptions.Platform == "discord" ? "вложения Discord" : _images.Count == 1 ? "одно фото" : "альбом, подпись под первым фото");
     }
     private void RefreshImages(int selection = 0)
@@ -278,6 +279,7 @@ public partial class MainWindow : Window
     {
         if (PreviewImage is null) return;
         PreviewImage.Source = null; PreviewImage.Visibility = Visibility.Collapsed;
+        GifPreviewLabel.Visibility = Visibility.Collapsed;
         var index = ImageList.SelectedIndex;
         RemoveImageButton.IsEnabled = index >= 0;
         ReplaceImageButton.IsEnabled = index >= 0;
@@ -290,6 +292,7 @@ public partial class MainWindow : Window
             bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad;
             bitmap.DecodePixelWidth = 400; bitmap.UriSource = new Uri(Path.GetFullPath(row.Path)); bitmap.EndInit();
             bitmap.Freeze(); PreviewImage.Source = bitmap; PreviewImage.Visibility = Visibility.Visible;
+            GifPreviewLabel.Visibility = Draft.IsGif(row.Path) ? Visibility.Visible : Visibility.Collapsed;
         }
         catch (Exception error) when (error is IOException or NotSupportedException or FileFormatException)
         { StatusLabel.Text = "Предпросмотр выбранного изображения недоступен."; }
@@ -301,19 +304,21 @@ public partial class MainWindow : Window
     }
     private void ValidateImages(Draft candidate, bool allowPreparation = false)
     {
-        candidate.Validate(CurrentOptions.Platform, allowPreparation);
+        // Admission to the draft is independent of the final destination for GIF.
+        var platform = candidate.Images.Any(Draft.IsGif) ? "floofgens" : CurrentOptions.Platform;
+        candidate.Validate(platform, allowPreparation);
         foreach (var path in candidate.Images)
         {
             using var stream = File.OpenRead(path);
             var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
-            if (CurrentOptions.Platform == "telegram" && (frame.PixelWidth + frame.PixelHeight > 10000 || (double)Math.Max(frame.PixelWidth, frame.PixelHeight) / Math.Min(frame.PixelWidth, frame.PixelHeight) > 20))
+            if (platform == "telegram" && (frame.PixelWidth + frame.PixelHeight > 10000 || (double)Math.Max(frame.PixelWidth, frame.PixelHeight) / Math.Min(frame.PixelWidth, frame.PixelHeight) > 20))
                 throw new InvalidOperationException("Telegram: сумма сторон не больше 10000 пикселей, соотношение сторон не больше 20.");
         }
     }
     private async void PickImage(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        var picker = new OpenFileDialog { Filter = "Изображения|*.jpg;*.jpeg;*.png", Multiselect = true };
+        var picker = new OpenFileDialog { Filter = "Изображения|*.jpg;*.jpeg;*.png;*.gif", Multiselect = true };
         if (picker.ShowDialog(this) != true) return;
         await RunOperation(ct => AddImagePathsAsync(picker.FileNames, ct));
     }

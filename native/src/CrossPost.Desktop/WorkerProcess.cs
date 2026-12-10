@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 17;
+    private const int ProtocolVersion = 18;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -337,6 +337,7 @@ internal static class WorkerProcess
             if (floofgens.Platform != "floofgens" || floofgens.Delivery.Kind != "floofgens" ||
                 floofgens.Options is not { BooruTags: "tag_one tag_two tag_three", BooruUseLinkedSources: true } ||
                 floofgens.Draft.Hashtags != "tag_four" || floofgens.Draft.BooruImageTags?.Contains("file_tag") != true ||
+                !floofgens.Draft.Images.Any(Draft.IsGif) ||
                 floofgens.Created.UtcDateTime < closed)
                 throw new InvalidOperationException("floofgens demo job did not preserve tags in the background worker");
             foreach (var platform in new[] { "blep.art", "e621" })

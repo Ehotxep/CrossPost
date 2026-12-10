@@ -90,7 +90,7 @@ public partial class MainWindow
     private void ImageFilesDragOver(object sender,DragEventArgs e)
     {
         e.Effects = !_busy && e.Data.GetData(DataFormats.FileDrop) is string[] { Length: >0 } paths
-            && paths.All(path=>new[]{".jpg",".jpeg",".png"}.Contains(Path.GetExtension(path).ToLowerInvariant())) ? DragDropEffects.Copy : DragDropEffects.None;
+            && paths.All(Draft.IsEditorImage) ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled=true;
     }
     private async void ImageFilesDrop(object sender,DragEventArgs e)
