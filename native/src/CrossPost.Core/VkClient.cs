@@ -30,17 +30,37 @@ public sealed class VkClient(HttpClient http, string token, string groupId, stri
             var account = PositiveId(First(users), "id");
             if (expectedAccount is not null && expectedAccount != account)
                 throw new InvalidOperationException("Токен ВКонтакте принадлежит другому аккаунту. Пост не создавался.");
-            var result = await CallAsync("groups.getById", ct, fields: [("group_id", groupId)]);
+            var result = await CallAsync("groups.getById", ct, fields: [("group_id", groupId), ("fields", "is_admin,admin_level")]);
             var group = First(result.ValueKind == JsonValueKind.Object && result.TryGetProperty("groups", out var groups)
                 ? groups : result);
-            if (PositiveId(group, "id") != groupId || !group.TryGetProperty("is_admin", out var admin) ||
-                admin.ValueKind != JsonValueKind.Number || !admin.TryGetInt32(out var level) || level != 1)
-                throw new InvalidOperationException("ВКонтакте не подтвердил права администратора сообщества.");
+            if (PositiveId(group, "id") != groupId)
+                throw new InvalidOperationException("ВКонтакте вернул сведения о другом сообществе.");
+            var isAdmin = group.TryGetProperty("is_admin", out var admin) &&
+                admin.ValueKind == JsonValueKind.Number && admin.TryGetInt32(out var level) && level == 1;
+            if (!isAdmin && !await CanManageGroupAsync(ct))
+                throw new InvalidOperationException("ВКонтакте не подтвердил права на публикацию в сообществе.");
             return account;
         }
         catch (VkFailure error) { throw new InvalidOperationException(error.Message); }
         catch (Exception error) when (error is JsonException or KeyNotFoundException or IndexOutOfRangeException or FormatException)
         { throw new InvalidOperationException("ВКонтакте вернул неполные сведения об аккаунте или сообществе."); }
+    }
+
+    private async Task<bool> CanManageGroupAsync(CancellationToken ct)
+    {
+        const int pageSize = 1000;
+        var offset = 0;
+        while (true)
+        {
+            var response = await CallAsync("groups.get", ct, fields: [("filter", "admin,editor"),
+                ("count", pageSize.ToString(CultureInfo.InvariantCulture)), ("offset", offset.ToString(CultureInfo.InvariantCulture))]);
+            if (response.ValueKind != JsonValueKind.Object || !response.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array)
+                return false;
+            if (items.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.Number && item.ToString() == groupId))
+                return true;
+            if (items.GetArrayLength() != pageSize || offset > int.MaxValue - pageSize) return false;
+            offset += pageSize;
+        }
     }
 
     public async Task<string> CheckAsync(CancellationToken ct) => "Аккаунт ВКонтакте: " + await InspectAsync(ct);

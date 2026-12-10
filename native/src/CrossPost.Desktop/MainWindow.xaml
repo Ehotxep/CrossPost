@@ -717,6 +717,16 @@
         <StackPanel x:Name="DestinationVkPanel" Visibility="Collapsed">
           <TextBlock Text="Числовой ID сообщества ВКонтакте" />
           <TextBox x:Name="DestinationVkGroup" />
+          <CheckBox x:Name="DestinationVkOAuth" Content="Подключить через VK ID" Checked="DestinationVkOAuthChanged" Unchecked="DestinationVkOAuthChanged" />
+          <StackPanel x:Name="DestinationVkOAuthPanel" Visibility="Collapsed">
+           <TextBlock Text="ID приложения VK ID" />
+           <TextBox x:Name="DestinationVkAppId" />
+           <TextBlock Text="Зарегистрированный локальный адрес возврата" />
+           <TextBox x:Name="DestinationVkRedirect" Text="https://localhost/callback" />
+           <Button Content="Открыть вход VK ID" Click="StartVkIdLogin" HorizontalAlignment="Left" />
+           <TextBlock Text="Скопируйте сюда полный адрес возврата из браузера." TextWrapping="Wrap" />
+           <PasswordBox x:Name="DestinationVkCallback" />
+          </StackPanel>
           <TextBlock Text="Для публикации нужен пользовательский токен администратора сообщества." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" />
         </StackPanel>
         <StackPanel x:Name="DestinationDeviantArtPanel" Visibility="Collapsed">

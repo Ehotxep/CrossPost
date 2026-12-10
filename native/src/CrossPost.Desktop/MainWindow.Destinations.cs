@@ -54,6 +54,7 @@ public partial class MainWindow
     {
         _editingDestination = null; DestinationSettingsList.SelectedItem = null; DestinationName.Clear(); DestinationAddress.Clear(); DestinationTopic.Clear(); DestinationVkGroup.Clear(); DestinationSecret.Clear();
         LoadDeviantArtDestination(null);
+        LoadVkIdDestination(null);
         DestinationBooruUser.Clear(); DestinationBooruTags.Clear(); DestinationBooruSources.IsChecked = false;
         DestinationPlatform.SelectedIndex = 0; DestinationDemo.IsChecked = DestinationEnabled.IsChecked = true;
         DestinationPngOriginals.IsChecked = DestinationPngDiscussion.IsChecked = DestinationTelegramSpoiler.IsChecked = false;
@@ -63,9 +64,12 @@ public partial class MainWindow
     private void DestinationPlatformChanged(object sender, SelectionChangedEventArgs e) => UpdateDestinationEditorVisibility();
     private void UpdateDestinationEditorVisibility()
     {
-        if (DestinationDiscordOptions is null || DestinationE621Rules is null) return;
+        if (DestinationDiscordOptions is null || DestinationE621Rules is null || DestinationVkOAuthPanel is null) return;
         var platform = DestinationPlatformKey;
-        DestinationSecretPanel.Visibility = platform == "telegram" ? Visibility.Collapsed : Visibility.Visible;
+        DestinationSecretPanel.Visibility = platform == "telegram" || platform == "vk" && DestinationVkOAuth.IsChecked == true
+            ? Visibility.Collapsed : Visibility.Visible;
+        DestinationVkOAuthPanel.Visibility = platform == "vk" && DestinationVkOAuth.IsChecked == true
+            ? Visibility.Visible : Visibility.Collapsed;
         DestinationSecretLabel.Text = platform switch { "vk" => "Пользовательский токен ВКонтакте", "deviantart" => "Client Secret DeviantArt", "floofgens" or "blep.art" or "e621" => "API-ключ " + PublishLimits.Name(platform), _ => "Webhook Discord — секретная ссылка" };
         DestinationTelegramPanel.Visibility = platform == "telegram" ? Visibility.Visible : Visibility.Collapsed;
         DestinationDiscordOptions.Visibility = platform == "discord" ? Visibility.Visible : Visibility.Collapsed;
@@ -90,6 +94,7 @@ public partial class MainWindow
         DestinationTelegramSpoiler.IsChecked = profile.Options.Platform == "telegram" && profile.Options.Spoiler;
         DestinationSecret.Password = profile.Options.Platform is "discord" or "vk" or "floofgens" or "blep.art" or "e621" ? SecretVault.LoadDestination(profile.Id) : "";
         LoadDeviantArtDestination(profile.Options.Platform == "deviantart" ? profile : null);
+        LoadVkIdDestination(profile.Options.Platform == "vk" ? profile : null);
         DestinationDemo.IsChecked = profile.Options.Demo; DestinationEnabled.IsChecked = profile.Enabled;
         DestinationSpoiler.IsChecked = profile.Options.Spoiler; DestinationEmbeds.IsChecked = profile.Options.SuppressEmbeds;
         DestinationRating.SelectedIndex = RatingIndex(profile.Options.RatingRule); UpdateDestinationEditorVisibility();
@@ -134,7 +139,18 @@ public partial class MainWindow
         else if (platform == "vk")
         {
             chat = VkClient.NormalizeGroup(DestinationVkGroup.Text);
-            if (!demo) credential = await new VkClient(_http, secret, chat).InspectAsync(ct);
+            if (DestinationVkOAuth.IsChecked == true)
+            {
+                var session = await ReadVkIdDestinationAsync(id, demo, ct);
+                if (session is not null)
+                {
+                    credential = demo ? session.UserId :
+                        await new VkClient(_http, session.AccessToken, chat, session.UserId.Length > 0 ? session.UserId : null).InspectAsync(ct);
+                    secret = System.Text.Json.JsonSerializer.Serialize(session with { UserId = credential });
+                }
+                else secret = "";
+            }
+            else if (!demo) credential = await new VkClient(_http, secret, chat).InspectAsync(ct);
             await WorkerProcess.RequireCompatibleIfRunningAsync();
         }
         else if (BooruClient.Supports(platform))

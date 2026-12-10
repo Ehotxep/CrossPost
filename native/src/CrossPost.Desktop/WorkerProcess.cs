@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 16;
+    private const int ProtocolVersion = 17;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -174,9 +174,22 @@ internal static class WorkerProcess
                                 if (job.Options.Platform == "vk")
                                 {
                                     if (job.Options.Demo) return new DemoVk();
-                                    var vkToken = SecretVault.LoadDestination(job.Options.DestinationId);
-                                    if (string.IsNullOrWhiteSpace(vkToken)) throw new QueuePausedException("Укажите токен ВКонтакте для этого назначения.");
-                                    return new VkClient(http, vkToken, job.Options.Chat, job.BotId);
+                                    try
+                                    {
+                                        using var credentialLock = SecretVault.LockDestination(job.Options.DestinationId);
+                                        var vkToken = SecretVault.LoadDestination(job.Options.DestinationId);
+                                        if (string.IsNullOrWhiteSpace(vkToken))
+                                            throw new InvalidOperationException("Укажите токен ВКонтакте для этого назначения.");
+                                        var session = ParseVkIdSession(vkToken);
+                                        if (session is null) return new VkClient(http, vkToken, job.Options.Chat, job.BotId);
+                                        if (session.UserId != job.BotId)
+                                            throw new InvalidOperationException("Подключение VK ID принадлежит другому аккаунту.");
+                                        var renewed = await session.RefreshAsync(http, operation.Token);
+                                        if (renewed != session)
+                                            SecretVault.Save(JsonSerializer.Serialize(renewed), "destination:" + job.Options.DestinationId);
+                                        return new VkClient(http, renewed.AccessToken, job.Options.Chat, job.BotId);
+                                    }
+                                    catch (InvalidOperationException error) { throw new QueuePausedException(error.Message); }
                                 }
                                 if (job.Options.Platform == "discord")
                                 {
@@ -242,6 +255,13 @@ internal static class WorkerProcess
             }
         }
     }
+    internal static VkIdSession? ParseVkIdSession(string value)
+    {
+        if (!value.StartsWith('{')) return null;
+        try { return JsonSerializer.Deserialize<VkIdSession>(value); }
+        catch (JsonException) { throw new InvalidOperationException("Сохранённое подключение VK ID повреждено. Подключите аккаунт заново."); }
+    }
+
     internal static DeviantArtSession? ReadDeviantArtSession(string id)
     {
         var stored = SecretVault.LoadDestination(id);

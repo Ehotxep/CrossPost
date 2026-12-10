@@ -1,4 +1,8 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Web;
 using CrossPost.Core;
 using Microsoft.Data.Sqlite;
 
@@ -20,6 +24,66 @@ internal static class VkChecks
 
     public static async Task RunAsync(Func<string, Func<Task>, Task> run)
     {
+        await run("VK ID validates the callback and rotates credentials for the same account", async () =>
+        {
+            const string redirect = "https://localhost:8765/callback";
+            var login = new VkIdLogin("1234", redirect);
+            var auth = HttpUtility.ParseQueryString(login.AuthorizationUrl.Query);
+            var handler = new ScriptedHandler(async (request, ct) =>
+            {
+                var fields = HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(ct));
+                var challenge = Convert.ToBase64String(SHA256.HashData(Encoding.ASCII.GetBytes(fields["code_verifier"]!)))
+                    .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+                Check(request.Method == HttpMethod.Post && request.RequestUri == new Uri("https://id.vk.com/oauth2/auth") &&
+                    fields["client_id"] == "1234" && fields["device_id"] == "fixture-device" && fields["code"] == "fixture-code" &&
+                    fields["redirect_uri"] == redirect && fields["state"] == auth["state"] && challenge == auth["code_challenge"],
+                    "VK ID OAuth exchange did not bind the expected code, device and PKCE verifier");
+                return Json("""{"access_token":"vk1.a.initial-token","refresh_token":"initial-refresh","user_id":123,"expires_in":3600}""");
+            }, async (request, ct) =>
+            {
+                var fields = HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(ct));
+                Check(fields["grant_type"] == "refresh_token" && fields["refresh_token"] == "initial-refresh" &&
+                    fields["device_id"] == "fixture-device" && !string.IsNullOrWhiteSpace(fields["state"]), "VK ID refresh lost the saved device or token");
+                return Json("""{"access_token":"vk1.a.rotated-token","refresh_token":"rotated-refresh","user_id":123,"expires_in":3600}""");
+            }, (_, _) => Task.FromResult(Json("""{"access_token":"vk1.a.wrong-account","user_id":999}""")));
+            using var http = new HttpClient(handler);
+            var payload = Uri.EscapeDataString(JsonSerializer.Serialize(new { state = auth["state"], code = "fixture-code", device_id = "fixture-device" }));
+            var valid = redirect + "?payload=" + payload;
+            foreach (var invalid in new[] { redirect + "?code=fixture-code", valid + "&state=old",
+                         valid.Replace("localhost", "example.test") })
+            {
+                var rejected = false;
+                try { await login.CompleteAsync(http, "1234", redirect, invalid, CancellationToken.None); }
+                catch (InvalidOperationException) { rejected = true; }
+                Check(rejected && handler.Calls == 0, "Invalid VK ID callback reached the network");
+            }
+            var session = await login.CompleteAsync(http, "1234", redirect, valid, CancellationToken.None);
+            Check(session.UserId == "123" && session.Redirect == redirect && ReferenceEquals(session, await session.RefreshAsync(http, CancellationToken.None)),
+                "VK ID session lost its identity or refreshed before expiry");
+            var renewed = await (session with { ExpiresAt = DateTimeOffset.UtcNow }).RefreshAsync(http, CancellationToken.None);
+            Check(renewed.RefreshToken == "rotated-refresh" && renewed.AccessToken == "vk1.a.rotated-token" && handler.Calls == 2,
+                "VK ID did not retain token rotation");
+            var switched = false;
+            try { await (renewed with { ExpiresAt = DateTimeOffset.UtcNow }).RefreshAsync(http, CancellationToken.None); }
+            catch (InvalidOperationException) { switched = true; }
+            Check(switched && handler.Calls == 3, "VK ID refresh accepted another account");
+        });
+
+        await run("VK falls back to managed groups if group details omit the administrator flag", async () =>
+        {
+            var handler = new ScriptedHandler(User, (_, _) => Task.FromResult(Json("""{"response":{"groups":[{"id":42}]}}""")),
+                async (request, ct) =>
+                {
+                    var body = HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(ct));
+                    Check(request.RequestUri?.AbsolutePath == "/method/groups.get" && body["filter"] == "admin,editor",
+                        "VK membership check used the wrong API");
+                    return Json("""{"response":{"items":[11,42]}}""");
+                });
+            using var http = new HttpClient(handler);
+            Check(await new VkClient(http, Token, "42", "123").InspectAsync(CancellationToken.None) == "123" && handler.Calls == 3,
+                "VK lost the documented fallback for manager permissions");
+        });
+
         await run("VK queue uploads photos without sending the token to the upload host and posts once", async () =>
         {
             var folder = Directory.CreateTempSubdirectory("crosspost-vk-");

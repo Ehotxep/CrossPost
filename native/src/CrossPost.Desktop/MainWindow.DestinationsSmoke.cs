@@ -28,6 +28,12 @@ public partial class MainWindow
         var vk = _destinations.Single(p => p.Options.Platform == "vk");
         if (SecretVault.LoadDestination(vk.Id) != vkToken || vk.Options.Chat != "42")
             throw new InvalidOperationException("VK destination did not normalize its group or protect the token");
+        DestinationSettingsList.SelectedItem = vk;
+        DestinationVkOAuth.IsChecked = true;
+        UpdateDestinationEditorVisibility();
+        if (!DestinationVkOAuthPanel.IsVisible || DestinationSecretPanel.IsVisible)
+            throw new InvalidOperationException("VK ID controls are not available in the VK destination");
+        DestinationVkOAuth.IsChecked = false;
         ResetDestinationEditor(); DestinationPlatform.SelectedIndex = 3; DestinationName.Text = "DeviantArt demo";
         DeviantArtAiGenerated.IsChecked = false;
         await SaveDestinationAsync(CancellationToken.None);
