@@ -1,8 +1,9 @@
 using System.Text.Json;
+using System.Globalization;
 
 namespace CrossPost.Core;
 
-public sealed record TaggerSettings(string Python, string Source, string Data);
+public sealed record TaggerSettings(string Python, string Source, string Data, bool Isolated = false);
 
 public static class Tagger
 {
@@ -10,10 +11,12 @@ public static class Tagger
         import json, os, sys
         os.environ['CROSSPOST_DATA'] = sys.argv[1]
         from app.tagger.jtp import predict
-        print('CROSSPOST_TAGS=' + json.dumps(predict(sys.argv[2], min_prob=0.2, top=40)))
+        print('CROSSPOST_TAGS=' + json.dumps(predict(sys.argv[2], min_prob=float(sys.argv[3]), top=40)))
         """;
 
-    public static async Task<string[]> SuggestAsync(TaggerSettings settings, string path, CancellationToken ct)
+    public static Task<string[]> SuggestAsync(TaggerSettings settings, string path, CancellationToken ct) => SuggestAsync(settings, path, 0.2, ct);
+
+    internal static async Task<string[]> SuggestAsync(TaggerSettings settings, string path, double threshold, CancellationToken ct)
     {
         var folder = Path.Combine(Path.GetTempPath(), "crosspost-tagger-" + Guid.NewGuid().ToString("N"));
         try
@@ -26,7 +29,11 @@ public static class Tagger
                     "-map", "0:v:0", "-frames:v", "1", "-update", "1", frame], ct);
                 path = frame;
             }
-            var output = await LocalMediaTool.RunAsync(settings.Python, ["-c", Script, settings.Data, path], ct, settings.Source);
+            var probability = threshold.ToString(CultureInfo.InvariantCulture);
+            string[] arguments = settings.Isolated
+                ? ["-I", "-c", "import sys; sys.path.insert(0, sys.argv.pop(1))\n" + Script, settings.Source, settings.Data, path, probability]
+                : ["-c", Script, settings.Data, path, probability];
+            var output = await LocalMediaTool.RunAsync(settings.Python, arguments, ct, settings.Source);
             return Parse(output);
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }

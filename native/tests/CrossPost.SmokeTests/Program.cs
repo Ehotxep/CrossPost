@@ -3,6 +3,12 @@ using System.Text;
 using System.Text.Json;
 using CrossPost.Core;
 
+if (args is ["--managed-jtp", var python])
+{
+    await ManagedTaggerChecks.RunModelAsync(python);
+    return 0;
+}
+
 var failures = 0;
 const string token = "123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
@@ -1176,6 +1182,7 @@ await TelegramTopicChecks.RunAsync(Run);
 await DestinationChecks.RunAsync(Run);
 await DiscordChecks.RunAsync(Run);
 await MediaEditChecks.RunAsync(Run);
+await ManagedTaggerChecks.RunAsync(Run);
 await BrowserChecks.RunAsync(Run);
 await BlueskyChecks.RunAsync(Run);
 await VkChecks.RunAsync(Run);

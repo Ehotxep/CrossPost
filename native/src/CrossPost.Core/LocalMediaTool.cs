@@ -7,7 +7,7 @@ namespace CrossPost.Core;
 public static class LocalMediaTool
 {
     public static async Task<string> RunAsync(string executable, IEnumerable<string> arguments, CancellationToken ct,
-        string? workingDirectory = null)
+        string? workingDirectory = null, Action<string>? onOutput = null)
     {
         ct.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(Resolve(executable))
@@ -16,11 +16,12 @@ public static class LocalMediaTool
             StandardOutputEncoding = System.Text.Encoding.UTF8
         };
         if (workingDirectory is not null) start.WorkingDirectory = workingDirectory;
+        start.Environment["PYTHONIOENCODING"] = "utf-8";
         foreach (var argument in arguments) start.ArgumentList.Add(argument);
         using var process = new Process { StartInfo = start };
         try { process.Start(); }
         catch (Win32Exception) { throw new InvalidOperationException($"Не удалось запустить {Path.GetFileName(executable)}. Проверьте установку."); }
-        var output = process.StandardOutput.ReadToEndAsync();
+        var output = onOutput is null ? process.StandardOutput.ReadToEndAsync() : ReadOutputAsync(process.StandardOutput, onOutput);
         var errors = process.StandardError.ReadToEndAsync();
         try { await process.WaitForExitAsync(ct); }
         catch (OperationCanceledException)
@@ -33,6 +34,17 @@ public static class LocalMediaTool
         if (process.ExitCode != 0)
             throw new InvalidOperationException($"{Path.GetFileName(executable)} завершился с кодом {process.ExitCode}. Проверьте файл и установку инструмента.");
         return await output;
+    }
+
+    private static async Task<string> ReadOutputAsync(StreamReader reader, Action<string> onOutput)
+    {
+        var output = new System.Text.StringBuilder();
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            output.AppendLine(line);
+            onOutput(line);
+        }
+        return output.ToString();
     }
 
     private static string Resolve(string executable)

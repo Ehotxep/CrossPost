@@ -10,6 +10,21 @@ public partial class MainWindow
 {
     private const string TaggerSettingsKey = "jtp-tagger";
 
+    private async void InstallTagger(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        var python = new OpenFileDialog { Title = "Выберите установленный python.exe (рекомендуется Python 3.12)", Filter = "Python|python.exe" };
+        if (python.ShowDialog(this) != true) return;
+        var allowCpu = MessageBox.Show(this, "Разрешить установку JTP для процессора, если подходящей видеокарты NVIDIA нет?",
+            "Установка JTP", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
+        MainContent.IsEnabled = false;
+        StatusLabel.Text = "Готовлю установку JTP…";
+        var progress = new Progress<string>(message => StatusLabel.Text = message);
+        var result = await ManagedTagger.InstallAsync(_http, python.FileName, Path.Combine(App.DataFolder, "tagger-runtime"), allowCpu, progress, ct);
+        ct.ThrowIfCancellationRequested();
+        await _store.SaveDocumentAsync(TaggerSettingsKey, result.Settings);
+        StatusLabel.Text = result.Device == "GPU" ? "Теггер JTP установлен и проверен на видеокарте." : "Теггер JTP установлен и проверен на процессоре.";
+    });
+
     private async void ConfigureTagger(object sender, RoutedEventArgs e) => await RunOperation(async _ =>
     {
         var source = new OpenFolderDialog { Title = "Выберите папку программы CrossPost на Python" };
@@ -20,7 +35,8 @@ public partial class MainWindow
         if (python.ShowDialog(this) != true) return;
         var data = new OpenFolderDialog { Title = "Выберите папку данных Python-версии с models/jtp_pilot2" };
         if (data.ShowDialog(this) != true) return;
-        if (!File.Exists(Path.Combine(data.FolderName, "models", "jtp_pilot2", "tags.json")))
+        var model = Path.Combine(data.FolderName, "models", "jtp_pilot2");
+        if (!File.Exists(Path.Combine(model, "tags.json")) || !File.Exists(Path.Combine(model, "JTP_PILOT2-e3-vit_so400m_patch14_siglip_384.safetensors")))
             throw new InvalidOperationException("Модель JTP ещё не установлена в выбранном профиле.");
         await _store.SaveDocumentAsync(TaggerSettingsKey, new TaggerSettings(python.FileName, source.FolderName, data.FolderName));
         StatusLabel.Text = "Теггер JTP подключён.";
@@ -32,7 +48,7 @@ public partial class MainWindow
         var draft = CurrentDraft;
         if (index < 0 || index >= draft.Images.Length) return;
         var settings = await _store.ReadDocumentAsync<TaggerSettings>(TaggerSettingsKey)
-            ?? throw new InvalidOperationException("Сначала нажмите «Подключить JTP…».");
+            ?? throw new InvalidOperationException("Сначала установите или подключите JTP.");
         MainContent.IsEnabled = false;
         StatusLabel.Text = "Подбираю теги JTP…";
         var tags = await Tagger.SuggestAsync(settings, draft.Images[index], ct);
