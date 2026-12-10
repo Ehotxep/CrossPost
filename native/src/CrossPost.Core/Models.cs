@@ -18,6 +18,8 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
     public static bool IsMp4(string path) => Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
     public static bool IsWebM(string path) => Path.GetExtension(path).Equals(".webm", StringComparison.OrdinalIgnoreCase);
     public static bool IsVideo(string path) => IsMp4(path) || IsWebM(path);
+    internal static bool SupportsVideo(string platform, string path) =>
+        platform == "discord" || BooruClient.Supports(platform) || platform == "telegram" && IsMp4(path);
     public static bool IsEditorMedia(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".gif" or ".mp4" or ".webm";
 
     private static bool IsMp4Brand(ReadOnlySpan<byte> brand) =>
@@ -45,7 +47,14 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
         throw new InvalidOperationException("У файла нет распознаваемого заголовка MP4.");
     }
 
-    internal static string ImageMimeType(string path) => IsGif(path) ? "image/gif" : IsPng(path) ? "image/png" : "image/jpeg";
+    internal static string MediaMimeType(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".png" => "image/png",
+        ".gif" => "image/gif",
+        ".mp4" => "video/mp4",
+        ".webm" => "video/webm",
+        _ => "image/jpeg"
+    };
 
     private static void ValidateGif(string path)
     {
@@ -64,24 +73,25 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
     public string Html => WebUtility.HtmlEncode(PlainText);
     public void Validate(string platform = "telegram", bool allowImagePreparation = false)
     {
-        if (platform is not ("telegram" or "discord" or "bluesky" or "vk" or "deviantart") && !BooruClient.Supports(platform)) throw new InvalidOperationException("Эта площадка ещё не поддерживается.");
+        var booru = BooruClient.Supports(platform);
+        if (platform is not ("telegram" or "discord" or "bluesky" or "vk" or "deviantart") && !booru) throw new InvalidOperationException("Эта площадка ещё не поддерживается.");
         if (platform == "deviantart" && (Images.Length == 0 || ContentLabel == "explicit"))
             throw new InvalidOperationException(Images.Length == 0 ? "Для DeviantArt добавьте изображение." : "DeviantArt не принимает откровенный контент.");
-        if (BooruClient.Supports(platform) && Images.Length == 0)
-            throw new InvalidOperationException($"Для {PublishLimits.Name(platform)} добавьте изображение.");
+        if (booru && Images.Length == 0)
+            throw new InvalidOperationException($"Для {PublishLimits.Name(platform)} добавьте изображение или видео.");
         var video = Images.FirstOrDefault(IsVideo);
         if (video is not null)
         {
             if (Images.Length != 1)
                 throw new InvalidOperationException("Для видео оставьте в публикации один файл без других вложений.");
-            if (platform != "discord" && (platform != "telegram" || !IsMp4(video)))
+            if (!SupportsVideo(platform, video))
                 throw new InvalidOperationException($"{PublishLimits.Name(platform)}: отправка {Path.GetExtension(video)[1..].ToUpperInvariant()} пока недоступна.");
         }
         var textLimit = PublishLimits.Text(platform);
         var actual = ForPlatform(platform);
         var content = platform == "bluesky" ? BlueskyText.Build(actual.PlainText).Text : actual.PlainText;
         var imageLimit = platform == "bluesky" ? (allowImagePreparation ? PublishLimits.DiscordImage : PublishLimits.BlueskyImage)
-            : platform == "discord" ? PublishLimits.DiscordImage : (platform == "deviantart" || BooruClient.Supports(platform)) ? 30L * 1024 * 1024 : PublishLimits.TelegramImage;
+            : platform == "discord" ? PublishLimits.DiscordImage : (platform == "deviantart" || booru) ? 30L * 1024 * 1024 : PublishLimits.TelegramImage;
         if (string.IsNullOrWhiteSpace(actual.PlainText) && Images.Length == 0)
             throw new InvalidOperationException("Добавьте текст или изображение.");
         if (PublishLimits.Count(content, platform) > textLimit)
@@ -103,17 +113,16 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
             var size = new FileInfo(path).Length;
             if (video is not null)
             {
-                if (platform == "discord" && size > PublishLimits.DiscordImage)
-                    throw new InvalidOperationException("Discord: видео должно быть не больше 20 MiB.");
-                if (platform == "telegram" && size > PublishLimits.TelegramVideo)
-                    throw new InvalidOperationException("Telegram: видео MP4 должно быть не больше 50 МБ.");
+                if (size > (platform == "telegram" ? PublishLimits.TelegramVideo : imageLimit))
+                    throw new InvalidOperationException(platform == "telegram" ? "Telegram: видео MP4 должно быть не больше 50 МБ."
+                        : $"{PublishLimits.Name(platform)}: видео должно быть не больше {imageLimit / 1024 / 1024} MiB.");
                 if (IsMp4(path)) ValidateMp4(path);
                 else ValidateWebM(path);
                 continue;
             }
             if (IsGif(path))
             {
-                if (platform != "deviantart" && !BooruClient.Supports(platform))
+                if (platform != "deviantart" && !booru)
                     throw new InvalidOperationException($"{PublishLimits.Name(platform)}: отправка GIF пока недоступна. Выберите поддерживаемое назначение.");
                 ValidateGif(path);
             }

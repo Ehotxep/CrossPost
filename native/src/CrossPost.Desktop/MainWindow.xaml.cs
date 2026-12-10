@@ -192,6 +192,14 @@ public partial class MainWindow : Window
         await _store.SaveDocumentAsync("telegram-video-smoke-id", telegramVideoJob.Id);
         var discordVideoJob = await planner.AddAsync(discordVideo, new(Platform: "discord"), "demo", due);
         await _store.SaveDocumentAsync("discord-video-smoke-id", discordVideoJob.Id);
+        App.TraceSmoke("schedule Booru video after window exit");
+        var booruTargets = _destinations.Where(profile => BooruClient.Supports(profile.Options.Platform))
+            .Select(profile => new PublishTarget(profile.Options, "demo")).ToArray();
+        var booruVideo = discordVideo with { BooruImageTags = ["video_tag"] };
+        if (booruTargets.Length != 3 || booruTargets.Any(target => PublicationPreview.Build(booruVideo, target.Options) is not { Error: null }))
+            throw new InvalidOperationException("WebM was not offered for all three Booru destinations");
+        var booruVideoJobs = await planner.AddBatchAsync(booruVideo, booruTargets, due);
+        await _store.SaveDocumentAsync("booru-video-smoke-ids", booruVideoJobs.Select(job => job.Id).ToArray());
         WorkerProcess.Start();
         for (var attempt = 0; attempt < 100 && !WorkerProcess.IsRunning; attempt++) await Task.Delay(100);
         if (!WorkerProcess.IsRunning) throw new InvalidOperationException("Background worker failed to start");
@@ -321,7 +329,7 @@ public partial class MainWindow : Window
     private void ValidateImages(Draft candidate, bool allowPreparation = false)
     {
         // The editor can open the file before the user selects its destination.
-        var platform = candidate.Images.Any(Draft.IsWebM) ? "discord"
+        var platform = candidate.Images.Any(Draft.IsWebM) ? "floofgens"
             : candidate.Images.Any(Draft.IsMp4) ? "telegram"
             : candidate.Images.Any(Draft.IsGif) ? "floofgens" : CurrentOptions.Platform;
         candidate.Validate(platform, allowPreparation);

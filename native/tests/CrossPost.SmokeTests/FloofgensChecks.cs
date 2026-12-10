@@ -157,6 +157,78 @@ internal static class FloofgensChecks
             finally { folder.Delete(true); }
         });
 
+        await run("Booru video sends MP4 and WebM originals with animated tags and reconciles lost responses", async () =>
+        {
+            var folder = Directory.CreateTempSubdirectory("crosspost-booru-video-");
+            try
+            {
+                var store = new Store(Path.Combine(folder.FullName, "data"));
+                await store.InitializeAsync();
+                var planner = new QueuePlanner(store);
+                var mp4 = Convert.FromHexString("000000146674797069736F6D000000006D703432");
+                var webm = Convert.FromHexString("1A45DFA39F4286810142F7810142F2810442F381084282847765626D4287810242858102");
+                foreach (var (platform, extension, bytes, mime, timeout) in new[]
+                {
+                    ("floofgens", "WebM", webm, "video/webm", true),
+                    ("blep.art", "MP4", mp4, "video/mp4", false),
+                    ("e621", "WebM", webm, "video/webm", true)
+                })
+                {
+                    var host = BooruClient.HostFor(platform);
+                    var path = Path.Combine(folder.FullName, "Original." + extension);
+                    await File.WriteAllBytesAsync(path, bytes);
+                    var options = new AppOptions(false, Username, platform, DestinationId: "video", BooruTags: ConfiguredTags);
+                    var draft = new Draft("Video", ImagePath: path);
+                    var preview = PublicationPreview.Build(draft, options);
+                    Check(preview.Error is null && preview.Media.Contains(extension) &&
+                        PublicationPreview.Build(draft, options with { BooruTags = "one two" }).Error?.Contains("четыре разных тега") == true &&
+                        PublicationPreview.Build(draft, new(Platform: "bluesky")).Error is not null &&
+                        PublicationPreview.Build(draft with { AdditionalImagePaths = ["other.png"] }, options).Error?.Contains("один файл") == true,
+                        "Booru video preview lost the format or accepted invalid settings");
+                    using (var oversized = File.OpenWrite(path)) oversized.SetLength(30L * 1024 * 1024 + 1);
+                    Check(PublicationPreview.Build(draft, options).Error?.Contains("30 MiB") == true, "Booru did not validate the video size");
+                    await File.WriteAllBytesAsync(path, bytes);
+                    var now = DateTimeOffset.UtcNow;
+                    var queued = await planner.AddAsync(draft, options, Username, now);
+                    File.Delete(path);
+                    var digest = Convert.ToHexString(MD5.HashData(bytes)).ToLowerInvariant();
+                    var handler = new ScriptedHandler(async (request, ct) =>
+                    {
+                        CheckRequest(request, HttpMethod.Post, "/uploads.json", host);
+                        var parts = ((MultipartFormDataContent)request.Content!).ToDictionary(part => part.Headers.ContentDisposition!.Name!.Trim('"'));
+                        var file = parts["upload[file]"];
+                        Check(file.Headers.ContentType?.MediaType == mime && file.Headers.ContentDisposition?.FileName?.Trim('"') == Path.GetFileName(path) &&
+                            (await file.ReadAsByteArrayAsync(ct)).SequenceEqual(bytes) &&
+                            await parts["upload[tag_string]"].ReadAsStringAsync(ct) == ConfiguredTags + " animated" &&
+                            !parts.ContainsKey("upload[parent_id]"), "Booru changed queued video bytes, name, MIME or tags");
+                        if (timeout) throw new TaskCanceledException();
+                        return Json("""{"success":true,"post_id":125}""");
+                    }, (request, _) =>
+                    {
+                        CheckRequest(request, HttpMethod.Get, "/posts.json", host);
+                        Check(Uri.UnescapeDataString(request.RequestUri!.Query) == "?tags=md5:" + digest + "&limit=2",
+                            "Booru reconciled a different file");
+                        return Task.FromResult(platform == "floofgens"
+                            ? Json($$$"""{"posts":[{"id":125,"file":{"md5":"{{{digest}}}"},"flags":{"deleted":false}}]}""")
+                            : Json("""{"posts":[]}"""));
+                    });
+                    using var http = new HttpClient(handler);
+                    var runner = new QueueRunner(store);
+                    Task<IPublisher> Client(ScheduledPost job) => Task.FromResult<IPublisher>(
+                        new BooruClient(http, job.Options.Platform, job.Options.Chat, Key, job.Options.BooruTags));
+                    Check(await runner.RunNextAsync(now, Client, CancellationToken.None), "Booru video did not run");
+                    var sent = await store.PublicationAsync(queued.Id);
+                    Check(platform == "e621" ? sent?.Delivery is { State: DeliveryState.Unknown, Link: null }
+                        : sent?.Delivery is { State: DeliveryState.Sent } && sent.Delivery.Link == $"https://{host}/posts/125",
+                        "Booru did not preserve the video outcome");
+                    await store.RecoverQueueAsync();
+                    Check(!await runner.RunNextAsync(now, Client, CancellationToken.None) && handler.Calls == (timeout ? 2 : 1),
+                        "Booru repeated the video upload");
+                }
+            }
+            finally { folder.Delete(true); }
+        });
+
         await run("Booru tags move with files and undo restores removed tags", () =>
         {
             var draft = new Draft(ImagePath: "first.png", AdditionalImagePaths: ["second.png"], BooruImageTags: ["first_tag", "second_tag"]);

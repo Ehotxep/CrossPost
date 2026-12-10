@@ -45,12 +45,16 @@ public sealed class BooruClient(HttpClient http, string platform, string usernam
     internal static void ValidateTags(string platform, string configured, Draft draft)
     {
         for (var index = 0; index < draft.Images.Length; index++)
-            if (ImageTags(configured, draft, index).Length < 4)
-                throw new InvalidOperationException($"{PublishLimits.Name(platform)}: для изображения {index + 1} нужно минимум четыре разных тега.");
+            if (FileTags(configured, draft, index).Length < 4)
+                throw new InvalidOperationException($"{PublishLimits.Name(platform)}: для файла {index + 1} нужно минимум четыре разных тега.");
     }
 
-    private static string[] ImageTags(string configured, Draft draft, int index) =>
-        Tags(configured, draft.Hashtags + " " + draft.BooruTagsFor(index) + (Draft.IsGif(draft.Images[index]) ? " animated" : ""));
+    private static string[] FileTags(string configured, Draft draft, int index)
+    {
+        var path = draft.Images[index];
+        var animated = Draft.IsGif(path) || Draft.IsVideo(path);
+        return Tags(configured, draft.Hashtags + " " + draft.BooruTagsFor(index) + (animated ? " animated" : ""));
+    }
 
     private HttpRequestMessage Request(HttpMethod method, string path)
     {
@@ -96,7 +100,7 @@ public sealed class BooruClient(HttpClient http, string platform, string usernam
         var paths = draft.Images;
         for (var index = 0; index < paths.Length; index++)
         {
-            var tags = ImageTags(configuredTags, draft, index);
+            var tags = FileTags(configuredTags, draft, index);
             var note = $"Файл {index + 1} из {paths.Length}";
             FileStream file;
             try { file = File.OpenRead(paths[index]); }
@@ -161,7 +165,7 @@ public sealed class BooruClient(HttpClient http, string platform, string usernam
             if (description.Length > 0) body.Add(new StringContent(description), "upload[description]");
             if (parent is not null) body.Add(new StringContent(parent), "upload[parent_id]");
             var attachment = new StreamContent(file);
-            attachment.Headers.ContentType = new MediaTypeHeaderValue(Draft.ImageMimeType(path));
+            attachment.Headers.ContentType = new MediaTypeHeaderValue(Draft.MediaMimeType(path));
             body.Add(attachment, "upload[file]", Path.GetFileName(path));
             request.Content = body;
 

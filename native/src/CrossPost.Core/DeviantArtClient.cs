@@ -116,7 +116,7 @@ public sealed class DeviantArtClient(HttpClient http, DeviantArtSession session,
             new("title", title), new("artist_comments", text), new("is_ai_generated", Flag(aiGenerated)), new("noai", Flag(noAi))
         ])) body.Add(new StringContent(value), key);
         var file = new StreamContent(File.OpenRead(path));
-        file.Headers.ContentType = new MediaTypeHeaderValue(Draft.ImageMimeType(path));
+        file.Headers.ContentType = new MediaTypeHeaderValue(Draft.MediaMimeType(path));
         body.Add(file, "file", Path.GetFileName(path));
         var result = await DeviantArtApi.RequestAsync(http, HttpMethod.Post, DeviantArtApi.Api + "stash/submit",
             body, session.AccessToken, "загрузка в Sta.sh", false, ct);

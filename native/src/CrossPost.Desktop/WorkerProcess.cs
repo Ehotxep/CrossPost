@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 20;
+    private const int ProtocolVersion = 21;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -361,6 +361,17 @@ internal static class WorkerProcess
                     post.Options?.BooruTags != "first second third" || post.Created.UtcDateTime < closed)
                     throw new InvalidOperationException("Booru job changed its platform or settings");
             }
+            var booruVideoIds = await store.ReadDocumentAsync<Guid[]>("booru-video-smoke-ids")
+                ?? throw new InvalidOperationException("Booru video jobs missing");
+            var videoPlatforms = new HashSet<string>();
+            foreach (var id in booruVideoIds)
+            {
+                var post = await WaitFor(id);
+                if (!BooruClient.Supports(post.Platform) || post.Delivery.Kind != post.Platform || !videoPlatforms.Add(post.Platform) ||
+                    !Draft.IsWebM(post.Draft.Images.Single()) || post.Draft.BooruTagsFor(0) != "video_tag" || post.Created.UtcDateTime < closed)
+                    throw new InvalidOperationException("Booru video job changed its file, tags or destination");
+            }
+            if (videoPlatforms.Count != 3) throw new InvalidOperationException("Not all Booru destinations processed WebM");
             var batch = await store.ReadDocumentAsync<Guid[]>("batch-worker-smoke-ids") ?? throw new InvalidOperationException("Linked batch missing");
             var expectedTexts = await store.ReadDocumentAsync<Dictionary<string,string>>("batch-worker-smoke-texts") ?? throw new InvalidOperationException("Expected text variants missing");
             foreach (var id in batch)

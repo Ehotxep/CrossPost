@@ -15,7 +15,7 @@ public sealed record PublicationPreview(string Language, string Text, int TextCo
             var originals = options.SendTelegramPngOriginals && platform == "telegram" ? images.Count(Draft.IsPng) : 0;
             var media = originals > 0 ? $"PNG {(options.TelegramPngInDiscussion ? "в обсуждении" : "ответом на пост")}: {originals}." : "";
             var video = images.FirstOrDefault(Draft.IsVideo);
-            if (video is not null && (platform == "discord" || platform == "telegram" && Draft.IsMp4(video)))
+            if (video is not null && Draft.SupportsVideo(platform, video))
                 media = $"Видео {(Draft.IsMp4(video) ? "MP4" : "WebM")} без перекодирования.";
             if (platform == "telegram" && images.Length > 0 && rendered.PlainText.Length > PublishLimits.TelegramCaption)
                 media = ($"Длинный текст будет отправлен отдельным сообщением перед {(video is not null ? "видео" : "фото")}. " + media).TrimEnd();

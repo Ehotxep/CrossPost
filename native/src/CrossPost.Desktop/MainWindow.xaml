@@ -130,8 +130,8 @@
            </ComboBox>
           </WrapPanel>
          <StackPanel x:Name="BooruTagPanel" Visibility="Collapsed" Margin="0,8,0,8">
-          <TextBlock Text="Теги выбранного изображения для booru" />
-          <TextBox x:Name="BooruImageTagsInput" TextChanged="BooruImageTagsChanged" AutomationProperties.Name="Теги выбранного изображения" />
+          <TextBlock Text="Теги выбранного файла для booru" />
+          <TextBox x:Name="BooruImageTagsInput" TextChanged="BooruImageTagsChanged" AutomationProperties.Name="Теги выбранного файла" />
          </StackPanel>
          <StackPanel x:Name="BlueskyComposer" Visibility="Collapsed" Margin="0,8,0,8">
           <TextBlock Text="ALT выбранного изображения" Margin="0,8,0,0" />
