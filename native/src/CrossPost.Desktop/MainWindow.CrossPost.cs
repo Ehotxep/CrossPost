@@ -21,7 +21,7 @@ public partial class MainWindow
         .Where(value => value.Item1).Select(value => value.Item2).ToArray();
     private sealed record DestinationCandidate(AppOptions Options, bool Enabled, Func<string> Credential)
     {
-        public bool Matches(Draft draft) => Enabled && DestinationRouting.Accepts(Options.RatingRule, draft.ContentLabel);
+        public bool Matches(Draft draft) => Enabled && DestinationRouting.Accepts(Options, draft.ContentLabel);
         public PublishTarget Resolve() => new(Options, Options.Demo ? "demo" : Credential());
     }
 
@@ -122,6 +122,8 @@ public partial class MainWindow
         var uncertain = (await _store.HistoryAsync()).Where(post => post.Delivery.State is DeliveryState.Sending or DeliveryState.Unknown or DeliveryState.Partial)
             .Any(post => targets.Any(target => post.Draft.PlainText == draft.ForPlatform(target.Options.Platform).PlainText && target.Options.Platform == post.Platform && target.Options.Demo == post.Demo && (post.Options?.Chat ?? post.Delivery.ChatId) == target.Options.Chat && post.Options?.TelegramTopicId == target.Options.TelegramTopicId));
         if (uncertain && MessageBox.Show("Есть неподтверждённая отправка этого текста. Проверьте историю и площадки. Повторить с риском дубликата?", "Проверка перед отправкой", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+        if (targets.Any(target => target.Options is { Platform: "deviantart", Demo: false }))
+            details += "\n\nПодтверждая эту отправку, вы принимаете условия DeviantArt для публикации этих работ (deviantart.com/about/policy/).";
         if (targets.Any(target => !target.Options.Demo) && MessageBox.Show((immediate ? "Опубликовать сейчас?" : $"Запланировать на {due.ToLocalTime():dd.MM.yyyy HH:mm}?") + "\n\n" + details,
             "Публикация", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         await SaveDraftAsync(); await WorkerProcess.EnsureStartedAsync();

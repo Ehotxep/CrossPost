@@ -32,7 +32,7 @@ public partial class MainWindow
         _refreshingDestinations = true;
         try
         {
-            ExtraDestinations.ItemsSource = _destinations.Select(p => new DestinationChoice(p, _extraSelected.Contains(p.Id), p.Enabled && DestinationRouting.Accepts(p.Options.RatingRule, SelectedBlueskyLabel))).ToArray();
+            ExtraDestinations.ItemsSource = _destinations.Select(p => new DestinationChoice(p, _extraSelected.Contains(p.Id), p.Enabled && DestinationRouting.Accepts(p.Options, SelectedBlueskyLabel))).ToArray();
             DestinationSettingsList.ItemsSource = _destinations;
             ExtraDestinationHeading.Visibility = _destinations.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -49,10 +49,11 @@ public partial class MainWindow
     }
     private void ShowDestinations(object sender, RoutedEventArgs e) { SelectSettingsCategory("destinations"); SwitchView(SettingsView); }
     private void NewDestination(object sender, RoutedEventArgs e) { if (!_busy) ResetDestinationEditor(); }
-    private string DestinationPlatformKey => DestinationPlatform.SelectedIndex switch { 1 => "discord", 2 => "vk", _ => "telegram" };
+    private string DestinationPlatformKey => DestinationPlatform.SelectedIndex switch { 1 => "discord", 2 => "vk", 3 => "deviantart", _ => "telegram" };
     private void ResetDestinationEditor()
     {
         _editingDestination = null; DestinationSettingsList.SelectedItem = null; DestinationName.Clear(); DestinationAddress.Clear(); DestinationTopic.Clear(); DestinationVkGroup.Clear(); DestinationSecret.Clear();
+        LoadDeviantArtDestination(null);
         DestinationPlatform.SelectedIndex = 0; DestinationDemo.IsChecked = DestinationEnabled.IsChecked = true;
         DestinationPngOriginals.IsChecked = DestinationPngDiscussion.IsChecked = DestinationTelegramSpoiler.IsChecked = false;
         DestinationSpoiler.IsChecked = false; DestinationEmbeds.IsChecked = true; DestinationRating.SelectedIndex = 0;
@@ -61,19 +62,20 @@ public partial class MainWindow
     private void DestinationPlatformChanged(object sender, SelectionChangedEventArgs e) => UpdateDestinationEditorVisibility();
     private void UpdateDestinationEditorVisibility()
     {
-        if (DestinationDiscordOptions is null || DestinationVkPanel is null) return;
+        if (DestinationDiscordOptions is null || DestinationDeviantArtPanel is null) return;
         var platform = DestinationPlatformKey;
         DestinationSecretPanel.Visibility = platform == "telegram" ? Visibility.Collapsed : Visibility.Visible;
-        DestinationSecretLabel.Text = platform == "vk" ? "Пользовательский токен ВКонтакте" : "Webhook Discord — секретная ссылка";
+        DestinationSecretLabel.Text = platform switch { "vk" => "Пользовательский токен ВКонтакте", "deviantart" => "Client Secret DeviantArt", _ => "Webhook Discord — секретная ссылка" };
         DestinationTelegramPanel.Visibility = platform == "telegram" ? Visibility.Visible : Visibility.Collapsed;
         DestinationDiscordOptions.Visibility = platform == "discord" ? Visibility.Visible : Visibility.Collapsed;
         DestinationVkPanel.Visibility = platform == "vk" ? Visibility.Visible : Visibility.Collapsed;
+        DestinationDeviantArtPanel.Visibility = platform == "deviantart" ? Visibility.Visible : Visibility.Collapsed;
     }
     private void DestinationSettingsSelected(object sender, SelectionChangedEventArgs e)
     {
         if (_busy || DestinationSettingsList.SelectedItem is not DestinationProfile profile) return;
         _editingDestination = profile.Id; DestinationEditorHeading.Text = "Изменить назначение";
-        DestinationName.Text = profile.Name; DestinationPlatform.SelectedIndex = profile.Options.Platform switch { "discord" => 1, "vk" => 2, _ => 0 };
+        DestinationName.Text = profile.Name; DestinationPlatform.SelectedIndex = profile.Options.Platform switch { "discord" => 1, "vk" => 2, "deviantart" => 3, _ => 0 };
         DestinationVkGroup.Text = profile.Options.Platform == "vk" ? profile.Options.Chat : "";
         DestinationAddress.Text = profile.Options.Platform == "telegram" ? profile.Options.Chat : "";
         DestinationTopic.Text = profile.Options.TelegramTopicId?.ToString(CultureInfo.InvariantCulture) ?? "";
@@ -81,6 +83,7 @@ public partial class MainWindow
         DestinationPngDiscussion.IsChecked = profile.Options.TelegramPngInDiscussion;
         DestinationTelegramSpoiler.IsChecked = profile.Options.Platform == "telegram" && profile.Options.Spoiler;
         DestinationSecret.Password = profile.Options.Platform is "discord" or "vk" ? SecretVault.LoadDestination(profile.Id) : "";
+        LoadDeviantArtDestination(profile.Options.Platform == "deviantart" ? profile : null);
         DestinationDemo.IsChecked = profile.Options.Demo; DestinationEnabled.IsChecked = profile.Enabled;
         DestinationSpoiler.IsChecked = profile.Options.Spoiler; DestinationEmbeds.IsChecked = profile.Options.SuppressEmbeds;
         DestinationRating.SelectedIndex = RatingIndex(profile.Options.RatingRule); UpdateDestinationEditorVisibility();
@@ -111,6 +114,7 @@ public partial class MainWindow
         if ((await _store.QueueAsync()).Any(j => j.Options.DestinationId == id && j.State == QueueState.Running)) throw new InvalidOperationException("Назначение сейчас отправляет пост. Дождитесь завершения перед изменением.");
         var name = DestinationName.Text.Trim(); if (name.Length is 0 or > 100) throw new InvalidOperationException("Введите название назначения до 100 символов.");
         var platform = DestinationPlatformKey;
+        using var credentialLock = SecretVault.LockDestination(id);
         var demo = DestinationDemo.IsChecked != false; var rating = RatingRule(DestinationRating);
         var chat = DestinationAddress.Text.Trim(); var credential = ""; var secret = DestinationSecret.Password.Trim();
         int? topicId = null;
@@ -127,6 +131,14 @@ public partial class MainWindow
             if (!demo) credential = await new VkClient(_http, secret, chat).InspectAsync(ct);
             await WorkerProcess.RequireCompatibleIfRunningAsync();
         }
+        else if (platform == "deviantart")
+        {
+            var session = await ReadDeviantArtDestinationAsync(id, demo, secret, ct);
+            chat = session?.UserId ?? "demo-" + id;
+            credential = session?.UserId ?? "";
+            secret = session is null ? "" : System.Text.Json.JsonSerializer.Serialize(session);
+            await WorkerProcess.RequireCompatibleIfRunningAsync();
+        }
         else if (secret.Length > 0)
         {
             var endpoint = DiscordEndpoint.Parse(secret); credential = endpoint.Id;
@@ -138,7 +150,8 @@ public partial class MainWindow
         var spoiler = platform == "telegram" ? DestinationTelegramSpoiler.IsChecked == true : DestinationSpoiler.IsChecked == true;
         var options = new AppOptions(demo, chat, platform, spoiler, DestinationEmbeds.IsChecked != false, DestinationId: id, RatingRule: rating, TelegramTopicId: topicId,
             SendTelegramPngOriginals: platform == "telegram" && (DestinationPngOriginals.IsChecked == true || DestinationPngDiscussion.IsChecked == true),
-            TelegramPngInDiscussion: platform == "telegram" && DestinationPngDiscussion.IsChecked == true);
+            TelegramPngInDiscussion: platform == "telegram" && DestinationPngDiscussion.IsChecked == true,
+            DeviantArtAiGenerated: DeviantArtAiGenerated.IsChecked == true, DeviantArtNoAi: DeviantArtNoAi.IsChecked == true);
         if (options.TelegramPngInDiscussion && options.TelegramTopicId is not null)
             throw new InvalidOperationException("Обсуждение PNG доступно для канала. Для темы форума выберите ответ на пост.");
         if (_destinations.Any(p => p.Id != id && p.Options.Platform == platform && p.Options.Chat == chat && p.Options.TelegramTopicId == topicId && p.Options.Demo == demo)) throw new InvalidOperationException("Такое назначение уже есть в списке.");
@@ -149,7 +162,7 @@ public partial class MainWindow
         var updated = _destinations.Where(p => p.Id != id).Append(profile).ToArray();
         ct.ThrowIfCancellationRequested(); MainContent.IsEnabled = false;
         await MigrationSettingsCommit.ApplyAsync(_store, new() { ["destinations"] = updated },
-            new() { ["destination:" + id] = platform is "discord" or "vk" ? secret : "" });
+            new() { ["destination:" + id] = platform is "discord" or "vk" or "deviantart" ? secret : "" });
         _destinations = updated; RefreshDestinations(); ResetDestinationEditor(); RenderTargetSummary();
         StatusLabel.Text = "Назначение сохранено. Сообщения не публиковались.";
     }
@@ -162,6 +175,7 @@ public partial class MainWindow
             if ((await _store.QueueAsync()).Any(j => j.Options.DestinationId == id && j.State is QueueState.Pending or QueueState.Paused or QueueState.Running)) throw new InvalidOperationException("Сначала завершите или отмените задания этого назначения.");
             MainContent.IsEnabled = false;
             var updated = _destinations.Where(p => p.Id != id).ToArray();
+            using var credentialLock = SecretVault.LockDestination(id);
             await _store.SaveDocumentAsync("destinations", updated); SecretVault.DeleteDestination(id);
             _destinations = updated; _extraSelected.Remove(id); await SaveDraftAsync();
             RefreshDestinations(); ResetDestinationEditor(); RenderTargetSummary(); StatusLabel.Text = "Назначение удалено.";

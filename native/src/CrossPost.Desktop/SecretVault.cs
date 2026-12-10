@@ -26,6 +26,14 @@ internal static class SecretVault
         if (platform != "discord" || !Guid.TryParseExact(id, "N", out _)) throw new ArgumentException("Некорректный идентификатор webhook.");
         return Path.Combine(App.DataFolder, "destination-secrets", id + ".dpapi");
     }
+    public static FileStream LockDestination(string id)
+    {
+        var path = DestinationPath("discord", id) + ".lock";
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        try { return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None); }
+        catch (IOException) { throw new InvalidOperationException("Подключение обновляется фоновым процессом. Повторите действие после обновления."); }
+    }
+
     public static string LoadDestination(string id) => id.Length == 0 ? Load("discord") : Load("destination:" + id);
     public static void DeleteDestination(string id) => File.Delete(DestinationPath("discord", id));
     public static string Load(string platform = "telegram")

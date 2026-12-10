@@ -27,6 +27,9 @@ public record PublishTarget(AppOptions Options, string CredentialId)
     {
         if (Options.Platform == "vk" && (Options.DestinationId.Length == 0 || VkClient.NormalizeGroup(Options.Chat) != Options.Chat))
             throw new InvalidOperationException("Сохраните назначение ВКонтакте с числовым ID сообщества.");
+        if (Options.Platform == "deviantart" && (Options.DestinationId.Length == 0 ||
+            !Options.Demo && (!Guid.TryParseExact(Options.Chat, "D", out _) || Options.Chat != CredentialId)))
+            throw new InvalidOperationException("Сохраните подтверждённое назначение DeviantArt.");
         if (!Options.Demo && (string.IsNullOrWhiteSpace(Options.Chat) || string.IsNullOrWhiteSpace(CredentialId)))
             throw new InvalidOperationException($"{PublishLimits.Name(Options.Platform)}: сохраните настройки назначения.");
     }

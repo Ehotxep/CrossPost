@@ -19,12 +19,14 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
     public string Html => WebUtility.HtmlEncode(PlainText);
     public void Validate(string platform = "telegram", bool allowImagePreparation = false)
     {
-        if (platform is not ("telegram" or "discord" or "bluesky" or "vk")) throw new InvalidOperationException("Эта площадка ещё не поддерживается.");
+        if (platform is not ("telegram" or "discord" or "bluesky" or "vk" or "deviantart")) throw new InvalidOperationException("Эта площадка ещё не поддерживается.");
+        if (platform == "deviantart" && (Images.Length == 0 || ContentLabel == "explicit"))
+            throw new InvalidOperationException(Images.Length == 0 ? "Для DeviantArt добавьте изображение." : "DeviantArt не принимает откровенный контент.");
         var textLimit = PublishLimits.Text(platform);
         var actual = ForPlatform(platform);
         var content = platform == "bluesky" ? BlueskyText.Build(actual.PlainText).Text : actual.PlainText;
         var imageLimit = platform == "bluesky" ? (allowImagePreparation ? PublishLimits.DiscordImage : PublishLimits.BlueskyImage)
-            : platform == "discord" ? PublishLimits.DiscordImage : PublishLimits.TelegramImage;
+            : platform == "discord" ? PublishLimits.DiscordImage : platform == "deviantart" ? 30L * 1024 * 1024 : PublishLimits.TelegramImage;
         if (string.IsNullOrWhiteSpace(actual.PlainText) && Images.Length == 0)
             throw new InvalidOperationException("Добавьте текст или изображение.");
         if (PublishLimits.Count(content, platform) > textLimit)
@@ -56,9 +58,11 @@ public enum DeliveryState { Sending, Sent, Refused, Partial, Unknown }
 public enum TelegramOriginalsState { Pending, Sent, Refused, Unknown }
 public record TelegramOriginalsDelivery(TelegramOriginalsState State, int Count, long[] MessageIds, bool VerifiedByUser = false, string? ReplyChatId = null, long? ReplyMessageId = null);
 
+public record PublishedItem(string Id, string Link);
+
 public record Delivery(DeliveryState State, string ChatId, long? EditMessageId = null,
     long? MediaMessageId = null, string Kind = "text", string Error = "", string? Link = null,
-    long[]? MediaMessageIds = null, string? RemoteMessageId = null, string[]? AttachmentIds = null, string? SentText = null, string? ContentId = null, TelegramOriginalsDelivery? TelegramOriginals = null)
+    long[]? MediaMessageIds = null, string? RemoteMessageId = null, string[]? AttachmentIds = null, string? SentText = null, string? ContentId = null, TelegramOriginalsDelivery? TelegramOriginals = null, PublishedItem[]? PublishedItems = null)
 {
     [JsonIgnore]
     public long[] AllMediaMessageIds => MediaMessageIds ?? (MediaMessageId is { } id ? [id] : []);
@@ -70,7 +74,7 @@ public record Delivery(DeliveryState State, string ChatId, long? EditMessageId =
 }
 public record Publication(Guid Id, DateTimeOffset Created, Draft Draft, bool Demo,
     string BotId, Delivery Delivery, string EditText, int Revision = 1, string EditState = "", Guid? QueueId = null, string Platform = "telegram", AppOptions? Options = null, Guid? WorkId = null);
-public record AppOptions(bool Demo = true, string Chat = "", string Platform = "telegram", bool Spoiler = false, bool SuppressEmbeds = true, string ContentLabel = "sfw", string TextLanguage = "ru", string DestinationId = "", string RatingRule = "all", string DestinationName = "", int? TelegramTopicId = null, bool SendTelegramPngOriginals = false, bool TelegramPngInDiscussion = false, string[]? BlueskyLanguages = null);
+public record AppOptions(bool Demo = true, string Chat = "", string Platform = "telegram", bool Spoiler = false, bool SuppressEmbeds = true, string ContentLabel = "sfw", string TextLanguage = "ru", string DestinationId = "", string RatingRule = "all", string DestinationName = "", int? TelegramTopicId = null, bool SendTelegramPngOriginals = false, bool TelegramPngInDiscussion = false, string[]? BlueskyLanguages = null, bool DeviantArtAiGenerated = true, bool DeviantArtNoAi = true);
 public record BlueskyOptions(bool Demo = true, string Handle = "", string Did = "", string Pds = "", string ContentLabel = "sfw", string[]? Languages = null)
 {
     public AppOptions PublishOptions => new(Demo, Did, "bluesky", ContentLabel: ContentLabel, BlueskyLanguages: Languages);

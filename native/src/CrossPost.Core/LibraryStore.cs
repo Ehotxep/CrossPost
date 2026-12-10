@@ -5,7 +5,7 @@ namespace CrossPost.Core;
 
 public sealed partial class Store
 {
-    public const int SchemaVersion = 11;
+    public const int SchemaVersion = 12;
     internal Task<SqliteConnection> OpenForImportAsync() => OpenAsync();
     public async Task<string> BackupAsync(string reason)
     {
@@ -137,6 +137,8 @@ public sealed partial class Store
                 ids = ids.Append("url:" + uri.GetLeftPart(UriPartial.Path).TrimEnd('/')).Distinct().ToArray();
             }
         }
+        if (publication.Platform == "deviantart" && publication.Delivery.PublishedItems is { } items)
+            ids = ids.Concat(items.SelectMany(item => new[] { item.Id, "url:" + item.Link })).Distinct().ToArray();
         if (publication.Platform == "vk")
         {
             target = "-" + target;

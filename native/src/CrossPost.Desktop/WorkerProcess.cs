@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 12;
+    private const int ProtocolVersion = 13;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -143,6 +143,23 @@ internal static class WorkerProcess
                             {
                                 var profiles = await store.ReadDocumentAsync<DestinationProfile[]>("destinations") ?? [];
                                 DestinationRouting.RequireForJob(job, profiles);
+                                if (job.Options.Platform == "deviantart")
+                                {
+                                    if (job.Options.Demo) return new DemoDeviantArt();
+                                    try
+                                    {
+                                        using var credentialLock = SecretVault.LockDestination(job.Options.DestinationId);
+                                        var session = ReadDeviantArtSession(job.Options.DestinationId);
+                                        if (session is null || session.UserId != job.BotId || session.UserId != job.Options.Chat)
+                                            throw new InvalidOperationException("Подключение DeviantArt изменилось. Проверьте назначение.");
+                                        var client = new DeviantArtClient(http, session, job.Options.DeviantArtAiGenerated, job.Options.DeviantArtNoAi);
+                                        var renewed = await client.RefreshAsync(operation.Token);
+                                        if (renewed == session) return client;
+                                        SecretVault.Save(JsonSerializer.Serialize(renewed), "destination:" + job.Options.DestinationId);
+                                        return new DeviantArtClient(http, renewed, job.Options.DeviantArtAiGenerated, job.Options.DeviantArtNoAi);
+                                    }
+                                    catch (InvalidOperationException error) { throw new QueuePausedException(error.Message); }
+                                }
                                 if (job.Options.Platform == "vk")
                                 {
                                     if (job.Options.Demo) return new DemoVk();
@@ -214,6 +231,14 @@ internal static class WorkerProcess
             }
         }
     }
+    internal static DeviantArtSession? ReadDeviantArtSession(string id)
+    {
+        var stored = SecretVault.LoadDestination(id);
+        if (stored.Length == 0) return null;
+        try { return JsonSerializer.Deserialize<DeviantArtSession>(stored); }
+        catch (JsonException) { return null; }
+    }
+
     public static async Task<int> VerifySmokeAsync()
     {
         try
@@ -271,6 +296,11 @@ internal static class WorkerProcess
                         throw new InvalidOperationException("Worker did not confirm the demo PNG replies");
                 }
             }
+            var daId = await store.ReadDocumentAsync<Guid?>("deviantart-worker-smoke-id") ?? throw new InvalidOperationException("DeviantArt queue job missing");
+            var da = await WaitFor(daId);
+            if (da.Platform != "deviantart" || da.Delivery.Kind != "deviantart" || da.Options?.DeviantArtAiGenerated != false ||
+                da.Created.UtcDateTime < closed)
+                throw new InvalidOperationException("DeviantArt demo job did not preserve the saved options in the background worker");
             var batch = await store.ReadDocumentAsync<Guid[]>("batch-worker-smoke-ids") ?? throw new InvalidOperationException("Linked batch missing");
             var expectedTexts = await store.ReadDocumentAsync<Dictionary<string,string>>("batch-worker-smoke-texts") ?? throw new InvalidOperationException("Expected text variants missing");
             foreach (var id in batch)
