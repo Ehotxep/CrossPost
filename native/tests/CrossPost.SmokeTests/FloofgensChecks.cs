@@ -182,7 +182,7 @@ internal static class FloofgensChecks
                     var preview = PublicationPreview.Build(draft, options);
                     Check(preview.Error is null && preview.Media.Contains(extension) &&
                         PublicationPreview.Build(draft, options with { BooruTags = "one two" }).Error?.Contains("четыре разных тега") == true &&
-                        PublicationPreview.Build(draft, new(Platform: "bluesky")).Error is not null &&
+                        PublicationPreview.Build(draft, new(Platform: "deviantart")).Error is not null &&
                         PublicationPreview.Build(draft with { AdditionalImagePaths = ["other.png"] }, options).Error?.Contains("один файл") == true,
                         "Booru video preview lost the format or accepted invalid settings");
                     using (var oversized = File.OpenWrite(path)) oversized.SetLength(30L * 1024 * 1024 + 1);

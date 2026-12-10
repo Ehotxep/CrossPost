@@ -18,6 +18,7 @@ public sealed partial class Store
         command.CommandText = """
             SELECT json FROM publications
             WHERE $problems = 0 OR json_extract(json, '$.Delivery.State') IN ($refused, $partial, $unknown)
+                OR json_extract(json, '$.PendingMediaPath') IS NOT NULL
             ORDER BY created DESC, id DESC
             LIMIT $limit OFFSET $offset
             """;
@@ -78,8 +79,10 @@ public sealed partial class Store
         Publication publication, Publication? previous)
     {
         var message = JournalMessage(publication);
-        if (previous is not null && message == JournalMessage(previous)) return;
-        await AppendPublicationEventAsync(connection, transaction, publication.Id, message);
+        if (previous is null || message != JournalMessage(previous))
+            await AppendPublicationEventAsync(connection, transaction, publication.Id, message);
+        if (!string.IsNullOrWhiteSpace(publication.MediaEditState) && publication.MediaEditState != previous?.MediaEditState)
+            await AppendPublicationEventAsync(connection, transaction, publication.Id, publication.MediaEditState);
     }
 
     private static async Task AppendPublicationEventAsync(SqliteConnection connection, SqliteTransaction transaction, Guid id, string message)

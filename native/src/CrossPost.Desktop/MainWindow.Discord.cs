@@ -10,7 +10,7 @@ public partial class MainWindow
     private AppOptions CurrentOptions => PlatformPicker?.SelectedIndex switch { 1 => _discord.PublishOptions, 2 => _bluesky.PublishOptions with { ContentLabel = SelectedBlueskyLabel }, _ => _options };
     private string CurrentPlatformLabel => PublishLimits.Name(CurrentOptions.Platform);
     private string CurrentCredentialId => CurrentOptions.Platform switch { "discord" => DiscordEndpoint.Parse(SecretVault.Load("discord")).Id, "bluesky" => _bluesky.Did, _ => TelegramClient.BotId(SecretVault.Load()) };
-    private static bool CanEdit(Publication? publication) => publication?.Platform is ("telegram" or "discord") && publication?.Delivery.Kind != "telegram-forward" && (publication?.Delivery.EditMessageId is not null || publication?.Delivery.RemoteMessageId is not null);
+    private static bool CanEdit(Publication? publication) => publication?.Platform is ("telegram" or "discord") && publication.PendingMediaPath is null && publication.Delivery.Kind != "telegram-forward" && (publication.Delivery.EditMessageId is not null || publication.Delivery.RemoteMessageId is not null);
     private async Task InitializeDiscordAsync()
     {
         _discord = await _store.ReadDocumentAsync<DiscordOptions>("discord-options") ?? new();

@@ -148,6 +148,38 @@ public sealed partial class DiscordClient(HttpClient http, DiscordEndpoint endpo
         catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
         { return new(false, true, "Изменение Discord не подтверждено. Проверьте сообщение."); }
     }
+
+    public async Task<EditResult> ReplaceMediaAsync(Publication publication, int index, string path, CancellationToken ct)
+    {
+        if (publication.BotId != endpoint.Id || publication.Delivery.RemoteMessageId is not { } message ||
+            !Regex.IsMatch(message, @"^[1-9]\d{0,31}$") || publication.Delivery.ChatId != expectedChannel ||
+            publication.Delivery.AttachmentIds is not { } ids || ids.Any(id => !Regex.IsMatch(id, @"^[1-9]\d{0,31}$")))
+            return new(false, Error: "Замена требует исходного webhook и подтверждённых вложений.");
+        try { await CheckTargetAsync(ct); }
+        catch (InvalidOperationException error) { return new(false, Error: error.Message); }
+
+        var files = ids.Select(id => (object)new { id }).ToArray();
+        var filename = (publication.Options?.Spoiler == true ? "SPOILER_" : "") + Path.GetFileName(path);
+        files[index] = new { id = 0, filename };
+        using var body = new MultipartFormDataContent();
+        var file = new StreamContent(File.OpenRead(path));
+        file.Headers.ContentType = new MediaTypeHeaderValue(Draft.MediaMimeType(path));
+        body.Add(file, "files[0]", filename);
+        body.Add(new StringContent(JsonSerializer.Serialize(new { attachments = files, allowed_mentions = Mentions }), Encoding.UTF8, "application/json"), "payload_json");
+        try
+        {
+            var reply = await CallAsync(HttpMethod.Patch, new Uri(endpoint.Uri + "/messages/" + message), body, true, ct);
+            var actual = reply.GetProperty("attachments").EnumerateArray().Select(item => Id(item, "id")).ToArray();
+            if (Id(reply, "id") != message || Id(reply, "channel_id") != expectedChannel || actual.Length != ids.Length ||
+                actual.Distinct().Count() != ids.Length || actual[index] == ids[index] ||
+                actual.Where((_, position) => position != index).SequenceEqual(ids.Where((_, position) => position != index)) == false)
+                throw new JsonException();
+            return new(true, AttachmentIds: actual);
+        }
+        catch (DiscordFailure error) { return new(false, error.Unknown, error.Message); }
+        catch (Exception error) when (error is JsonException or KeyNotFoundException or InvalidOperationException)
+        { return new(false, true, "Discord не подтвердил замену вложения. Проверьте сообщение."); }
+    }
 }
 
 public sealed class DemoDiscord : IPublisher

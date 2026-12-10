@@ -58,6 +58,7 @@ public partial class MainWindow
     private async Task PrepareBlueskyDraftAsync(CancellationToken ct)
     {
         if (_images.Count == 0) throw new InvalidOperationException("Добавьте изображения для подготовки.");
+        if (_images.Any(Draft.IsVideo)) throw new InvalidOperationException("Для MP4 используйте «Подготовить видео…».");
         var draft = CurrentDraft; draft.Validate("bluesky", allowImagePreparation: true);
         StatusLabel.Text = "Подготавливаю отдельные копии изображений…";
         var files = await BlueskyMedia.PrepareAsync(draft.Images, ct);

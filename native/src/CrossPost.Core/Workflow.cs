@@ -87,17 +87,93 @@ public sealed class Workflow(Store store)
 
     public async Task<(Publication Publication, EditResult Result)> EditAsync(IPublisher publisher, Publication publication, string text, CancellationToken ct)
     {
+        if (publication.PendingMediaPath is not null)
+            throw new InvalidOperationException("Сначала проверьте результат замены вложения на площадке.");
         // Persist attempted edit before network I/O so a restart cannot conceal uncertainty.
         var pending = publication with { Revision = publication.Revision + 1, EditState = "Результат изменения не подтверждён" };
-        await store.SavePublicationAsync(pending);
+        if (!await store.UpdatePublicationAsync(pending, publication.Revision))
+            throw new InvalidOperationException("Запись изменилась. Обновите историю и повторите действие.");
         EditResult result;
         try { result = await publisher.EditAsync(publication, text, ct); }
         catch (OperationCanceledException) { result = new(false, true, "Редактирование прервано. Проверьте сообщение."); }
         catch (Exception error) { result = new(false, true, error.Message); }
         var updated = pending with { EditText = result.Confirmed ? text : publication.EditText,
             EditState = result.Confirmed ? "Изменено" : result.Unknown ? "Результат изменения неизвестен" : "Изменение отклонено" };
-        await store.SavePublicationAsync(updated);
+        if (!await store.UpdatePublicationAsync(updated, pending.Revision))
+            throw new InvalidOperationException("Запись изменилась во время редактирования. Проверьте сообщение на площадке.");
         return (updated, result);
+    }
+
+    public static bool CanReplaceMedia(Publication? publication)
+    {
+        if (publication is not { Delivery.State: DeliveryState.Sent, PendingMediaPath: null } || publication.Draft.Images.Length == 0) return false;
+        var count = publication.Draft.Images.Length;
+        return publication.Platform switch
+        {
+            "telegram" => publication.Delivery.Kind is "caption" or "text" && publication.Delivery.AllMediaMessageIds.Length == count &&
+                publication.Delivery.TelegramOriginals is null && publication.Options?.SendTelegramPngOriginals != true,
+            "discord" => publication.Delivery.RemoteMessageId is not null && publication.Delivery.AttachmentIds?.Length == count,
+            _ => false
+        };
+    }
+
+    public async Task<EditResult> ReplaceMediaAsync(IPublisher publisher, Publication publication, int index, string path, CancellationToken ct)
+    {
+        if (!CanReplaceMedia(publication) || index < 0 || index >= publication.Draft.Images.Length)
+            throw new InvalidOperationException("Замена вложения для этой записи недоступна.");
+        if (Draft.IsVideo(path) != Draft.IsVideo(publication.Draft.Images[index]))
+            throw new InvalidOperationException("Выберите файл того же типа: изображение или видео.");
+        new Draft(ImagePath: path).Validate(publication.Platform);
+        var folder = Path.Combine(store.Folder, "edited-media", Guid.NewGuid().ToString("N"));
+        var media = Path.Combine(folder, Path.GetFileName(path));
+        Publication pending;
+        Draft updatedDraft;
+        try
+        {
+            Directory.CreateDirectory(folder);
+            await using (var source = File.OpenRead(path))
+            await using (var target = File.Create(media))
+                await source.CopyToAsync(target, ct);
+            new Draft(ImagePath: media).Validate(publication.Platform);
+            await publication.Draft.CheckReplacementContentAsync(index, media, ct);
+            updatedDraft = publication.Draft.ReplaceImage(index, media);
+            ct.ThrowIfCancellationRequested();
+            pending = publication with { Revision = publication.Revision + 1, PendingMediaPath = media, MediaEditState = "Подтверждение замены не получено. Проверьте сообщение на площадке." };
+            if (!await store.UpdatePublicationAsync(pending, publication.Revision))
+                throw new InvalidOperationException("Запись изменилась. Обновите историю и повторите действие.");
+        }
+        catch
+        {
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            throw;
+        }
+
+        EditResult result;
+        try { result = publication.Demo ? new(true) : await publisher.ReplaceMediaAsync(publication, index, media, ct); }
+        catch (Exception)
+        { result = new(false, true, "Результат замены неизвестен. Проверьте сообщение на площадке."); }
+        var updated = pending with
+        {
+            Revision = pending.Revision + 1,
+            Draft = result.Confirmed ? updatedDraft : publication.Draft,
+            Delivery = result.Confirmed && result.AttachmentIds is not null ? publication.Delivery with { AttachmentIds = result.AttachmentIds } : publication.Delivery,
+            MediaEditState = result.Confirmed ? "Вложение заменено." : result.Error,
+            PendingMediaPath = result.Unknown ? media : null
+        };
+        if (!await store.UpdatePublicationAsync(updated, pending.Revision))
+            throw new InvalidOperationException("История изменилась во время замены. Проверьте сообщение на площадке.");
+        if (!result.Confirmed && !result.Unknown) Directory.Delete(folder, true);
+        return result;
+    }
+
+    public async Task ConfirmMediaUnchangedAsync(Publication publication)
+    {
+        if (publication.PendingMediaPath is null || !await store.UpdatePublicationAsync(publication with
+        {
+            Revision = publication.Revision + 1, PendingMediaPath = null,
+            MediaEditState = "Пользователь подтвердил, что вложение на площадке осталось прежним."
+        }, publication.Revision))
+            throw new InvalidOperationException("Запись изменилась. Обновите историю.");
     }
 }
 

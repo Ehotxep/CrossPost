@@ -1175,6 +1175,7 @@ await MigrationChecks.RunAsync(Run);
 await TelegramTopicChecks.RunAsync(Run);
 await DestinationChecks.RunAsync(Run);
 await DiscordChecks.RunAsync(Run);
+await MediaEditChecks.RunAsync(Run);
 await BlueskyChecks.RunAsync(Run);
 await VkChecks.RunAsync(Run);
 await DeviantArtChecks.RunAsync(Run);

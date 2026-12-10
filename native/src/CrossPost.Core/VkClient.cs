@@ -77,12 +77,12 @@ public sealed class VkClient(HttpClient http, string token, string groupId, stri
         {
             await InspectAsync(ct);
             foreach (var path in draft.Images)
-                attachments.Add(await UploadPhotoAsync(path, ct));
+                attachments.Add(Draft.IsMp4(path) ? await UploadVideoAsync(path, draft.Title, ct) : await UploadPhotoAsync(path, ct));
         }
         catch (Exception error) when (error is VkFailure or InvalidOperationException)
         { return pending with { State = DeliveryState.Refused, Error = error.Message }; }
         catch (Exception error) when (error is JsonException or KeyNotFoundException or IOException or UnauthorizedAccessException or FormatException or IndexOutOfRangeException)
-        { return pending with { State = DeliveryState.Refused, Error = "Не удалось подготовить фото ВКонтакте. Пост не создавался." }; }
+        { return pending with { State = DeliveryState.Refused, Error = "Не удалось подготовить вложение ВКонтакте. Пост не создавался." }; }
 
         if (ct.IsCancellationRequested)
             return pending with { State = DeliveryState.Refused, Error = "Публикация ВКонтакте отменена до отправки." };
@@ -101,6 +101,25 @@ public sealed class VkClient(HttpClient http, string token, string groupId, stri
         { return pending with { State = DeliveryState.Unknown, Error = "ВКонтакте не подтвердил создание записи. Проверьте стену сообщества." }; }
         if (checkpoint is not null) await checkpoint(delivery);
         return delivery;
+    }
+
+    private async Task<string> UploadVideoAsync(string path, string title, CancellationToken ct)
+    {
+        var name = string.IsNullOrWhiteSpace(title) ? Path.GetFileNameWithoutExtension(path) : title.Trim();
+        var server = await CallAsync("video.save", ct, fields: [("group_id", groupId), ("name", name[..Math.Min(name.Length, 128)]), ("wallpost", "0"), ("is_private", "0")]);
+        if (!Uri.TryCreate(server.GetProperty("upload_url").GetString(), UriKind.Absolute, out var url) || !IsUploadUrl(url))
+            throw new VkFailure("ВКонтакте вернул неподдерживаемый адрес загрузки видео. Запись на стене не создавалась.");
+        if (server.GetProperty("owner_id").GetInt64().ToString(CultureInfo.InvariantCulture) != "-" + groupId)
+            throw new VkFailure("ВКонтакте вернул видео для другого сообщества.");
+        var videoId = PositiveId(server, "video_id");
+        using var form = new MultipartFormDataContent();
+        var file = new StreamContent(File.OpenRead(path));
+        file.Headers.ContentType = new MediaTypeHeaderValue("video/mp4");
+        form.Add(file, "video_file", Path.GetFileName(path));
+        var uploaded = await PostAsync(url, form, "загрузка видео", false, ct);
+        if (uploaded.ValueKind != JsonValueKind.Object || uploaded.TryGetProperty("error", out _) || PositiveId(uploaded, "video_id") != videoId)
+            throw new VkFailure("ВКонтакте не подтвердил загрузку видео. Запись на стене не создавалась.");
+        return $"video-{groupId}_{videoId}";
     }
 
     private async Task<string> UploadPhotoAsync(string path, CancellationToken ct)

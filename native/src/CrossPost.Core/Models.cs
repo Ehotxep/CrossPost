@@ -18,8 +18,8 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
     public static bool IsMp4(string path) => Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
     public static bool IsWebM(string path) => Path.GetExtension(path).Equals(".webm", StringComparison.OrdinalIgnoreCase);
     public static bool IsVideo(string path) => IsMp4(path) || IsWebM(path);
-    internal static bool SupportsVideo(string platform, string path) =>
-        platform == "discord" || BooruClient.Supports(platform) || platform == "telegram" && IsMp4(path);
+    public static bool SupportsVideo(string platform, string path) =>
+        platform == "discord" || BooruClient.Supports(platform) || platform is ("telegram" or "bluesky" or "vk") && IsMp4(path);
     public static bool IsEditorMedia(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".gif" or ".mp4" or ".webm";
 
     private static bool IsMp4Brand(ReadOnlySpan<byte> brand) =>
@@ -100,7 +100,9 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
             throw new InvalidOperationException("Bluesky: текст превышает лимит 3000 байт UTF-8, даже если графем не больше 300.");
         var maxImages = platform == "bluesky" ? 4 : 10;
         if (Images.Length > maxImages) throw new InvalidOperationException($"{PublishLimits.Name(platform)}: до {maxImages} изображений в одном посте.");
-        if (platform == "bluesky" && (AltTexts ?? []).Any(alt => PublishLimits.Count(alt ?? "", "bluesky") > 2000))
+        if (platform == "bluesky" && video is not null && AltFor(0).Length > 1000)
+            throw new InvalidOperationException("Bluesky: описание видео должно быть не длиннее 1000 символов.");
+        if (platform == "bluesky" && video is null && (AltTexts ?? []).Any(alt => PublishLimits.Count(alt ?? "", "bluesky") > 2000))
             throw new InvalidOperationException("Bluesky: описание изображения должно быть не длиннее 2000 графем.");
         if (Images.Distinct(StringComparer.OrdinalIgnoreCase).Count() != Images.Length)
             throw new InvalidOperationException("Одно изображение добавлено несколько раз.");
@@ -113,9 +115,10 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
             var size = new FileInfo(path).Length;
             if (video is not null)
             {
-                if (size > (platform == "telegram" ? PublishLimits.TelegramVideo : imageLimit))
+                var limit = PublishLimits.Video(platform);
+                if (size > limit)
                     throw new InvalidOperationException(platform == "telegram" ? "Telegram: видео MP4 должно быть не больше 50 МБ."
-                        : $"{PublishLimits.Name(platform)}: видео должно быть не больше {imageLimit / 1024 / 1024} MiB.");
+                        : $"{PublishLimits.Name(platform)}: видео должно быть не больше {limit / 1024 / 1024} MiB.");
                 if (IsMp4(path)) ValidateMp4(path);
                 else ValidateWebM(path);
                 continue;
@@ -153,7 +156,8 @@ public record Delivery(DeliveryState State, string ChatId, long? EditMessageId =
         : this with { State = DeliveryState.Unknown, Error = error };
 }
 public record Publication(Guid Id, DateTimeOffset Created, Draft Draft, bool Demo,
-    string BotId, Delivery Delivery, string EditText, int Revision = 1, string EditState = "", Guid? QueueId = null, string Platform = "telegram", AppOptions? Options = null, Guid? WorkId = null);
+    string BotId, Delivery Delivery, string EditText, int Revision = 1, string EditState = "", Guid? QueueId = null, string Platform = "telegram", AppOptions? Options = null, Guid? WorkId = null,
+    string MediaEditState = "", string? PendingMediaPath = null);
 public record AppOptions(bool Demo = true, string Chat = "", string Platform = "telegram", bool Spoiler = false, bool SuppressEmbeds = true, string ContentLabel = "sfw", string TextLanguage = "ru", string DestinationId = "", string RatingRule = "all", string DestinationName = "", int? TelegramTopicId = null, bool SendTelegramPngOriginals = false, bool TelegramPngInDiscussion = false, string[]? BlueskyLanguages = null, bool DeviantArtAiGenerated = true, bool DeviantArtNoAi = true, [property: JsonPropertyName("FloofgensTags")] string BooruTags = "", string DeviantArtGalleryId = "", bool BooruUseLinkedSources = false);
 public record BlueskyOptions(bool Demo = true, string Handle = "", string Did = "", string Pds = "", string ContentLabel = "sfw", string[]? Languages = null)
 {
@@ -164,7 +168,7 @@ public record DiscordOptions(bool Demo = true, string WebhookId = "", string Cha
 {
     public AppOptions PublishOptions => new(Demo, ChannelId, "discord", Spoiler, SuppressEmbeds, RatingRule: RatingRule);
 }
-public record EditResult(bool Confirmed, bool Unknown = false, string Error = "");
+public record EditResult(bool Confirmed, bool Unknown = false, string Error = "", string[]? AttachmentIds = null);
 
 public interface IPublisher
 {
@@ -172,4 +176,6 @@ public interface IPublisher
     Task<Delivery> SendAsync(string chat, Draft draft, CancellationToken cancellationToken,
         Func<Delivery, Task>? checkpoint = null);
     Task<EditResult> EditAsync(Publication publication, string text, CancellationToken cancellationToken);
+    Task<EditResult> ReplaceMediaAsync(Publication publication, int index, string path, CancellationToken cancellationToken) =>
+        Task.FromResult(new EditResult(false, Error: "Площадка не поддерживает замену файла."));
 }

@@ -79,7 +79,7 @@ public sealed class VkIdLogin
     public Uri AuthorizationUrl => new("https://id.vk.com/authorize?" + string.Join("&", new KeyValuePair<string, string>[]
     {
         new("response_type", "code"), new("client_id", _appId), new("redirect_uri", _redirect.AbsoluteUri),
-        new("scope", "wall photos groups"), new("state", _state),
+        new("scope", "wall photos groups video"), new("state", _state),
         new("code_challenge", Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(_verifier)))), new("code_challenge_method", "S256")
     }.Select(pair => pair.Key + "=" + Uri.EscapeDataString(pair.Value))));
 

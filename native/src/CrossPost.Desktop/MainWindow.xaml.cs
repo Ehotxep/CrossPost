@@ -148,6 +148,13 @@ public partial class MainWindow : Window
         ApplyHistoryFilters();
         if (HistoryList.Items.Count != 0 || !await OpenHistoryRecordAsync(sent.Id) || _selected?.Id != sent.Id || HistoryQuery.Text.Length != 0)
             throw new InvalidOperationException("Opening an existing publication did not clear the filter hiding it");
+        var replacement = Path.Combine(App.DataFolder, "history-replacement.png");
+        File.Copy(paths[0], replacement);
+        var mediaEdit = await workflow.ReplaceMediaAsync(new DemoTelegram(), _selected, 1, replacement, CancellationToken.None);
+        await LoadHistoryAsync();
+        if (!mediaEdit.Confirmed || !ReplacePublishedButton.IsEnabled || _selected?.Draft.Images[1] == paths[0] ||
+            Path.GetFileName(_selected?.Draft.Images[1]) != "history-replacement.png" || _selected?.EditText != "Изменённая подпись")
+            throw new InvalidOperationException("WPF could not save and display a confirmed media replacement");
         App.TraceSmoke("draft collection and editor switching");
         await RunDraftCollectionSmokeAsync();
         SwitchView(HistoryView); UpdateLayout(); SwitchView(SettingsView); UpdateLayout(); SwitchView(QueueView); UpdateLayout(); SwitchView(ComposeView);
@@ -200,6 +207,11 @@ public partial class MainWindow : Window
             throw new InvalidOperationException("WebM was not offered for all three Booru destinations");
         var booruVideoJobs = await planner.AddBatchAsync(booruVideo, booruTargets, due);
         await _store.SaveDocumentAsync("booru-video-smoke-ids", booruVideoJobs.Select(job => job.Id).ToArray());
+        var vk = _destinations.Single(profile => profile.Options.Platform == "vk");
+        var otherVideo = telegramVideo with { AltTexts = ["Video ALT"] };
+        var otherVideoJobs = await planner.AddBatchAsync(otherVideo,
+            [new(new(Chat: DemoBluesky.Did, Platform: "bluesky"), "demo"), new(vk.Options, "demo")], due);
+        await _store.SaveDocumentAsync("bluesky-vk-video-smoke-ids", otherVideoJobs.Select(job => job.Id).ToArray());
         WorkerProcess.Start();
         for (var attempt = 0; attempt < 100 && !WorkerProcess.IsRunning; attempt++) await Task.Delay(100);
         if (!WorkerProcess.IsRunning) throw new InvalidOperationException("Background worker failed to start");
@@ -330,7 +342,7 @@ public partial class MainWindow : Window
     {
         // The editor can open the file before the user selects its destination.
         var platform = candidate.Images.Any(Draft.IsWebM) ? "floofgens"
-            : candidate.Images.Any(Draft.IsMp4) ? "telegram"
+            : candidate.Images.Any(Draft.IsMp4) ? "bluesky"
             : candidate.Images.Any(Draft.IsGif) ? "floofgens" : CurrentOptions.Platform;
         candidate.Validate(platform, allowPreparation);
         foreach (var path in candidate.Images.Where(path => !Draft.IsVideo(path)))
@@ -420,6 +432,7 @@ public partial class MainWindow : Window
             _busy = false; _operation.Dispose(); _operation = null;
             SendButton.IsEnabled = true; ComposeActions.IsEnabled = true;
             EditButton.IsEnabled = CanEdit(_selected);
+            RefreshReplacePublishedButton();
             UpdateResendPngButton();
             BusyBar.Visibility = CancelButton.Visibility = Visibility.Collapsed;
         }
@@ -467,6 +480,7 @@ public partial class MainWindow : Window
         PublishedWorkLinks.SelectedIndex = 0;
         PublishedWorksPanel.Visibility = _selected?.Delivery.PublishedItems?.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
         EditButton.IsEnabled = !_busy && CanEdit(_selected);
+        RefreshReplacePublishedButton();
         UpdateResendPngButton();
         var originals = _selected?.Delivery.TelegramOriginals;
         var originalsSummary = originals?.State switch
@@ -480,7 +494,8 @@ public partial class MainWindow : Window
             _ => ""
         };
         HistoryDetails.Text = _selected is null ? "Выберите запись." :
-            $"{new HistoryRow(_selected).Mode} • {_selected.Delivery.ChatId} • {new HistoryRow(_selected).Status}\nИзображений: {((_selected.Platform == "deviantart" || BooruClient.Supports(_selected.Platform)) ? _selected.Delivery.PublishedItems?.Length ?? 0 : _selected.Platform is "discord" or "bluesky" ? _selected.Delivery.AttachmentIds?.Length ?? 0 : _selected.Delivery.AllMediaMessageIds.Length)} • ID сообщения: {_selected.Delivery.RemoteMessageId ?? _selected.Delivery.EditMessageId?.ToString()}\n{_selected.Delivery.Error}\n{_selected.EditState}\nЯзык: {Draft.LanguageName(_selected.Options?.TextLanguage ?? "ru")}" + originalsSummary + (_selected.Platform == "bluesky" ? "\nBluesky не поддерживает редактирование опубликованного поста." : "");
+            $"{new HistoryRow(_selected).Mode} • {_selected.Delivery.ChatId} • {new HistoryRow(_selected).Status}\nВложений: {((_selected.Platform == "deviantart" || BooruClient.Supports(_selected.Platform)) ? _selected.Delivery.PublishedItems?.Length ?? 0 : _selected.Platform is "discord" or "bluesky" or "vk" ? _selected.Delivery.AttachmentIds?.Length ?? 0 : _selected.Delivery.AllMediaMessageIds.Length)} • ID сообщения: {_selected.Delivery.RemoteMessageId ?? _selected.Delivery.EditMessageId?.ToString()}\n{_selected.Delivery.Error}\n{_selected.EditState}\nЯзык: {Draft.LanguageName(_selected.Options?.TextLanguage ?? "ru")}" + originalsSummary + (_selected.Platform == "bluesky" ? "\nBluesky не поддерживает редактирование опубликованного поста." : "");
+        if (!string.IsNullOrWhiteSpace(_selected?.MediaEditState)) HistoryDetails.Text += "\n" + _selected.MediaEditState;
     }
     private async void EditPost(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {

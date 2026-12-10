@@ -29,6 +29,37 @@ internal static class BlueskyChecks
     }
     public static async Task RunAsync(Func<string, Func<Task>, Task> run)
     {
+        await run("Bluesky sends an MP4 embed with the draft ALT and checkpoints the post address", async () =>
+        {
+            var folder = Folder();
+            try
+            {
+                var path = Path.Combine(folder, "clip.mp4");
+                var bytes = Convert.FromHexString("000000146674797069736F6D000000006D703432");
+                await File.WriteAllBytesAsync(path, bytes);
+                var draft = new Draft(Text: "Short #video", ImagePath: path, AltTexts: ["Видео лисы"]);
+                var store = new Store(folder);
+                await store.InitializeAsync();
+                var handler = new ScriptedHandler((_, _) => Task.FromResult(Session()), async (request, ct) =>
+                {
+                    Check(request.RequestUri?.AbsolutePath.EndsWith("uploadBlob") == true && request.Content?.Headers.ContentType?.MediaType == "video/mp4" &&
+                        (await request.Content.ReadAsByteArrayAsync(ct)).SequenceEqual(bytes), "MP4 was not uploaded unchanged");
+                    return Json(new { blob = new Dictionary<string, object> { ["$type"] = "blob", ["ref"] = new Dictionary<string, string> { ["$link"] = "bafkvideo" }, ["mimeType"] = "video/mp4", ["size"] = bytes.Length } });
+                }, async (request, ct) =>
+                {
+                    using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+                    var embed = payload.RootElement.GetProperty("record").GetProperty("embed");
+                    Check(embed.GetProperty("$type").GetString() == "app.bsky.embed.video" && embed.GetProperty("alt").GetString() == "Видео лисы" &&
+                        (await store.HistoryAsync()).Single().Delivery is { State: DeliveryState.Sending, Link: not null }, "Wrong video embed or missing checkpoint");
+                    return await Confirm(request, ct);
+                });
+                using var http = new HttpClient(handler);
+                var sent = await new Workflow(store).SendAsync(new BlueskyClient(http, "test", Password, Did,
+                    imageSize: _ => throw new InvalidOperationException("Video was treated as an image")), Did, new(false, Did, "bluesky"), draft, CancellationToken.None);
+                Check(sent.Delivery is { State: DeliveryState.Sent, AttachmentIds.Length: 1 } && handler.Calls == 3, "Bluesky video result was not saved");
+            }
+            finally { Directory.Delete(folder, true); }
+        });
         await run("schema 2 upgrade preserves Discord queue and legacy drafts with a backup", async () =>
         {
             var folder = Folder();

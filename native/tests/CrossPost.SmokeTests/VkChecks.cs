@@ -24,11 +24,47 @@ internal static class VkChecks
 
     public static async Task RunAsync(Func<string, Func<Task>, Task> run)
     {
+        await run("VK attaches confirmed group video and skips wall.post when upload confirmation is missing", async () =>
+        {
+            var folder = Directory.CreateTempSubdirectory("crosspost-vk-video-");
+            try
+            {
+                var clip = Path.Combine(folder.FullName, "clip.mp4");
+                var bytes = Convert.FromHexString("000000146674797069736F6D000000006D703432");
+                await File.WriteAllBytesAsync(clip, bytes);
+                foreach (var confirmed in new[] { true, false })
+                {
+                    var handler = new ScriptedHandler(User, Group, async (request, ct) =>
+                    {
+                        var data = HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(ct));
+                        Check(request.RequestUri?.AbsolutePath == "/method/video.save" && data["group_id"] == "42" && data["wallpost"] == "0", "VK reserved video in the wrong group");
+                        return Json("""{"response":{"upload_url":"https://pu.vk.com/video","owner_id":-42,"video_id":717}}""");
+                    }, async (request, ct) =>
+                    {
+                        var file = ((MultipartFormDataContent)request.Content!).Single();
+                        Check(request.RequestUri?.AbsoluteUri == "https://pu.vk.com/video" && request.Headers.Authorization is null &&
+                            file.Headers.ContentDisposition?.Name?.Trim('"') == "video_file" && (await file.ReadAsByteArrayAsync(ct)).SequenceEqual(bytes), "VK received the wrong video upload");
+                        return confirmed ? Json("""{"video_id":717}""") : Json("""{"video_id":999}""");
+                    }, async (request, ct) =>
+                    {
+                        var data = HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(ct));
+                        Check(request.RequestUri?.AbsolutePath == "/method/wall.post" && data["attachments"] == "video-42_717", "VK wall post used the wrong video reference");
+                        return Json("""{"response":{"post_id":818}}""");
+                    });
+                    using var http = new HttpClient(handler);
+                    var sent = await new VkClient(http, Token, "42", "123").SendAsync("42", new("Video", ImagePath: clip), CancellationToken.None);
+                    Check(confirmed ? sent is { State: DeliveryState.Sent, Link: "https://vk.com/wall-42_818" } && handler.Calls == 5
+                        : sent.State == DeliveryState.Refused && handler.Calls == 4, "Video failure or confirmed wall post was misclassified");
+                }
+            }
+            finally { folder.Delete(true); }
+        });
         await run("VK ID validates the callback and rotates credentials for the same account", async () =>
         {
             const string redirect = "https://localhost:8765/callback";
             var login = new VkIdLogin("1234", redirect);
             var auth = HttpUtility.ParseQueryString(login.AuthorizationUrl.Query);
+            Check(auth["scope"]?.Split(' ').Contains("video") == true, "VK ID did not request access to video");
             var handler = new ScriptedHandler(async (request, ct) =>
             {
                 var fields = HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(ct));

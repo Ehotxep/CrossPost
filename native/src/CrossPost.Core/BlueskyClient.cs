@@ -100,7 +100,7 @@ public sealed class BlueskyClient(HttpClient http, string identifier, string app
     public async Task<string> CheckAsync(CancellationToken ct)
     { var info = await InspectAsync(ct); return $"{info.Handle} • {info.Did}"; }
 
-    private async Task<JsonElement> UploadImageAsync(Session session, string path, string mime, CancellationToken ct)
+    private async Task<JsonElement> UploadBlobAsync(Session session, string path, string mime, CancellationToken ct)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -131,30 +131,32 @@ public sealed class BlueskyClient(HttpClient http, string identifier, string app
         catch (InvalidOperationException error) { return new(DeliveryState.Refused, chat, Kind: "bluesky", Error: error.Message); }
         if (session.Did != expectedDid) return new(DeliveryState.Refused, chat, Kind: "bluesky", Error: "Выполнен вход в другой аккаунт Bluesky. Пост не отправлялся.");
         var rich = BlueskyText.Build(draft.PlainText); var blobs = new List<object>(); var blobIds = new List<string>();
+        var video = draft.Images.Any(Draft.IsMp4);
         try
         {
             for (var index = 0; index < draft.Images.Length; index++)
             {
                 var path = draft.Images[index];
-                var mime = Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
-                var uploaded = await UploadImageAsync(session, path, mime, ct);
+                var mime = Draft.MediaMimeType(path);
+                var uploaded = await UploadBlobAsync(session, path, mime, ct);
                 var blob = uploaded.GetProperty("blob");
                 var cid = blob.GetProperty("ref").GetProperty("$link").GetString() ?? "";
                 if (!Regex.IsMatch(cid, @"^[A-Za-z0-9]+$") || blob.GetProperty("mimeType").GetString() != mime
-                    || blob.GetProperty("size").GetInt64() <= 0 || blob.GetProperty("size").GetInt64() > PublishLimits.BlueskyImage) throw new JsonException();
-                var image = new Dictionary<string, object> { ["alt"] = draft.AltFor(index), ["image"] = blob.Clone() };
-                if (imageSize?.Invoke(path) is { Width: > 0, Height: > 0 } size)
+                    || blob.GetProperty("size").GetInt64() <= 0 || blob.GetProperty("size").GetInt64() > (video ? PublishLimits.BlueskyVideo : PublishLimits.BlueskyImage)) throw new JsonException();
+                var image = new Dictionary<string, object> { ["alt"] = draft.AltFor(index), [video ? "video" : "image"] = blob.Clone() };
+                if (video) image["$type"] = "app.bsky.embed.video";
+                if (!video && imageSize?.Invoke(path) is { Width: > 0, Height: > 0 } size)
                     image["aspectRatio"] = new { width = size.Width, height = size.Height };
                 blobs.Add(image);
                 blobIds.Add(cid);
             }
         }
         catch (Exception error) when (ct.IsCancellationRequested && error is (ApiFailure or OperationCanceledException))
-        { return new(DeliveryState.Refused, chat, Kind: "bluesky", Error: "Загрузка изображений Bluesky отменена. Пост не создавался."); }
+        { return new(DeliveryState.Refused, chat, Kind: "bluesky", Error: "Загрузка файлов Bluesky отменена. Пост не создавался."); }
         catch (ApiFailure error)
-        { return new(DeliveryState.Refused, chat, Kind: "bluesky", Error: "Не удалось загрузить изображение. " + error.Message); }
+        { return new(DeliveryState.Refused, chat, Kind: "bluesky", Error: "Не удалось загрузить файл. " + error.Message); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
-        { return new(DeliveryState.Refused, chat, Kind: "bluesky", Error: "Подготовка изображений Bluesky не завершена. Пост не создавался."); }
+        { return new(DeliveryState.Refused, chat, Kind: "bluesky", Error: "Подготовка файлов Bluesky не завершена. Пост не создавался."); }
         var rkey = Guid.NewGuid().ToString("N"); var uri = $"at://{session.Did}/app.bsky.feed.post/{rkey}";
         var link = $"https://bsky.app/profile/{session.Did}/post/{rkey}";
         var pending = new Delivery(DeliveryState.Sending, session.Did, Kind: "bluesky", Link: link, RemoteMessageId: uri, SentText: rich.Text);
@@ -163,7 +165,8 @@ public sealed class BlueskyClient(HttpClient http, string identifier, string app
         var record = new Dictionary<string, object> { ["$type"] = "app.bsky.feed.post", ["text"] = rich.Text,
             ["createdAt"] = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture), ["facets"] = rich.Facets };
         if (tags.Length > 0) record["langs"] = tags;
-        if (blobs.Count > 0) record["embed"] = new Dictionary<string, object> { ["$type"] = "app.bsky.embed.images", ["images"] = blobs.ToArray() };
+        if (video) record["embed"] = blobs.Single();
+        else if (blobs.Count > 0) record["embed"] = new Dictionary<string, object> { ["$type"] = "app.bsky.embed.images", ["images"] = blobs.ToArray() };
         if (contentLabel != "sfw") record["labels"] = new Dictionary<string, object> { ["$type"] = "com.atproto.label.defs#selfLabels",
             ["values"] = new[] { new { val = contentLabel == "erotic" ? "nudity" : "porn" } } };
         using var payload = Json(new { repo = session.Did, collection = "app.bsky.feed.post", rkey, record });

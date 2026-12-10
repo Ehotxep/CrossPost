@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 21;
+    private const int ProtocolVersion = 22;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -372,6 +372,17 @@ internal static class WorkerProcess
                     throw new InvalidOperationException("Booru video job changed its file, tags or destination");
             }
             if (videoPlatforms.Count != 3) throw new InvalidOperationException("Not all Booru destinations processed WebM");
+            var otherVideoIds = await store.ReadDocumentAsync<Guid[]>("bluesky-vk-video-smoke-ids")
+                ?? throw new InvalidOperationException("Bluesky and VK video jobs missing");
+            var otherVideoPlatforms = new HashSet<string>();
+            foreach (var id in otherVideoIds)
+            {
+                var post = await WaitFor(id);
+                if (post.Platform is not ("vk" or "bluesky") || post.Delivery.Kind != post.Platform || !otherVideoPlatforms.Add(post.Platform) ||
+                    !Draft.IsMp4(post.Draft.Images.Single()) || post.Draft.AltFor(0) != "Video ALT" || post.Created.UtcDateTime < closed)
+                    throw new InvalidOperationException("Bluesky or VK video lost its file, ALT or destination");
+            }
+            if (otherVideoPlatforms.Count != 2) throw new InvalidOperationException("Bluesky and VK did not both process MP4");
             var batch = await store.ReadDocumentAsync<Guid[]>("batch-worker-smoke-ids") ?? throw new InvalidOperationException("Linked batch missing");
             var expectedTexts = await store.ReadDocumentAsync<Dictionary<string,string>>("batch-worker-smoke-texts") ?? throw new InvalidOperationException("Expected text variants missing");
             foreach (var id in batch)

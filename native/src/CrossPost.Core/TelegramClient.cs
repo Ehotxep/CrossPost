@@ -310,6 +310,35 @@ public sealed partial class TelegramClient(HttpClient http, string token, int? t
         { return new(true); }
         catch (ApiFailure error) { return new(false, error.Unknown, error.Message); }
     }
+
+    public async Task<EditResult> ReplaceMediaAsync(Publication publication, int index, string path, CancellationToken ct)
+    {
+        if (publication.BotId != BotId(token)) return new(false, Error: "Пост отправлен другим ботом.");
+        var messageId = publication.Delivery.AllMediaMessageIds[index];
+        var caption = publication.Delivery.Kind == "caption" && publication.Delivery.EditMessageId == messageId ? publication.EditText : "";
+        var media = new
+        {
+            type = Draft.IsMp4(path) ? "video" : "photo", media = "attach://replacement",
+            caption = WebUtility.HtmlEncode(caption), parse_mode = "HTML",
+            has_spoiler = publication.Options?.Spoiler == true && publication.Draft.ContentLabel is ("erotic" or "explicit")
+        };
+        using var form = new MultipartFormDataContent();
+        var file = new StreamContent(File.OpenRead(path));
+        file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue(Draft.MediaMimeType(path));
+        form.Add(file, "replacement", Path.GetFileName(path));
+        form.Add(new StringContent(publication.Delivery.ChatId), "chat_id");
+        form.Add(new StringContent(messageId.ToString(CultureInfo.InvariantCulture)), "message_id");
+        form.Add(new StringContent(JsonSerializer.Serialize(media)), "media");
+        try
+        {
+            var response = await CallAsync("editMessageMedia", form, ct);
+            var confirmed = Message(response);
+            if (confirmed.Chat == publication.Delivery.ChatId && confirmed.Id == messageId &&
+                response.TryGetProperty(media.type, out _)) return new(true);
+            return new(false, true, "Telegram не подтвердил замену в исходном сообщении.");
+        }
+        catch (ApiFailure error) { return new(false, error.Unknown, error.Message); }
+    }
 }
 
 public sealed class DemoTelegram(bool sendPngOriginals = false) : IPublisher

@@ -95,6 +95,15 @@ public sealed partial class Store
         await WritePublicationAsync(connection, transaction, publication);
         transaction.Commit();
     }
+    internal async Task<bool> UpdatePublicationAsync(Publication publication, int expectedRevision)
+    {
+        using var connection = await OpenAsync();
+        using var transaction = connection.BeginTransaction(deferred: false);
+        if ((await ReadPublicationAsync(connection, transaction, publication.Id))?.Revision != expectedRevision) return false;
+        await WritePublicationAsync(connection, transaction, publication);
+        transaction.Commit();
+        return true;
+    }
     private static async Task WritePublicationAsync(SqliteConnection connection, SqliteTransaction transaction, Publication publication)
     {
         var previous = await ReadPublicationAsync(connection, transaction, publication.Id);

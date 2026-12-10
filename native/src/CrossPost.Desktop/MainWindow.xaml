@@ -99,6 +99,7 @@
           <Button x:Name="MoveImageDownButton" Content="→" ToolTip="Переместить вправо (Alt+→ в списке)" Click="MoveImageDown" />
          </WrapPanel>
          <Button x:Name="UndoAttachmentEditButton" Click="UndoAttachmentEdit" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,8,0,0" />
+         <Button Content="Подготовить видео…" Click="PrepareVideo" HorizontalAlignment="Left" Margin="0,8,0,0" />
          <TextBlock x:Name="ImageLabel" Style="{StaticResource MutedTextStyle}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" />
          <Expander x:Name="MediaPreviewExpander" Header="Посмотреть выбранное вложение" Collapsed="CollapseMediaPreview" Margin="0,10,0,0">
           <StackPanel>
@@ -132,6 +133,10 @@
          <StackPanel x:Name="BooruTagPanel" Visibility="Collapsed" Margin="0,8,0,8">
           <TextBlock Text="Теги выбранного файла для booru" />
           <TextBox x:Name="BooruImageTagsInput" TextChanged="BooruImageTagsChanged" AutomationProperties.Name="Теги выбранного файла" />
+          <WrapPanel Margin="0,4,0,0">
+           <Button Content="Подобрать теги JTP…" Click="SuggestBooruTags" />
+           <Button Content="Подключить JTP…" Click="ConfigureTagger" />
+          </WrapPanel>
          </StackPanel>
          <StackPanel x:Name="BlueskyComposer" Visibility="Collapsed" Margin="0,8,0,8">
           <TextBlock Text="ALT выбранного изображения" Margin="0,8,0,0" />
@@ -400,6 +405,8 @@
        <TextBox x:Name="EditInput" Height="120" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" />
        <WrapPanel>
         <Button x:Name="EditButton" Content="Сохранить изменение" Click="EditPost" IsEnabled="False" />
+        <Button x:Name="ReplacePublishedButton" Content="Заменить вложение…" Click="ReplacePublishedMedia" Visibility="Collapsed" />
+        <Button x:Name="ConfirmUnchangedMediaButton" Content="Вложение осталось прежним…" Click="ConfirmUnchangedMedia" Visibility="Collapsed" />
         <Button Content="Открыть сообщение" Click="OpenPost" />
         <Button x:Name="ResendPngButton" Content="Дослать PNG" Click="ResendTelegramPng" Visibility="Collapsed" />
         <Button x:Name="ConfirmPngButton" Content="Все PNG на месте…" Click="ConfirmTelegramPng" Visibility="Collapsed" />
