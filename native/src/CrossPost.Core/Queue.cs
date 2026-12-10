@@ -25,6 +25,9 @@ public record PublishTarget(AppOptions Options, string CredentialId)
 {
     public void ValidateConnection()
     {
+        if (BrowserDestination.Supports(Options.Platform) && (Options.DestinationId.Length == 0 ||
+            BrowserDestination.Target(Options.Platform, Options.Chat) != Options.Chat || !Options.Demo && !Guid.TryParseExact(CredentialId, "N", out _)))
+            throw new InvalidOperationException($"Сохраните назначение и войдите в отдельный браузер {PublishLimits.Name(Options.Platform)}.");
         if (BooruClient.Supports(Options.Platform) && (Options.DestinationId.Length == 0 || BooruClient.NormalizeUsername(Options.Chat) != Options.Chat))
             throw new InvalidOperationException($"Сохраните назначение {PublishLimits.Name(Options.Platform)} с именем аккаунта.");
         if (Options.Platform == "vk" && (Options.DestinationId.Length == 0 || VkClient.NormalizeGroup(Options.Chat) != Options.Chat))

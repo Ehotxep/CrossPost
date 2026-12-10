@@ -14,6 +14,10 @@ public sealed record PublicationPreview(string Language, string Text, int TextCo
             var images = rendered.Images;
             var originals = options.SendTelegramPngOriginals && platform == "telegram" ? images.Count(Draft.IsPng) : 0;
             var media = originals > 0 ? $"PNG {(options.TelegramPngInDiscussion ? "в обсуждении" : "ответом на пост")}: {originals}." : "";
+            if (platform is "reddit" or "joyreactor" or "x") media = "Браузерная отправка подготовленных копий JPEG.";
+            if (platform == "reddit" && options.BrowserFlair.Length > 0) media += " Flair: " + options.BrowserFlair + ".";
+            if (platform == "joyreactor") media += " Теги: " + options.BrowserTags +
+                (draft.ContentLabel != "sfw" ? ", " + options.BrowserMatureTags : "");
             var video = images.FirstOrDefault(Draft.IsVideo);
             if (video is not null && Draft.SupportsVideo(platform, video))
                 media = $"Видео {(Draft.IsMp4(video) ? "MP4" : "WebM")} без перекодирования.";

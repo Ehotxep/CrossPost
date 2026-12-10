@@ -121,7 +121,8 @@ public partial class MainWindow
             return DestinationHeading(options) + originals;
         }));
         var uncertain = (await _store.HistoryAsync()).Where(post => post.Delivery.State is DeliveryState.Sending or DeliveryState.Unknown or DeliveryState.Partial)
-            .Any(post => targets.Any(target => post.Draft.PlainText == draft.ForPlatform(target.Options.Platform).PlainText && target.Options.Platform == post.Platform && target.Options.Demo == post.Demo && (post.Options?.Chat ?? post.Delivery.ChatId) == target.Options.Chat && post.Options?.TelegramTopicId == target.Options.TelegramTopicId));
+            .Any(post => targets.Any(target => post.Draft.PlainText == draft.ForPlatform(target.Options.Platform).PlainText && target.Options.Demo == post.Demo &&
+                DestinationRouting.Key(target.Options) == DestinationRouting.Key(post.Options ?? new(Chat: post.Delivery.ChatId, Platform: post.Platform))));
         if (uncertain && MessageBox.Show("Есть неподтверждённая отправка этого текста. Проверьте историю и площадки. Повторить с риском дубликата?", "Проверка перед отправкой", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
         if (targets.Any(target => target.Options is { Platform: "deviantart", Demo: false }))
             details += "\n\nПодтверждая эту отправку, вы принимаете условия DeviantArt для публикации этих работ (deviantart.com/about/policy/).";

@@ -212,6 +212,7 @@ public partial class MainWindow : Window
         var otherVideoJobs = await planner.AddBatchAsync(otherVideo,
             [new(new(Chat: DemoBluesky.Did, Platform: "bluesky"), "demo"), new(vk.Options, "demo")], due);
         await _store.SaveDocumentAsync("bluesky-vk-video-smoke-ids", otherVideoJobs.Select(job => job.Id).ToArray());
+        await RunBrowserDestinationSmokeAsync(paths[0]);
         WorkerProcess.Start();
         for (var attempt = 0; attempt < 100 && !WorkerProcess.IsRunning; attempt++) await Task.Delay(100);
         if (!WorkerProcess.IsRunning) throw new InvalidOperationException("Background worker failed to start");
@@ -474,7 +475,8 @@ public partial class MainWindow : Window
     {
         _selected = (HistoryList.SelectedItem as HistoryRow)?.Record;
         EditInput.Text = _selected?.EditText ?? "";
-        EditInput.IsReadOnly = _selected?.Platform is "bluesky" or "vk" or "deviantart" || BooruClient.Supports(_selected?.Platform) || _selected?.Delivery.Kind == "telegram-forward";
+        EditInput.IsReadOnly = _selected?.Platform is "bluesky" or "vk" or "deviantart" ||
+            (_selected is not null && BrowserDestination.Supports(_selected.Platform)) || BooruClient.Supports(_selected?.Platform) || _selected?.Delivery.Kind == "telegram-forward";
         UpdateTelegramForwardTargets();
         PublishedWorkLinks.ItemsSource = _selected?.Delivery.PublishedItems;
         PublishedWorkLinks.SelectedIndex = 0;

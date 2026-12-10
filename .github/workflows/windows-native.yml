@@ -53,6 +53,24 @@ jobs:
             }
             exit $result
           }
+      - uses: actions/checkout@v4
+        with:
+          ref: 9a3c1702c5139baad0edd5f0dba4c639ac32f1b3
+          path: python-reference
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify browser adapters against local pages
+        shell: pwsh
+        env:
+          CROSSPOST_PYTHON_SOURCE: ${{ github.workspace }}/python-reference
+        run: |
+          python -m pip install playwright==1.64.1 Pillow==13.0.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m playwright install chromium
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B tests/browser/test_bridge.py -v
       - name: Publish standalone Windows application
         run: dotnet publish src/CrossPost.Desktop -c Release -r win-x64 --self-contained true --no-restore -o artifacts/win-x64
       - name: Publish independent updater and package files

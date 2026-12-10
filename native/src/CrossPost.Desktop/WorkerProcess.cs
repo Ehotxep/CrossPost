@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 22;
+    private const int ProtocolVersion = 23;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -144,6 +144,15 @@ internal static class WorkerProcess
                             {
                                 var profiles = await store.ReadDocumentAsync<DestinationProfile[]>("destinations") ?? [];
                                 DestinationRouting.RequireForJob(job, profiles);
+                                if (BrowserDestination.Supports(job.Options.Platform))
+                                {
+                                    if (job.Options.Demo) return new BrowserPublisher(job.Options);
+                                    var browser = await store.ReadDocumentAsync<BrowserRuntime>(BrowserRuntime.SettingsKey);
+                                    if (browser is not { Available: true } || !Guid.TryParseExact(job.BotId, "N", out _) ||
+                                        !Directory.Exists(BrowserPublisher.Profile(App.DataFolder, job.BotId)))
+                                        throw new QueuePausedException("Подключите Python и войдите в браузер для этого назначения.");
+                                    return new BrowserPublisher(job.Options, browser, App.DataFolder, job.BotId);
+                                }
                                 if (BooruClient.Supports(job.Options.Platform))
                                 {
                                     if (job.Options.Demo) return new DemoBooru(job.Options.Platform);
@@ -383,6 +392,17 @@ internal static class WorkerProcess
                     throw new InvalidOperationException("Bluesky or VK video lost its file, ALT or destination");
             }
             if (otherVideoPlatforms.Count != 2) throw new InvalidOperationException("Bluesky and VK did not both process MP4");
+            var browserIds = await store.ReadDocumentAsync<Guid[]>("browser-worker-smoke-ids")
+                ?? throw new InvalidOperationException("Browser demo jobs missing");
+            var browserPlatforms = new HashSet<string>();
+            foreach (var id in browserIds)
+            {
+                var post = await WaitFor(id);
+                if (!post.Demo || !BrowserDestination.Supports(post.Platform) || !browserPlatforms.Add(post.Platform) ||
+                    post.Draft.Images.Length != 1 || post.Delivery.Kind != post.Platform || post.Created.UtcDateTime < closed)
+                    throw new InvalidOperationException("Browser demo job did not preserve its destination and file in the worker");
+            }
+            if (browserPlatforms.Count != 4) throw new InvalidOperationException("Not all browser destinations ran after window exit");
             var batch = await store.ReadDocumentAsync<Guid[]>("batch-worker-smoke-ids") ?? throw new InvalidOperationException("Linked batch missing");
             var expectedTexts = await store.ReadDocumentAsync<Dictionary<string,string>>("batch-worker-smoke-texts") ?? throw new InvalidOperationException("Expected text variants missing");
             foreach (var id in batch)

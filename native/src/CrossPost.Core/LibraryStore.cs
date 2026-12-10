@@ -5,7 +5,7 @@ namespace CrossPost.Core;
 
 public sealed partial class Store
 {
-    public const int SchemaVersion = 21;
+    public const int SchemaVersion = 22;
     internal Task<SqliteConnection> OpenForImportAsync() => OpenAsync();
     public async Task<string> BackupAsync(string reason)
     {
@@ -140,12 +140,16 @@ public sealed partial class Store
         if (publication.Delivery.PublishedItems is { } items)
             ids = ids.Concat(items.SelectMany(item => new[] { item.Id, "url:" + item.Link })).Distinct().ToArray();
         if (BooruClient.Supports(publication.Platform)) target = BooruClient.HostFor(publication.Platform);
-        if (publication.Platform == "vk")
+        var platform = publication.Platform == "vk-browser" ? "vk" : publication.Platform;
+        if (BrowserDestination.Supports(publication.Platform) && publication.Delivery.Link is { } browserLink)
+            ids = ids.Append("url:" + browserLink.TrimEnd('/')).ToArray();
+        if (platform == "vk")
         {
             target = "-" + target;
             var prefix = "wall" + target + "_";
-            if (publication.Delivery.RemoteMessageId is { } vkPost && vkPost.StartsWith(prefix, StringComparison.Ordinal))
-                ids = ids.Append(vkPost[prefix.Length..]).ToArray();
+            var vkPost = publication.Delivery.RemoteMessageId;
+            if (vkPost is null && Uri.TryCreate(publication.Delivery.Link, UriKind.Absolute, out var vkUri)) vkPost = vkUri.AbsolutePath.Trim('/');
+            if (vkPost?.StartsWith(prefix, StringComparison.Ordinal) == true) ids = ids.Append(vkPost[prefix.Length..]).ToArray();
         }
         if (publication.Platform == "bluesky" && publication.Delivery.RemoteMessageId is { } atUri)
         {
@@ -157,7 +161,7 @@ public sealed partial class Store
             }
         }
         await UpsertLibraryAsync(connection, transaction, new(publication.Id, publication.WorkId ?? publication.Id,
-            publication.Demo ? "demo." + publication.Platform : publication.Platform, target, ids,
+            publication.Demo ? "demo." + publication.Platform : platform, target, ids,
             publication.Created, publication.EditText.Split('\n')[0], publication.EditText, publication.Delivery.State,
             publication.Delivery.Link ?? "", publication.Demo, publication.Id, "native"));
         using var marker = connection.CreateCommand(); marker.Transaction = transaction;

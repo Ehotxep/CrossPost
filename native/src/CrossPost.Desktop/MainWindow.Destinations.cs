@@ -49,12 +49,13 @@ public partial class MainWindow
     }
     private void ShowDestinations(object sender, RoutedEventArgs e) { SelectSettingsCategory("destinations"); SwitchView(SettingsView); }
     private void NewDestination(object sender, RoutedEventArgs e) { if (!_busy) ResetDestinationEditor(); }
-    private string DestinationPlatformKey => DestinationPlatform.SelectedIndex switch { 1 => "discord", 2 => "vk", 3 => "deviantart", 4 => "floofgens", 5 => "blep.art", 6 => "e621", _ => "telegram" };
+    private string DestinationPlatformKey => DestinationPlatform.SelectedIndex switch { 1 => "discord", 2 => "vk", 3 => "deviantart", 4 => "floofgens", 5 => "blep.art", 6 => "e621", 7 => "vk-browser", 8 => "reddit", 9 => "joyreactor", 10 => "x", _ => "telegram" };
     private void ResetDestinationEditor()
     {
         _editingDestination = null; DestinationSettingsList.SelectedItem = null; DestinationName.Clear(); DestinationAddress.Clear(); DestinationTopic.Clear(); DestinationVkGroup.Clear(); DestinationSecret.Clear();
         LoadDeviantArtDestination(null);
         LoadVkIdDestination(null);
+        LoadBrowserDestination(null);
         DestinationBooruUser.Clear(); DestinationBooruTags.Clear(); DestinationBooruSources.IsChecked = false;
         DestinationPlatform.SelectedIndex = 0; DestinationDemo.IsChecked = DestinationEnabled.IsChecked = true;
         DestinationPngOriginals.IsChecked = DestinationPngDiscussion.IsChecked = DestinationTelegramSpoiler.IsChecked = false;
@@ -64,9 +65,9 @@ public partial class MainWindow
     private void DestinationPlatformChanged(object sender, SelectionChangedEventArgs e) => UpdateDestinationEditorVisibility();
     private void UpdateDestinationEditorVisibility()
     {
-        if (DestinationDiscordOptions is null || DestinationE621Rules is null || DestinationVkOAuthPanel is null) return;
+        if (DestinationDiscordOptions is null || DestinationE621Rules is null || DestinationVkOAuthPanel is null || DestinationBrowserStatus is null) return;
         var platform = DestinationPlatformKey;
-        DestinationSecretPanel.Visibility = platform == "telegram" || platform == "vk" && DestinationVkOAuth.IsChecked == true
+        DestinationSecretPanel.Visibility = platform == "telegram" || BrowserDestination.Supports(platform) || platform == "vk" && DestinationVkOAuth.IsChecked == true
             ? Visibility.Collapsed : Visibility.Visible;
         DestinationVkOAuthPanel.Visibility = platform == "vk" && DestinationVkOAuth.IsChecked == true
             ? Visibility.Visible : Visibility.Collapsed;
@@ -77,12 +78,14 @@ public partial class MainWindow
         DestinationDeviantArtPanel.Visibility = platform == "deviantart" ? Visibility.Visible : Visibility.Collapsed;
         DestinationBooruPanel.Visibility = BooruClient.Supports(platform) ? Visibility.Visible : Visibility.Collapsed;
         DestinationE621Rules.Visibility = platform == "e621" ? Visibility.Visible : Visibility.Collapsed;
+        UpdateBrowserDestination();
     }
     private void DestinationSettingsSelected(object sender, SelectionChangedEventArgs e)
     {
         if (_busy || DestinationSettingsList.SelectedItem is not DestinationProfile profile) return;
         _editingDestination = profile.Id; DestinationEditorHeading.Text = "Изменить назначение";
-        DestinationName.Text = profile.Name; DestinationPlatform.SelectedIndex = profile.Options.Platform switch { "discord" => 1, "vk" => 2, "deviantart" => 3, "floofgens" => 4, "blep.art" => 5, "e621" => 6, _ => 0 };
+        DestinationName.Text = profile.Name; DestinationPlatform.SelectedIndex = profile.Options.Platform switch { "discord" => 1, "vk" => 2, "deviantart" => 3, "floofgens" => 4, "blep.art" => 5, "e621" => 6, "vk-browser" => 7, "reddit" => 8, "joyreactor" => 9, "x" => 10, _ => 0 };
+        LoadBrowserDestination(profile);
         DestinationBooruUser.Text = BooruClient.Supports(profile.Options.Platform) ? profile.Options.Chat : "";
         DestinationBooruTags.Text = profile.Options.BooruTags;
         DestinationBooruSources.IsChecked = profile.Options.BooruUseLinkedSources;
@@ -136,6 +139,15 @@ public partial class MainWindow
             else if (!Regex.IsMatch(chat, @"^(?:@[A-Za-z][A-Za-z0-9_]{3,}|-?[1-9]\d{0,30})$")) throw new InvalidOperationException("Укажите @имя или числовой ID канала или группы Telegram.");
             if (!demo) credential = TelegramClient.BotId(SecretVault.Load());
         }
+        else if (BrowserDestination.Supports(platform))
+        {
+            chat = BrowserDestination.Target(platform, DestinationBrowserTarget.Text);
+            credential = BrowserProfileFor(platform, chat) ?? "";
+            if (!demo && credential.Length == 0)
+                throw new InvalidOperationException("Войдите в отдельном браузере для этого назначения.");
+            if (platform == "x") rating = "sfw";
+            await WorkerProcess.RequireCompatibleIfRunningAsync();
+        }
         else if (platform == "vk")
         {
             chat = VkClient.NormalizeGroup(DestinationVkGroup.Text);
@@ -184,7 +196,10 @@ public partial class MainWindow
             TelegramPngInDiscussion: platform == "telegram" && DestinationPngDiscussion.IsChecked == true,
             DeviantArtAiGenerated: DeviantArtAiGenerated.IsChecked == true, DeviantArtNoAi: DeviantArtNoAi.IsChecked == true,
             BooruTags: BooruClient.Supports(platform) ? string.Join(" ", BooruClient.Tags(DestinationBooruTags.Text, null)) : "", DeviantArtGalleryId: gallery,
-            BooruUseLinkedSources: BooruClient.Supports(platform) && DestinationBooruSources.IsChecked == true);
+            BooruUseLinkedSources: BooruClient.Supports(platform) && DestinationBooruSources.IsChecked == true,
+            BrowserFlair: platform == "reddit" ? DestinationRedditFlair.Text.Trim() : "",
+            BrowserTags: platform == "joyreactor" ? string.Join(", ", BrowserDestination.Tags(DestinationJoyTags.Text)) : "",
+            BrowserMatureTags: platform == "joyreactor" ? string.Join(", ", BrowserDestination.Tags(DestinationJoyMatureTags.Text)) : "");
         if (options.TelegramPngInDiscussion && options.TelegramTopicId is not null)
             throw new InvalidOperationException("Обсуждение PNG доступно для канала. Для темы форума выберите ответ на пост.");
         if (_destinations.Any(p => p.Id != id && p.Options.Platform == platform && p.Options.Chat == chat && p.Options.TelegramTopicId == topicId && p.Options.Demo == demo)) throw new InvalidOperationException("Такое назначение уже есть в списке.");

@@ -19,7 +19,7 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
     public static bool IsWebM(string path) => Path.GetExtension(path).Equals(".webm", StringComparison.OrdinalIgnoreCase);
     public static bool IsVideo(string path) => IsMp4(path) || IsWebM(path);
     public static bool SupportsVideo(string platform, string path) =>
-        platform == "discord" || BooruClient.Supports(platform) || platform is ("telegram" or "bluesky" or "vk") && IsMp4(path);
+        platform == "discord" || BooruClient.Supports(platform) || platform is ("telegram" or "bluesky" or "vk" or "vk-browser") && IsMp4(path);
     public static bool IsEditorMedia(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".gif" or ".mp4" or ".webm";
 
     private static bool IsMp4Brand(ReadOnlySpan<byte> brand) =>
@@ -74,7 +74,8 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
     public void Validate(string platform = "telegram", bool allowImagePreparation = false)
     {
         var booru = BooruClient.Supports(platform);
-        if (platform is not ("telegram" or "discord" or "bluesky" or "vk" or "deviantart") && !booru) throw new InvalidOperationException("Эта площадка ещё не поддерживается.");
+        var browser = BrowserDestination.Supports(platform);
+        if (platform is not ("telegram" or "discord" or "bluesky" or "vk" or "deviantart") && !booru && !browser) throw new InvalidOperationException("Эта площадка ещё не поддерживается.");
         if (platform == "deviantart" && (Images.Length == 0 || ContentLabel == "explicit"))
             throw new InvalidOperationException(Images.Length == 0 ? "Для DeviantArt добавьте изображение." : "DeviantArt не принимает откровенный контент.");
         if (booru && Images.Length == 0)
@@ -89,6 +90,7 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
         }
         var textLimit = PublishLimits.Text(platform);
         var actual = ForPlatform(platform);
+        if (browser) BrowserDestination.ValidateMedia(platform, actual);
         var content = platform == "bluesky" ? BlueskyText.Build(actual.PlainText).Text : actual.PlainText;
         var imageLimit = platform == "bluesky" ? (allowImagePreparation ? PublishLimits.DiscordImage : PublishLimits.BlueskyImage)
             : platform == "discord" ? PublishLimits.DiscordImage : (platform == "deviantart" || booru) ? 30L * 1024 * 1024 : PublishLimits.TelegramImage;
@@ -125,7 +127,7 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
             }
             if (IsGif(path))
             {
-                if (platform != "deviantart" && !booru)
+                if (platform is not ("deviantart" or "vk-browser") && !booru)
                     throw new InvalidOperationException($"{PublishLimits.Name(platform)}: отправка GIF пока недоступна. Выберите поддерживаемое назначение.");
                 ValidateGif(path);
             }
@@ -158,7 +160,8 @@ public record Delivery(DeliveryState State, string ChatId, long? EditMessageId =
 public record Publication(Guid Id, DateTimeOffset Created, Draft Draft, bool Demo,
     string BotId, Delivery Delivery, string EditText, int Revision = 1, string EditState = "", Guid? QueueId = null, string Platform = "telegram", AppOptions? Options = null, Guid? WorkId = null,
     string MediaEditState = "", string? PendingMediaPath = null);
-public record AppOptions(bool Demo = true, string Chat = "", string Platform = "telegram", bool Spoiler = false, bool SuppressEmbeds = true, string ContentLabel = "sfw", string TextLanguage = "ru", string DestinationId = "", string RatingRule = "all", string DestinationName = "", int? TelegramTopicId = null, bool SendTelegramPngOriginals = false, bool TelegramPngInDiscussion = false, string[]? BlueskyLanguages = null, bool DeviantArtAiGenerated = true, bool DeviantArtNoAi = true, [property: JsonPropertyName("FloofgensTags")] string BooruTags = "", string DeviantArtGalleryId = "", bool BooruUseLinkedSources = false);
+public record AppOptions(bool Demo = true, string Chat = "", string Platform = "telegram", bool Spoiler = false, bool SuppressEmbeds = true, string ContentLabel = "sfw", string TextLanguage = "ru", string DestinationId = "", string RatingRule = "all", string DestinationName = "", int? TelegramTopicId = null, bool SendTelegramPngOriginals = false, bool TelegramPngInDiscussion = false, string[]? BlueskyLanguages = null, bool DeviantArtAiGenerated = true, bool DeviantArtNoAi = true, [property: JsonPropertyName("FloofgensTags")] string BooruTags = "", string DeviantArtGalleryId = "", bool BooruUseLinkedSources = false,
+    string BrowserFlair = "", string BrowserTags = "", string BrowserMatureTags = "");
 public record BlueskyOptions(bool Demo = true, string Handle = "", string Did = "", string Pds = "", string ContentLabel = "sfw", string[]? Languages = null)
 {
     public AppOptions PublishOptions => new(Demo, Did, "bluesky", ContentLabel: ContentLabel, BlueskyLanguages: Languages);

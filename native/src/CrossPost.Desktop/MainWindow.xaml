@@ -721,7 +721,28 @@
         <Button Content="Новое назначение" Click="NewDestination" HorizontalAlignment="Left" />
         <TextBlock x:Name="DestinationEditorHeading" Text="Новое назначение" Style="{StaticResource SectionTitleStyle}" Margin="0,15,0,8" />
         <TextBlock Text="Название" /><TextBox x:Name="DestinationName" />
-        <ComboBox x:Name="DestinationPlatform" SelectionChanged="DestinationPlatformChanged"><ComboBoxItem Content="Telegram" /><ComboBoxItem Content="Discord" /><ComboBoxItem Content="ВКонтакте" /><ComboBoxItem Content="DeviantArt" /><ComboBoxItem Content="floofgens.net" /><ComboBoxItem Content="blep.art" /><ComboBoxItem Content="e621" /></ComboBox>
+        <ComboBox x:Name="DestinationPlatform" SelectionChanged="DestinationPlatformChanged"><ComboBoxItem Content="Telegram" /><ComboBoxItem Content="Discord" /><ComboBoxItem Content="ВКонтакте" /><ComboBoxItem Content="DeviantArt" /><ComboBoxItem Content="floofgens.net" /><ComboBoxItem Content="blep.art" /><ComboBoxItem Content="e621" /><ComboBoxItem Content="ВКонтакте (браузер)" /><ComboBoxItem Content="Reddit" /><ComboBoxItem Content="JoyReactor" /><ComboBoxItem Content="X" /></ComboBox>
+        <StackPanel x:Name="DestinationBrowserPanel" Visibility="Collapsed" Margin="0,8,0,0">
+          <StackPanel x:Name="DestinationBrowserTargetPanel">
+           <TextBlock x:Name="DestinationBrowserTargetLabel" Text="Адрес назначения" />
+           <TextBox x:Name="DestinationBrowserTarget" TextChanged="DestinationBrowserTargetChanged" />
+          </StackPanel>
+          <StackPanel x:Name="DestinationRedditPanel">
+           <TextBlock Text="Точное название flair (если требуется)" />
+           <TextBox x:Name="DestinationRedditFlair" />
+          </StackPanel>
+          <StackPanel x:Name="DestinationJoyPanel">
+           <TextBlock Text="Обязательные теги JoyReactor через запятую, включая теги ИИ" TextWrapping="Wrap" />
+           <TextBox x:Name="DestinationJoyTags" />
+           <TextBlock Text="Дополнительные теги для публикаций 18+ через запятую" TextWrapping="Wrap" />
+           <TextBox x:Name="DestinationJoyMatureTags" />
+          </StackPanel>
+          <WrapPanel>
+           <Button Content="Подключить Python и Playwright…" Click="ConfigureBrowserRuntime" />
+           <Button Content="Войти в отдельном браузере…" Click="SignInBrowserDestination" />
+          </WrapPanel>
+          <TextBlock x:Name="DestinationBrowserStatus" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" />
+        </StackPanel>
         <StackPanel x:Name="DestinationTelegramPanel">
           <TextBlock Text="Канал или группа: @имя или -100…" /><TextBox x:Name="DestinationAddress" />
           <TextBlock Text="ID темы форума (необязательно)" />

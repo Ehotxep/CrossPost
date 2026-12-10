@@ -7,7 +7,7 @@ public record DestinationProfile(string Id, string Name, AppOptions Options, str
 public static class DestinationRouting
 {
     public static (string Platform, string Chat, int? Topic) Key(AppOptions options) =>
-        (options.Platform, options.Chat, options.TelegramTopicId);
+        (options.Platform == "vk-browser" ? "vk" : options.Platform, options.Chat, options.TelegramTopicId);
 
     public static void ValidateDraft(AppOptions options, Draft draft)
     {
@@ -15,6 +15,9 @@ public static class DestinationRouting
         draft.Validate(options.Platform);
         if (BooruClient.Supports(options.Platform))
             BooruClient.ValidateTags(options.Platform, options.BooruTags, draft);
+        if (options.Platform == "joyreactor" && (BrowserDestination.Tags(options.BrowserTags).Length == 0 ||
+            draft.ContentLabel != "sfw" && BrowserDestination.Tags(options.BrowserMatureTags).Length == 0))
+            throw new InvalidOperationException("JoyReactor: укажите обязательные теги и теги 18+ для публикаций этого рейтинга.");
     }
 
     internal static void ValidateTopic(AppOptions options)

@@ -19,10 +19,16 @@ public static class PublishLimits
         "telegram" => TelegramVideo,
         "discord" => DiscordImage,
         "bluesky" => BlueskyVideo,
-        "vk" => VkVideo,
+        "vk" or "vk-browser" => VkVideo,
         _ => 30L * 1024 * 1024
     };
-    public static int Text(string platform) => platform switch { "discord" => DiscordText, "bluesky" => 300, _ => TelegramText };
-    public static int Count(string text, string platform) => platform == "bluesky" ? System.Globalization.StringInfo.ParseCombiningCharacters(text).Length : text.Length;
-    public static string Name(string platform) => platform switch { "discord" => "Discord", "bluesky" => "Bluesky", "vk" => "ВКонтакте", "deviantart" => "DeviantArt", "floofgens" => "floofgens.net", "blep.art" => "blep.art", "e621" => "e621", _ => "Telegram" };
+    public static int Text(string platform) => platform switch { "discord" => DiscordText, "bluesky" => 300, "x" => 280, "reddit" => 40_000, _ => TelegramText };
+    public static int Count(string text, string platform) => platform switch
+    {
+        "bluesky" => System.Globalization.StringInfo.ParseCombiningCharacters(text).Length,
+        "x" => BrowserDestination.XLength(text),
+        _ => text.Length
+    };
+    public static string Name(string platform) => platform switch { "discord" => "Discord", "bluesky" => "Bluesky", "vk" => "ВКонтакте", "vk-browser" => "ВКонтакте (браузер)",
+        "reddit" => "Reddit", "joyreactor" => "JoyReactor", "x" => "X", "deviantart" => "DeviantArt", "floofgens" => "floofgens.net", "blep.art" => "blep.art", "e621" => "e621", _ => "Telegram" };
 }
