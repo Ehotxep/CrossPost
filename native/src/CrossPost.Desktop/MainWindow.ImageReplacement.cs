@@ -14,7 +14,8 @@ public partial class MainWindow
     {
         var index = ImageList.SelectedIndex;
         if (index < 0) return;
-        var picker = new OpenFileDialog { Title = "Заменить выбранное изображение", Filter = "Изображения|*.jpg;*.jpeg;*.png;*.gif" };
+        CloseVideoPreview();
+        var picker = new OpenFileDialog { Title = "Заменить выбранное вложение", Filter = "Медиа|*.jpg;*.jpeg;*.png;*.gif;*.mp4" };
         if (picker.ShowDialog(this) != true) return;
         MainContent.IsEnabled = false;
         await ReplaceImageAtAsync(index, picker.FileName, ct);
@@ -26,7 +27,10 @@ public partial class MainWindow
         var oldPath = draft.Images[index];
         if (StringComparer.OrdinalIgnoreCase.Equals(oldPath, path)) return;
         var updated = draft.ReplaceImage(index, path);
-        ValidateImages(new Draft(ImagePath: path), allowPreparation: CurrentOptions.Platform == "bluesky");
+        var media = updated.Images.Any(Draft.IsMp4)
+            ? new Draft(ImagePath: updated.ImagePath, AdditionalImagePaths: updated.AdditionalImagePaths)
+            : new Draft(ImagePath: path);
+        ValidateImages(media, allowPreparation: CurrentOptions.Platform == "bluesky");
         await draft.CheckReplacementContentAsync(index, path, ct);
         ct.ThrowIfCancellationRequested();
         await CommitImageDraftAsync(draft, updated, index);

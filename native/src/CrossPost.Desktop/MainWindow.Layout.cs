@@ -78,7 +78,7 @@ public partial class MainWindow
         try
         {
             var file = new FileInfo(path);
-            if (!file.Exists) return null;
+            if (!file.Exists || Draft.IsMp4(path)) return null;
             if (_thumbnails.TryGetValue(path,out var cached) && cached.Modified==file.LastWriteTimeUtc && cached.Length==file.Length) return cached.Bitmap;
             var image = new BitmapImage(); image.BeginInit(); image.CacheOption=BitmapCacheOption.OnLoad;
             image.DecodePixelWidth=256; image.UriSource=new Uri(file.FullName); image.EndInit(); image.Freeze();
@@ -90,7 +90,7 @@ public partial class MainWindow
     private void ImageFilesDragOver(object sender,DragEventArgs e)
     {
         e.Effects = !_busy && e.Data.GetData(DataFormats.FileDrop) is string[] { Length: >0 } paths
-            && paths.All(Draft.IsEditorImage) ? DragDropEffects.Copy : DragDropEffects.None;
+            && paths.All(Draft.IsEditorMedia) ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled=true;
     }
     private async void ImageFilesDrop(object sender,DragEventArgs e)

@@ -14,8 +14,10 @@ public sealed record PublicationPreview(string Language, string Text, int TextCo
             var images = rendered.Images;
             var originals = options.SendTelegramPngOriginals && platform == "telegram" ? images.Count(Draft.IsPng) : 0;
             var media = originals > 0 ? $"PNG {(options.TelegramPngInDiscussion ? "в обсуждении" : "ответом на пост")}: {originals}." : "";
+            var video = images.Any(Draft.IsMp4);
+            if (video && platform == "telegram") media = "Видео MP4 без перекодирования.";
             if (platform == "telegram" && images.Length > 0 && rendered.PlainText.Length > PublishLimits.TelegramCaption)
-                media = ("Длинный текст будет отправлен отдельным сообщением перед фото. " + media).TrimEnd();
+                media = ($"Длинный текст будет отправлен отдельным сообщением перед {(video ? "видео" : "фото")}. " + media).TrimEnd();
 
             var gifs = images.Count(Draft.IsGif);
             if (gifs > 0 && (platform == "deviantart" || BooruClient.Supports(platform)))

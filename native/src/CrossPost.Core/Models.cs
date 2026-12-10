@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net;
 using System.Text.Json.Serialization;
 
@@ -14,7 +15,33 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
     internal static bool IsPng(string path) => Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase);
     public static bool IsGif(string path) => Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase);
 
-    public static bool IsEditorImage(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".gif";
+    public static bool IsMp4(string path) => Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
+    public static bool IsEditorMedia(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".gif" or ".mp4";
+
+    private static bool IsMp4Brand(ReadOnlySpan<byte> brand) =>
+        brand.SequenceEqual("isom"u8) || brand.SequenceEqual("avc1"u8) || brand.SequenceEqual("M4V "u8) ||
+        brand.StartsWith("mp4"u8) || brand.StartsWith("iso"u8);
+
+    private static void ValidateMp4(string path)
+    {
+        using var stream = File.OpenRead(path);
+        Span<byte> header = stackalloc byte[16];
+        if (stream.ReadAtLeast(header, header.Length, false) == header.Length && header[4..8].SequenceEqual("ftyp"u8))
+        {
+            var length = BinaryPrimitives.ReadUInt32BigEndian(header);
+            if (length >= header.Length && length <= stream.Length && length <= 1024 && length % 4 == 0)
+            {
+                if (IsMp4Brand(header[8..12])) return;
+                Span<byte> brand = stackalloc byte[4];
+                for (var position = header.Length; position < length; position += brand.Length)
+                {
+                    stream.ReadExactly(brand);
+                    if (IsMp4Brand(brand)) return;
+                }
+            }
+        }
+        throw new InvalidOperationException("У файла нет распознаваемого заголовка MP4.");
+    }
 
     internal static string ImageMimeType(string path) => IsGif(path) ? "image/gif" : IsPng(path) ? "image/png" : "image/jpeg";
 
@@ -40,6 +67,11 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
             throw new InvalidOperationException(Images.Length == 0 ? "Для DeviantArt добавьте изображение." : "DeviantArt не принимает откровенный контент.");
         if (BooruClient.Supports(platform) && Images.Length == 0)
             throw new InvalidOperationException($"Для {PublishLimits.Name(platform)} добавьте изображение.");
+        var hasVideo = Images.Any(IsMp4);
+        if (hasVideo && platform != "telegram")
+            throw new InvalidOperationException($"{PublishLimits.Name(platform)}: отправка MP4 пока недоступна.");
+        if (hasVideo && Images.Length != 1)
+            throw new InvalidOperationException("Для видео оставьте в публикации один MP4 без других вложений.");
         var textLimit = PublishLimits.Text(platform);
         var actual = ForPlatform(platform);
         var content = platform == "bluesky" ? BlueskyText.Build(actual.PlainText).Text : actual.PlainText;
@@ -61,15 +93,22 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
         foreach (var path in Images)
         {
             if (!File.Exists(path)) throw new InvalidOperationException("Выбранное изображение не найдено.");
-            if (!IsEditorImage(path))
-                throw new InvalidOperationException("Редактор поддерживает JPEG, PNG и GIF.");
+            if (!IsEditorMedia(path))
+                throw new InvalidOperationException("Редактор поддерживает JPEG, PNG, GIF и MP4.");
+            var size = new FileInfo(path).Length;
+            if (IsMp4(path))
+            {
+                if (size > PublishLimits.TelegramVideo)
+                    throw new InvalidOperationException("Telegram: видео MP4 должно быть не больше 50 МБ.");
+                ValidateMp4(path);
+                continue;
+            }
             if (IsGif(path))
             {
                 if (platform != "deviantart" && !BooruClient.Supports(platform))
                     throw new InvalidOperationException($"{PublishLimits.Name(platform)}: отправка GIF пока недоступна. Выберите поддерживаемое назначение.");
                 ValidateGif(path);
             }
-            var size = new FileInfo(path).Length;
             if (size > imageLimit)
                 throw new InvalidOperationException(platform == "bluesky" ? "Bluesky: подготовьте копии изображений до 2 000 000 байт кнопкой в редакторе." : $"Изображение должно быть не больше {imageLimit / 1024 / 1024} MiB для выбранной площадки.");
             totalBytes += size;

@@ -66,7 +66,7 @@ public sealed class QueuePlanner(Store store)
                 for (var index = 0; index < draft.Images.Length; index++)
                 {
                     var path = draft.Images[index];
-                    var preserveName = BooruClient.Supports(target.Options.Platform) ||
+                    var preserveName = BooruClient.Supports(target.Options.Platform) || Draft.IsMp4(path) ||
                         target.Options is { Platform: "telegram", SendTelegramPngOriginals: true } && Draft.IsPng(path);
                     var copy = preserveName
                         ? Path.Combine(folder, index.ToString(System.Globalization.CultureInfo.InvariantCulture), Path.GetFileName(path))

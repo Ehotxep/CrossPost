@@ -61,14 +61,14 @@
        <Border x:Name="MediaCard" Style="{StaticResource CardStyle}" AllowDrop="True" DragOver="ImageFilesDragOver" Drop="ImageFilesDrop">
         <StackPanel>
          <DockPanel Margin="0,0,0,14">
-          <TextBlock Text="JPEG / PNG / GIF" Style="{StaticResource MutedTextStyle}" FontSize="12" DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right" />
+          <TextBlock Text="JPEG / PNG / GIF / MP4" Style="{StaticResource MutedTextStyle}" FontSize="12" DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right" />
           <TextBlock Text="Файлы" Style="{StaticResource SectionTitleStyle}" />
          </DockPanel>
          <Button x:Name="FileDropButton" Style="{StaticResource DropAreaStyle}" Click="PickImage">
           <StackPanel HorizontalAlignment="Center">
            <TextBlock Text="" FontSize="1" Visibility="Collapsed" />
            <TextBlock Text="Перетащите картинки сюда" FontWeight="SemiBold" HorizontalAlignment="Center" />
-           <TextBlock Text="или нажмите, чтобы выбрать JPEG, PNG и GIF. До 10 файлов." Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center" />
+           <TextBlock Text="До 10 изображений или один MP4." Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center" />
           </StackPanel>
          </Button>
          <ListBox x:Name="ImageList" MaxHeight="220" Background="Transparent" BorderThickness="0" SelectionChanged="ImageSelected" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled" AllowDrop="True"
@@ -100,10 +100,18 @@
          </WrapPanel>
          <Button x:Name="UndoAttachmentEditButton" Click="UndoAttachmentEdit" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,8,0,0" />
          <TextBlock x:Name="ImageLabel" Style="{StaticResource MutedTextStyle}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" />
-         <Expander x:Name="MediaPreviewExpander" Header="Посмотреть выбранное изображение" Margin="0,10,0,0">
+         <Expander x:Name="MediaPreviewExpander" Header="Посмотреть выбранное вложение" Collapsed="CollapseMediaPreview" Margin="0,10,0,0">
           <StackPanel>
            <TextBlock x:Name="GifPreviewLabel" Text="Первый кадр GIF" Visibility="Collapsed" Style="{StaticResource MutedTextStyle}" />
            <Image x:Name="PreviewImage" Visibility="Collapsed" Height="180" Stretch="Uniform" HorizontalAlignment="Left" Margin="0,10,0,0" />
+           <StackPanel x:Name="VideoPreviewPanel" Visibility="Collapsed" IsVisibleChanged="VideoPreviewVisibilityChanged">
+            <WrapPanel>
+             <Button Content="Воспроизвести" Click="PlayVideoPreview" />
+             <Button Content="Остановить" Click="StopVideoPreview" />
+            </WrapPanel>
+            <MediaElement x:Name="VideoPreview" Height="180" LoadedBehavior="Manual" UnloadedBehavior="Close"
+                          Stretch="Uniform" MediaFailed="VideoPreviewFailed" />
+           </StackPanel>
           </StackPanel>
          </Expander>
 

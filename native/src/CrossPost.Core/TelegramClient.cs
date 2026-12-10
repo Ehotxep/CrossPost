@@ -122,6 +122,7 @@ public sealed partial class TelegramClient(HttpClient http, string token, int? t
         ct.ThrowIfCancellationRequested();
         var thread = topicId?.ToString(CultureInfo.InvariantCulture);
         var images = draft.Images;
+        var video = images.Length == 1 && Draft.IsMp4(images[0]);
         var spoiler = spoilerNsfw && draft.ContentLabel is ("erotic" or "explicit");
         var confirmed = new Delivery(DeliveryState.Sending, chat);
         try
@@ -145,7 +146,8 @@ public sealed partial class TelegramClient(HttpClient http, string token, int? t
             for (var index = 0; index < images.Length; index++)
             {
                 var stream = new StreamContent(File.OpenRead(images[index]));
-                photo.Add(stream, images.Length == 1 ? "photo" : "photo" + index,
+                if (video) stream.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("video/mp4");
+                photo.Add(stream, video ? "video" : images.Length == 1 ? "photo" : "photo" + index,
                     Path.GetFileName(images[index]));
             }
             if (images.Length == 1)
@@ -170,16 +172,18 @@ public sealed partial class TelegramClient(HttpClient http, string token, int? t
                 });
                 photo.Add(new StringContent(JsonSerializer.Serialize(media)), "media");
             }
-            var response = await CallAsync(images.Length == 1 ? "sendPhoto" : "sendMediaGroup", photo, ct);
+            var response = await CallAsync(video ? "sendVideo" : images.Length == 1 ? "sendPhoto" : "sendMediaGroup", photo, ct);
             var posted = images.Length == 1 ? new[] { Message(response) }
                 : response.EnumerateArray().Select(Message).ToArray();
-            if (posted.Length > 0)
-                confirmed = new(DeliveryState.Sending, posted[0].Chat, confirmed.EditMessageId ?? posted[0].Id,
-                    posted[0].Id, separateText ? "text" : "caption", Link: posted[0].Link,
-                    MediaMessageIds: posted.Select(p => p.Id).ToArray());
-            if (posted.Length != images.Length || posted.Select(p => p.Id).Distinct().Count() != posted.Length
+            var available = posted.Where(p => p.Id > 0).ToArray();
+            if (available.Length > 0)
+                confirmed = new(DeliveryState.Sending, available[0].Chat, confirmed.EditMessageId ?? available[0].Id,
+                    available[0].Id, separateText ? "text" : "caption", Link: available[0].Link,
+                    MediaMessageIds: available.Select(p => p.Id).ToArray());
+            if (posted.Length != images.Length || available.Length != posted.Length || posted.Select(p => p.Id).Distinct().Count() != posted.Length
                 || posted.Any(p => p.Chat != posted[0].Chat))
-                throw new ApiFailure("Telegram вернул неполное подтверждение альбома. Проверьте канал перед повтором.", true);
+                throw new ApiFailure(video ? "Telegram не подтвердил загрузку видео. Проверьте канал перед повтором." :
+                    "Telegram вернул неполное подтверждение альбома. Проверьте канал перед повтором.", true);
             var originals = sendPngOriginals ? images.Where(Draft.IsPng).ToArray() : [];
             if (originals.Length == 0)
             {
@@ -210,7 +214,7 @@ public sealed partial class TelegramClient(HttpClient http, string token, int? t
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             return confirmed with { State = confirmed.EditMessageId.HasValue ? DeliveryState.Partial : DeliveryState.Refused,
-                Error = "Не удалось прочитать изображение." };
+                Error = video ? "Не удалось прочитать видео." : "Не удалось прочитать изображение." };
         }
     }
     internal Task<Delivery> ResendOriginalsAsync(Delivery post, string[] files, CancellationToken ct,

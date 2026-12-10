@@ -129,6 +129,7 @@ public partial class MainWindow : Window
         var restored = await _store.ReadDocumentAsync<Draft>("draft");
         if (restored is null || !restored.SameContent(CurrentDraft))
             throw new InvalidOperationException("WPF draft persistence failed");
+        await RunVideoPreviewSmokeAsync();
         var workflow = new Workflow(_store);
         var sent = await workflow.SendAsync(new DemoTelegram(), "demo", new(), CurrentDraft, CancellationToken.None);
         await LoadHistoryAsync(); HistoryList.SelectedItem = History.Single(row => row.Record.Id == sent.Id);
@@ -251,11 +252,12 @@ public partial class MainWindow : Window
                 || (CurrentOptions.Platform == "bluesky" && System.Text.Encoding.UTF8.GetByteCount(content) > 3000);
             CountLabel.Foreground = overLimit ? System.Windows.Media.Brushes.Salmon : System.Windows.Media.Brushes.LightSlateGray;
             CountLabel.Text = $"{PublishLimits.Count(content, CurrentOptions.Platform)} / {PublishLimits.Text(CurrentOptions.Platform)} символов • {Draft.LanguageName(source.LanguageFor(CurrentOptions.Platform))}" + (overLimit ? " • Превышен лимит текста" : "") +
-                (CurrentOptions.Platform == "telegram" && _images.Count > 0 && draft.PlainText.Length > 1024 ? " • Текст уйдёт отдельным сообщением перед фото" : "");
+                (CurrentOptions.Platform == "telegram" && _images.Count > 0 && draft.PlainText.Length > 1024
+                    ? $" • Текст уйдёт отдельным сообщением перед {(_images.Any(Draft.IsMp4) ? "видео" : "фото")}" : "");
         }
         catch (InvalidOperationException error) { CountLabel.Foreground = System.Windows.Media.Brushes.Salmon; PreviewText.Text = "Текст для этой площадки ещё не готов."; CountLabel.Text = error.Message; }
         var gifs = _images.Count(Draft.IsGif);
-        ImageLabel.Text = gifs > 0 ? $"Файлов: {_images.Count} · GIF: {gifs}" : _images.Count == 0 ? "Изображения не выбраны"
+        ImageLabel.Text = _images.Any(Draft.IsMp4) ? "Видео MP4" : gifs > 0 ? $"Файлов: {_images.Count} · GIF: {gifs}" : _images.Count == 0 ? "Изображения не выбраны"
             : $"{_images.Count} / {(CurrentOptions.Platform == "bluesky" ? 4 : 10)} • " + (CurrentOptions.Platform == "bluesky" ? "изображения Bluesky" : CurrentOptions.Platform == "discord" ? "вложения Discord" : _images.Count == 1 ? "одно фото" : "альбом, подпись под первым фото");
     }
     private void RefreshImages(int selection = 0)
@@ -280,12 +282,19 @@ public partial class MainWindow : Window
         if (PreviewImage is null) return;
         PreviewImage.Source = null; PreviewImage.Visibility = Visibility.Collapsed;
         GifPreviewLabel.Visibility = Visibility.Collapsed;
+        CloseVideoPreview();
+        VideoPreviewPanel.Visibility = Visibility.Collapsed;
         var index = ImageList.SelectedIndex;
         RemoveImageButton.IsEnabled = index >= 0;
         ReplaceImageButton.IsEnabled = index >= 0;
         MoveImageUpButton.IsEnabled = index > 0;
         MoveImageDownButton.IsEnabled = index >= 0 && index < _images.Count - 1;
         if (ImageList.SelectedItem is not ImageRow row || !File.Exists(row.Path)) return;
+        if (Draft.IsMp4(row.Path))
+        {
+            VideoPreviewPanel.Visibility = Visibility.Visible;
+            return;
+        }
         try
         {
             var bitmap = new BitmapImage();
@@ -304,10 +313,10 @@ public partial class MainWindow : Window
     }
     private void ValidateImages(Draft candidate, bool allowPreparation = false)
     {
-        // Admission to the draft is independent of the final destination for GIF.
-        var platform = candidate.Images.Any(Draft.IsGif) ? "floofgens" : CurrentOptions.Platform;
+        // The editor can open the file before the user selects its destination.
+        var platform = candidate.Images.Any(Draft.IsMp4) ? "telegram" : candidate.Images.Any(Draft.IsGif) ? "floofgens" : CurrentOptions.Platform;
         candidate.Validate(platform, allowPreparation);
-        foreach (var path in candidate.Images)
+        foreach (var path in candidate.Images.Where(path => !Draft.IsMp4(path)))
         {
             using var stream = File.OpenRead(path);
             var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
@@ -318,7 +327,7 @@ public partial class MainWindow : Window
     private async void PickImage(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
-        var picker = new OpenFileDialog { Filter = "Изображения|*.jpg;*.jpeg;*.png;*.gif", Multiselect = true };
+        var picker = new OpenFileDialog { Filter = "Медиа|*.jpg;*.jpeg;*.png;*.gif;*.mp4", Multiselect = true };
         if (picker.ShowDialog(this) != true) return;
         await RunOperation(ct => AddImagePathsAsync(picker.FileNames, ct));
     }

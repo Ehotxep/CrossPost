@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 18;
+    private const int ProtocolVersion = 19;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -298,6 +298,12 @@ internal static class WorkerProcess
             var closed = File.GetLastWriteTimeUtc(Path.Combine(App.DataFolder, "window-closed.txt"));
             if (sent.Created.UtcDateTime < closed || sent.Delivery.AllMediaMessageIds.Length != 2)
                 throw new InvalidOperationException("Job did not execute after the window closed");
+            var videoId = await store.ReadDocumentAsync<Guid?>("telegram-video-smoke-id")
+                ?? throw new InvalidOperationException("Telegram MP4 job missing");
+            var video = await WaitFor(videoId);
+            if (video.Platform != "telegram" || video.Delivery.AllMediaMessageIds.Length != 1 ||
+                !Draft.IsMp4(video.Draft.Images.Single()) || video.Created.UtcDateTime < closed)
+                throw new InvalidOperationException("Telegram MP4 did not complete in the worker after window exit");
             var discordId = await store.ReadDocumentAsync<Guid?>("discord-worker-smoke-id") ?? throw new InvalidOperationException("Discord smoke queue job missing");
             var discord = await WaitFor(discordId);
             if (discord.Platform != "discord" || discord.Delivery.Kind != "discord" || discord.Created.UtcDateTime < closed || discord.Delivery.AttachmentIds?.Length != 2)
