@@ -129,7 +129,7 @@ public partial class MainWindow : Window
         var restored = await _store.ReadDocumentAsync<Draft>("draft");
         if (restored is null || !restored.SameContent(CurrentDraft))
             throw new InvalidOperationException("WPF draft persistence failed");
-        await RunVideoPreviewSmokeAsync();
+        var video = await RunVideoPreviewSmokeAsync();
         var workflow = new Workflow(_store);
         var sent = await workflow.SendAsync(new DemoTelegram(), "demo", new(), CurrentDraft, CancellationToken.None);
         await LoadHistoryAsync(); HistoryList.SelectedItem = History.Single(row => row.Record.Id == sent.Id);
@@ -184,8 +184,12 @@ public partial class MainWindow : Window
         TargetDiscord.IsChecked = TargetBluesky.IsChecked = false;
         await RestoreTextSmokeAsync();
         App.TraceSmoke("schedule Telegram after window exit");
-        var queued = await new QueuePlanner(_store).AddAsync(CurrentDraft, new(), "demo", DateTimeOffset.UtcNow.AddSeconds(20));
+        var planner = new QueuePlanner(_store);
+        var due = DateTimeOffset.UtcNow.AddSeconds(20);
+        var queued = await planner.AddAsync(CurrentDraft, new(), "demo", due);
         await _store.SaveDocumentAsync("worker-smoke-id", queued.Id);
+        var videoJob = await planner.AddAsync(video, new(), "demo", due);
+        await _store.SaveDocumentAsync("telegram-video-smoke-id", videoJob.Id);
         WorkerProcess.Start();
         for (var attempt = 0; attempt < 100 && !WorkerProcess.IsRunning; attempt++) await Task.Delay(100);
         if (!WorkerProcess.IsRunning) throw new InvalidOperationException("Background worker failed to start");

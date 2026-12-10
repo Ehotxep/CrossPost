@@ -39,7 +39,7 @@ public partial class MainWindow
         VideoPreview.Source = null;
     }
 
-    private async Task RunVideoPreviewSmokeAsync()
+    private async Task<Draft> RunVideoPreviewSmokeAsync()
     {
         var before = CurrentDraft;
         await CommitImageDraftAsync(before, before with { ImagePath = null, AdditionalImagePaths = [], AltTexts = [], BooruImageTags = [] }, -1);
@@ -62,11 +62,11 @@ public partial class MainWindow
         await AddImagePathsAsync([clip]);
         if (CurrentDraft.Images.Single() != clip || VideoPreviewPanel.Visibility != Visibility.Visible || PreviewImage.Source is not null)
             throw new InvalidOperationException("MP4 did not reach the WPF video preview");
-        var preview = PublicationPreview.Build(CurrentDraft, new());
+        var video = CurrentDraft;
+        var preview = PublicationPreview.Build(video, new());
         if (preview.Error is not null || !preview.Media.Contains("Видео MP4"))
             throw new InvalidOperationException("MP4 did not reach Telegram publication preview");
-        var queued = await new QueuePlanner(_store).AddAsync(CurrentDraft, new(), "demo", DateTimeOffset.UtcNow.AddSeconds(25));
-        await _store.SaveDocumentAsync("telegram-video-smoke-id", queued.Id);
-        await CommitImageDraftAsync(CurrentDraft, before, 0);
+        await CommitImageDraftAsync(video, before, 0);
+        return video;
     }
 }
