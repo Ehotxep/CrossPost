@@ -20,8 +20,7 @@ public sealed record PublicationPreview(string Language, string Text, int TextCo
             string? error = null;
             try
             {
-                DestinationRouting.ValidateTopic(options);
-                rendered.Validate(platform);
+                DestinationRouting.ValidateDraft(options, rendered);
             }
             catch (Exception failure) when (failure is InvalidOperationException or IOException or UnauthorizedAccessException)
             { error = failure.Message; }

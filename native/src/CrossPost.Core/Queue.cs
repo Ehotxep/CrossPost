@@ -25,6 +25,8 @@ public record PublishTarget(AppOptions Options, string CredentialId)
 {
     public void ValidateConnection()
     {
+        if (Options.Platform == "floofgens" && (Options.DestinationId.Length == 0 || FloofgensClient.NormalizeUsername(Options.Chat) != Options.Chat))
+            throw new InvalidOperationException("Сохраните назначение floofgens.net с именем аккаунта.");
         if (Options.Platform == "vk" && (Options.DestinationId.Length == 0 || VkClient.NormalizeGroup(Options.Chat) != Options.Chat))
             throw new InvalidOperationException("Сохраните назначение ВКонтакте с числовым ID сообщества.");
         if (Options.Platform == "deviantart" && (Options.DestinationId.Length == 0 ||
@@ -49,8 +51,7 @@ public sealed class QueuePlanner(Store store)
             throw new InvalidOperationException("Назначение выбрано несколько раз.");
         foreach (var target in targets)
         {
-            DestinationRouting.ValidateTopic(target.Options);
-            draft.Validate(target.Options.Platform);
+            DestinationRouting.ValidateDraft(target.Options, draft);
             if (!DestinationRouting.Accepts(target.Options.RatingRule, draft.ContentLabel)) throw new InvalidOperationException("Рейтинг поста не подходит выбранному назначению.");
             target.ValidateConnection();
         }
@@ -65,7 +66,9 @@ public sealed class QueuePlanner(Store store)
                 for (var index = 0; index < draft.Images.Length; index++)
                 {
                     var path = draft.Images[index];
-                    var copy = target.Options is { Platform: "telegram", SendTelegramPngOriginals: true } && Draft.IsPng(path)
+                    var preserveName = target.Options.Platform == "floofgens" ||
+                        target.Options is { Platform: "telegram", SendTelegramPngOriginals: true } && Draft.IsPng(path);
+                    var copy = preserveName
                         ? Path.Combine(folder, index.ToString(System.Globalization.CultureInfo.InvariantCulture), Path.GetFileName(path))
                         : Path.Combine(folder, index + Path.GetExtension(path).ToLowerInvariant());
                     Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
@@ -106,7 +109,7 @@ public sealed class QueueRunner(Store store)
                 await store.FinishQueueAsync(job with { State = QueueState.Paused, Error = "Время пропущено более чем на 15 минут. Перенесите задание и включите его вручную." });
                 return true;
             }
-            job.Draft.Validate(job.Options.Platform);
+            DestinationRouting.ValidateDraft(job.Options, job.Draft);
             var publisher = await client(job);
             ct.ThrowIfCancellationRequested();
             var sent = await new Workflow(store).SendAsync(publisher, job.BotId, job.Options, job.Draft, ct, job.Id, job.WorkId);

@@ -9,6 +9,14 @@ public static class DestinationRouting
     public static (string Platform, string Chat, int? Topic) Key(AppOptions options) =>
         (options.Platform, options.Chat, options.TelegramTopicId);
 
+    public static void ValidateDraft(AppOptions options, Draft draft)
+    {
+        ValidateTopic(options);
+        draft.Validate(options.Platform);
+        if (options.Platform == "floofgens" && FloofgensClient.Tags(options.FloofgensTags, draft.Hashtags).Length < 4)
+            throw new InvalidOperationException("floofgens.net требует минимум четыре тега. Добавьте их в назначении или в черновике.");
+    }
+
     internal static void ValidateTopic(AppOptions options)
     {
         if (options.TelegramPngInDiscussion && (options.Platform != "telegram" || options.TelegramTopicId is not null || !options.SendTelegramPngOriginals))

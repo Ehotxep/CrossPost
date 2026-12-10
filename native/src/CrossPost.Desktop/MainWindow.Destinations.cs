@@ -49,11 +49,12 @@ public partial class MainWindow
     }
     private void ShowDestinations(object sender, RoutedEventArgs e) { SelectSettingsCategory("destinations"); SwitchView(SettingsView); }
     private void NewDestination(object sender, RoutedEventArgs e) { if (!_busy) ResetDestinationEditor(); }
-    private string DestinationPlatformKey => DestinationPlatform.SelectedIndex switch { 1 => "discord", 2 => "vk", 3 => "deviantart", _ => "telegram" };
+    private string DestinationPlatformKey => DestinationPlatform.SelectedIndex switch { 1 => "discord", 2 => "vk", 3 => "deviantart", 4 => "floofgens", _ => "telegram" };
     private void ResetDestinationEditor()
     {
         _editingDestination = null; DestinationSettingsList.SelectedItem = null; DestinationName.Clear(); DestinationAddress.Clear(); DestinationTopic.Clear(); DestinationVkGroup.Clear(); DestinationSecret.Clear();
         LoadDeviantArtDestination(null);
+        DestinationFloofgensUser.Clear(); DestinationFloofgensTags.Clear();
         DestinationPlatform.SelectedIndex = 0; DestinationDemo.IsChecked = DestinationEnabled.IsChecked = true;
         DestinationPngOriginals.IsChecked = DestinationPngDiscussion.IsChecked = DestinationTelegramSpoiler.IsChecked = false;
         DestinationSpoiler.IsChecked = false; DestinationEmbeds.IsChecked = true; DestinationRating.SelectedIndex = 0;
@@ -62,27 +63,30 @@ public partial class MainWindow
     private void DestinationPlatformChanged(object sender, SelectionChangedEventArgs e) => UpdateDestinationEditorVisibility();
     private void UpdateDestinationEditorVisibility()
     {
-        if (DestinationDiscordOptions is null || DestinationDeviantArtPanel is null) return;
+        if (DestinationDiscordOptions is null || DestinationFloofgensPanel is null) return;
         var platform = DestinationPlatformKey;
         DestinationSecretPanel.Visibility = platform == "telegram" ? Visibility.Collapsed : Visibility.Visible;
-        DestinationSecretLabel.Text = platform switch { "vk" => "Пользовательский токен ВКонтакте", "deviantart" => "Client Secret DeviantArt", _ => "Webhook Discord — секретная ссылка" };
+        DestinationSecretLabel.Text = platform switch { "vk" => "Пользовательский токен ВКонтакте", "deviantart" => "Client Secret DeviantArt", "floofgens" => "API-ключ floofgens.net", _ => "Webhook Discord — секретная ссылка" };
         DestinationTelegramPanel.Visibility = platform == "telegram" ? Visibility.Visible : Visibility.Collapsed;
         DestinationDiscordOptions.Visibility = platform == "discord" ? Visibility.Visible : Visibility.Collapsed;
         DestinationVkPanel.Visibility = platform == "vk" ? Visibility.Visible : Visibility.Collapsed;
         DestinationDeviantArtPanel.Visibility = platform == "deviantart" ? Visibility.Visible : Visibility.Collapsed;
+        DestinationFloofgensPanel.Visibility = platform == "floofgens" ? Visibility.Visible : Visibility.Collapsed;
     }
     private void DestinationSettingsSelected(object sender, SelectionChangedEventArgs e)
     {
         if (_busy || DestinationSettingsList.SelectedItem is not DestinationProfile profile) return;
         _editingDestination = profile.Id; DestinationEditorHeading.Text = "Изменить назначение";
-        DestinationName.Text = profile.Name; DestinationPlatform.SelectedIndex = profile.Options.Platform switch { "discord" => 1, "vk" => 2, "deviantart" => 3, _ => 0 };
+        DestinationName.Text = profile.Name; DestinationPlatform.SelectedIndex = profile.Options.Platform switch { "discord" => 1, "vk" => 2, "deviantart" => 3, "floofgens" => 4, _ => 0 };
+        DestinationFloofgensUser.Text = profile.Options.Platform == "floofgens" ? profile.Options.Chat : "";
+        DestinationFloofgensTags.Text = profile.Options.FloofgensTags;
         DestinationVkGroup.Text = profile.Options.Platform == "vk" ? profile.Options.Chat : "";
         DestinationAddress.Text = profile.Options.Platform == "telegram" ? profile.Options.Chat : "";
         DestinationTopic.Text = profile.Options.TelegramTopicId?.ToString(CultureInfo.InvariantCulture) ?? "";
         DestinationPngOriginals.IsChecked = profile.Options.SendTelegramPngOriginals;
         DestinationPngDiscussion.IsChecked = profile.Options.TelegramPngInDiscussion;
         DestinationTelegramSpoiler.IsChecked = profile.Options.Platform == "telegram" && profile.Options.Spoiler;
-        DestinationSecret.Password = profile.Options.Platform is "discord" or "vk" ? SecretVault.LoadDestination(profile.Id) : "";
+        DestinationSecret.Password = profile.Options.Platform is "discord" or "vk" or "floofgens" ? SecretVault.LoadDestination(profile.Id) : "";
         LoadDeviantArtDestination(profile.Options.Platform == "deviantart" ? profile : null);
         DestinationDemo.IsChecked = profile.Options.Demo; DestinationEnabled.IsChecked = profile.Enabled;
         DestinationSpoiler.IsChecked = profile.Options.Spoiler; DestinationEmbeds.IsChecked = profile.Options.SuppressEmbeds;
@@ -131,6 +135,12 @@ public partial class MainWindow
             if (!demo) credential = await new VkClient(_http, secret, chat).InspectAsync(ct);
             await WorkerProcess.RequireCompatibleIfRunningAsync();
         }
+        else if (platform == "floofgens")
+        {
+            chat = FloofgensClient.NormalizeUsername(DestinationFloofgensUser.Text);
+            if (!demo) credential = await new FloofgensClient(_http, chat, secret, "").CheckAsync(ct);
+            await WorkerProcess.RequireCompatibleIfRunningAsync();
+        }
         else if (platform == "deviantart")
         {
             var session = await ReadDeviantArtDestinationAsync(id, demo, secret, ct);
@@ -151,7 +161,8 @@ public partial class MainWindow
         var options = new AppOptions(demo, chat, platform, spoiler, DestinationEmbeds.IsChecked != false, DestinationId: id, RatingRule: rating, TelegramTopicId: topicId,
             SendTelegramPngOriginals: platform == "telegram" && (DestinationPngOriginals.IsChecked == true || DestinationPngDiscussion.IsChecked == true),
             TelegramPngInDiscussion: platform == "telegram" && DestinationPngDiscussion.IsChecked == true,
-            DeviantArtAiGenerated: DeviantArtAiGenerated.IsChecked == true, DeviantArtNoAi: DeviantArtNoAi.IsChecked == true);
+            DeviantArtAiGenerated: DeviantArtAiGenerated.IsChecked == true, DeviantArtNoAi: DeviantArtNoAi.IsChecked == true,
+            FloofgensTags: platform == "floofgens" ? string.Join(" ", FloofgensClient.Tags(DestinationFloofgensTags.Text, null)) : "");
         if (options.TelegramPngInDiscussion && options.TelegramTopicId is not null)
             throw new InvalidOperationException("Обсуждение PNG доступно для канала. Для темы форума выберите ответ на пост.");
         if (_destinations.Any(p => p.Id != id && p.Options.Platform == platform && p.Options.Chat == chat && p.Options.TelegramTopicId == topicId && p.Options.Demo == demo)) throw new InvalidOperationException("Такое назначение уже есть в списке.");
@@ -162,7 +173,7 @@ public partial class MainWindow
         var updated = _destinations.Where(p => p.Id != id).Append(profile).ToArray();
         ct.ThrowIfCancellationRequested(); MainContent.IsEnabled = false;
         await MigrationSettingsCommit.ApplyAsync(_store, new() { ["destinations"] = updated },
-            new() { ["destination:" + id] = platform is "discord" or "vk" or "deviantart" ? secret : "" });
+            new() { ["destination:" + id] = platform is "discord" or "vk" or "deviantart" or "floofgens" ? secret : "" });
         _destinations = updated; RefreshDestinations(); ResetDestinationEditor(); RenderTargetSummary();
         StatusLabel.Text = "Назначение сохранено. Сообщения не публиковались.";
     }

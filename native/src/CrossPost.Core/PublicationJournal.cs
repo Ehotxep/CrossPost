@@ -66,7 +66,7 @@ public sealed partial class Store
         {
             DeliveryState.Sending when publication.Platform == "telegram" && delivery.EditMessageId is not null =>
                 "Telegram подтвердил сообщение с текстом. Подготавливаются вложения.",
-            DeliveryState.Sending => "Началась отправка.",
+            DeliveryState.Sending => delivery.Progress.Length > 0 ? delivery.Progress : "Началась отправка.",
             DeliveryState.Sent => "Публикация подтверждена.",
             DeliveryState.Refused => "Отправка не состоялась.",
             DeliveryState.Partial => "Подтверждена только часть публикации.",

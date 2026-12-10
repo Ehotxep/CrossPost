@@ -13,5 +13,5 @@ public static class PublishLimits
     public const long BlueskyImage = 2_000_000;
     public static int Text(string platform) => platform switch { "discord" => DiscordText, "bluesky" => 300, _ => TelegramText };
     public static int Count(string text, string platform) => platform == "bluesky" ? System.Globalization.StringInfo.ParseCombiningCharacters(text).Length : text.Length;
-    public static string Name(string platform) => platform switch { "discord" => "Discord", "bluesky" => "Bluesky", "vk" => "ВКонтакте", "deviantart" => "DeviantArt", _ => "Telegram" };
+    public static string Name(string platform) => platform switch { "discord" => "Discord", "bluesky" => "Bluesky", "vk" => "ВКонтакте", "deviantart" => "DeviantArt", "floofgens" => "floofgens.net", _ => "Telegram" };
 }

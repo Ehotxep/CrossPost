@@ -108,7 +108,7 @@ public partial class MainWindow
         if (targets.Length == 0) throw new InvalidOperationException("Нет выбранных назначений, подходящих рейтингу поста.");
         foreach (var target in targets)
         {
-            draft.Validate(target.Options.Platform);
+            DestinationRouting.ValidateDraft(target.Options, draft);
             target.ValidateConnection();
         }
         var details = string.Join("\n", targets.Select(target =>

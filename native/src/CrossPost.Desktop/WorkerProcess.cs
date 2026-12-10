@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 13;
+    private const int ProtocolVersion = 14;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -109,6 +109,7 @@ internal static class WorkerProcess
         if (owner is null) return 0;
         using (owner)
         using (var stopping = new CancellationTokenSource())
+        using (var floofgensHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan })
         using (var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(90) })
         {
             var gate = new object();
@@ -143,6 +144,14 @@ internal static class WorkerProcess
                             {
                                 var profiles = await store.ReadDocumentAsync<DestinationProfile[]>("destinations") ?? [];
                                 DestinationRouting.RequireForJob(job, profiles);
+                                if (job.Options.Platform == "floofgens")
+                                {
+                                    if (job.Options.Demo) return new DemoFloofgens();
+                                    var key = SecretVault.LoadDestination(job.Options.DestinationId);
+                                    if (string.IsNullOrWhiteSpace(key) || job.BotId != job.Options.Chat)
+                                        throw new QueuePausedException("Проверьте сохранённое подключение floofgens.net.");
+                                    return new FloofgensClient(floofgensHttp, job.Options.Chat, key, job.Options.FloofgensTags);
+                                }
                                 if (job.Options.Platform == "deviantart")
                                 {
                                     if (job.Options.Demo) return new DemoDeviantArt();
@@ -301,6 +310,12 @@ internal static class WorkerProcess
             if (da.Platform != "deviantart" || da.Delivery.Kind != "deviantart" || da.Options?.DeviantArtAiGenerated != false ||
                 da.Created.UtcDateTime < closed)
                 throw new InvalidOperationException("DeviantArt demo job did not preserve the saved options in the background worker");
+            var floofgensId = await store.ReadDocumentAsync<Guid?>("floofgens-worker-smoke-id") ?? throw new InvalidOperationException("floofgens queue job missing");
+            var floofgens = await WaitFor(floofgensId);
+            if (floofgens.Platform != "floofgens" || floofgens.Delivery.Kind != "floofgens" ||
+                floofgens.Options?.FloofgensTags != "tag_one tag_two tag_three" || floofgens.Draft.Hashtags != "tag_four" ||
+                floofgens.Created.UtcDateTime < closed)
+                throw new InvalidOperationException("floofgens demo job did not preserve tags in the background worker");
             var batch = await store.ReadDocumentAsync<Guid[]>("batch-worker-smoke-ids") ?? throw new InvalidOperationException("Linked batch missing");
             var expectedTexts = await store.ReadDocumentAsync<Dictionary<string,string>>("batch-worker-smoke-texts") ?? throw new InvalidOperationException("Expected text variants missing");
             foreach (var id in batch)

@@ -1178,6 +1178,7 @@ await DiscordChecks.RunAsync(Run);
 await BlueskyChecks.RunAsync(Run);
 await VkChecks.RunAsync(Run);
 await DeviantArtChecks.RunAsync(Run);
+await FloofgensChecks.RunAsync(Run);
 await Run("public Bluesky metrics use saved post identity and keep absent counters unknown", async () =>
 {
     var folder = TemporaryFolder();
