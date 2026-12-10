@@ -5,7 +5,7 @@ namespace CrossPost.Core;
 
 public sealed partial record Draft(string Title = "", string Text = "", string? ImagePath = null, string[]? AdditionalImagePaths = null, string[]? AltTexts = null, string ContentLabel = "sfw", string EnglishTitle = "", string EnglishText = "", string Language = "ru", Dictionary<string, PlatformText>? PlatformTexts = null,
     bool IncludeSignature = true, Dictionary<string, PublicationSignature>? Signatures = null,
-    string? Hashtags = null, PublicationHashtags? HashtagSettings = null)
+    string? Hashtags = null, PublicationHashtags? HashtagSettings = null, string[]? BooruImageTags = null)
 {
     // Keep ImagePath for compatibility with the first prototype's saved documents.
     [JsonIgnore]
@@ -13,8 +13,10 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
         .Concat(AdditionalImagePaths ?? []).ToArray();
     internal static bool IsPng(string path) => Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase);
     public bool SameContent(Draft other) => Title == other.Title && Text == other.Text
-        && Images.SequenceEqual(other.Images, StringComparer.OrdinalIgnoreCase) && Enumerable.Range(0, Images.Length).All(index => AltFor(index) == other.AltFor(index)) && ContentLabel == other.ContentLabel && SameTextVariants(other);
+        && Images.SequenceEqual(other.Images, StringComparer.OrdinalIgnoreCase) && Enumerable.Range(0, Images.Length).All(index => AltFor(index) == other.AltFor(index)) && Enumerable.Range(0, Images.Length).All(index => BooruTagsFor(index) == other.BooruTagsFor(index))
+        && ContentLabel == other.ContentLabel && SameTextVariants(other);
     public string AltFor(int index) => AltTexts is { } descriptions && index >= 0 && index < descriptions.Length ? descriptions[index] ?? "" : "";
+    public string BooruTagsFor(int index) => BooruImageTags is { } tags && index >= 0 && index < tags.Length ? tags[index] ?? "" : "";
     public string PlainText => string.Join("\n\n", new[] { Title.Trim(), Text.Trim() }.Where(x => x.Length > 0));
     public string Html => WebUtility.HtmlEncode(PlainText);
     public void Validate(string platform = "telegram", bool allowImagePreparation = false)
@@ -76,7 +78,7 @@ public record Delivery(DeliveryState State, string ChatId, long? EditMessageId =
 }
 public record Publication(Guid Id, DateTimeOffset Created, Draft Draft, bool Demo,
     string BotId, Delivery Delivery, string EditText, int Revision = 1, string EditState = "", Guid? QueueId = null, string Platform = "telegram", AppOptions? Options = null, Guid? WorkId = null);
-public record AppOptions(bool Demo = true, string Chat = "", string Platform = "telegram", bool Spoiler = false, bool SuppressEmbeds = true, string ContentLabel = "sfw", string TextLanguage = "ru", string DestinationId = "", string RatingRule = "all", string DestinationName = "", int? TelegramTopicId = null, bool SendTelegramPngOriginals = false, bool TelegramPngInDiscussion = false, string[]? BlueskyLanguages = null, bool DeviantArtAiGenerated = true, bool DeviantArtNoAi = true, [property: JsonPropertyName("FloofgensTags")] string BooruTags = "", string DeviantArtGalleryId = "");
+public record AppOptions(bool Demo = true, string Chat = "", string Platform = "telegram", bool Spoiler = false, bool SuppressEmbeds = true, string ContentLabel = "sfw", string TextLanguage = "ru", string DestinationId = "", string RatingRule = "all", string DestinationName = "", int? TelegramTopicId = null, bool SendTelegramPngOriginals = false, bool TelegramPngInDiscussion = false, string[]? BlueskyLanguages = null, bool DeviantArtAiGenerated = true, bool DeviantArtNoAi = true, [property: JsonPropertyName("FloofgensTags")] string BooruTags = "", string DeviantArtGalleryId = "", bool BooruUseLinkedSources = false);
 public record BlueskyOptions(bool Demo = true, string Handle = "", string Did = "", string Pds = "", string ContentLabel = "sfw", string[]? Languages = null)
 {
     public AppOptions PublishOptions => new(Demo, Did, "bluesky", ContentLabel: ContentLabel, BlueskyLanguages: Languages);

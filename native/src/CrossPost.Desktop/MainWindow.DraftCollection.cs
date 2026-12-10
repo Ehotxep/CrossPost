@@ -90,6 +90,7 @@ public partial class MainWindow
                 BodyInput.Text = draft.Text;
                 _images.Clear(); _images.AddRange(draft.Images);
                 _alts.Clear(); _alts.AddRange(Enumerable.Range(0, _images.Count).Select(draft.AltFor));
+                LoadBooruImageTags(draft);
                 LoadDraftRating(draft);
                 LoadDraftDestinations(editor);
                 LoadDraftTexts(draft, configuredPlatforms);

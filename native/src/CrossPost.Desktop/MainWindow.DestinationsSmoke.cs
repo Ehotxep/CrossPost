@@ -36,6 +36,7 @@ public partial class MainWindow
             throw new InvalidOperationException("DeviantArt did not preserve demo mode or its AI setting");
         ResetDestinationEditor(); DestinationPlatform.SelectedIndex = 4; DestinationName.Text = "floofgens demo";
         DestinationBooruUser.Text = "Example_Artist"; DestinationBooruTags.Text = "tag_one tag_two tag_three";
+        DestinationBooruSources.IsChecked = true;
         const string floofgensKey = "floofgens-fixture-key";
         DestinationSecret.Password = floofgensKey;
         await SaveDestinationAsync(CancellationToken.None);
@@ -77,7 +78,14 @@ public partial class MainWindow
         await _store.SaveDocumentAsync("deviantart-worker-smoke-id", daJob.Id);
         _extraSelected.Add(floofgens.Id);
         var floofgensTarget = SelectedTargets().Single(t => t.Options.Platform == "floofgens");
+        ImageList.SelectedIndex = 0;
+        UpdateBooruImageTagInput();
+        if (BooruTagPanel.Visibility != System.Windows.Visibility.Visible)
+            throw new InvalidOperationException("Per-image booru tags are unavailable");
+        BooruImageTagsInput.Text = "file_tag";
         var floofgensDraft = CurrentDraft with { Hashtags = "tag_four" };
+        if (!floofgensDraft.Images.Select((_, index) => floofgensDraft.BooruTagsFor(index)).Contains("file_tag"))
+            throw new InvalidOperationException("Per-image booru tags were not saved in the draft");
         if (PublicationPreview.Build(floofgensDraft, floofgensTarget.Options).Error is not null)
             throw new InvalidOperationException("floofgens preview rejected the combined draft and destination tags");
         var floofgensJob = await new QueuePlanner(_store).AddAsync(floofgensDraft, floofgensTarget.Options, floofgensTarget.CredentialId, DateTimeOffset.UtcNow.AddSeconds(20));
@@ -87,6 +95,7 @@ public partial class MainWindow
             var job = await new QueuePlanner(_store).AddAsync(floofgensDraft, profile.Options, "demo", DateTimeOffset.UtcNow.AddSeconds(20));
             await _store.SaveDocumentAsync(profile.Options.Platform + "-worker-smoke-id", job.Id);
         }
+        BooruImageTagsInput.Text = "";
         var originalProfiles = _destinations;
         _destinations = _destinations.Select(p => p.Id == discord.Id ? p with { Options = p.Options with { Demo = false } } : p).ToArray();
         RenderTargetSummary();

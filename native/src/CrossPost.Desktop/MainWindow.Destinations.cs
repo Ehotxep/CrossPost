@@ -54,7 +54,7 @@ public partial class MainWindow
     {
         _editingDestination = null; DestinationSettingsList.SelectedItem = null; DestinationName.Clear(); DestinationAddress.Clear(); DestinationTopic.Clear(); DestinationVkGroup.Clear(); DestinationSecret.Clear();
         LoadDeviantArtDestination(null);
-        DestinationBooruUser.Clear(); DestinationBooruTags.Clear();
+        DestinationBooruUser.Clear(); DestinationBooruTags.Clear(); DestinationBooruSources.IsChecked = false;
         DestinationPlatform.SelectedIndex = 0; DestinationDemo.IsChecked = DestinationEnabled.IsChecked = true;
         DestinationPngOriginals.IsChecked = DestinationPngDiscussion.IsChecked = DestinationTelegramSpoiler.IsChecked = false;
         DestinationSpoiler.IsChecked = false; DestinationEmbeds.IsChecked = true; DestinationRating.SelectedIndex = 0;
@@ -81,6 +81,7 @@ public partial class MainWindow
         DestinationName.Text = profile.Name; DestinationPlatform.SelectedIndex = profile.Options.Platform switch { "discord" => 1, "vk" => 2, "deviantart" => 3, "floofgens" => 4, "blep.art" => 5, "e621" => 6, _ => 0 };
         DestinationBooruUser.Text = BooruClient.Supports(profile.Options.Platform) ? profile.Options.Chat : "";
         DestinationBooruTags.Text = profile.Options.BooruTags;
+        DestinationBooruSources.IsChecked = profile.Options.BooruUseLinkedSources;
         DestinationVkGroup.Text = profile.Options.Platform == "vk" ? profile.Options.Chat : "";
         DestinationAddress.Text = profile.Options.Platform == "telegram" ? profile.Options.Chat : "";
         DestinationTopic.Text = profile.Options.TelegramTopicId?.ToString(CultureInfo.InvariantCulture) ?? "";
@@ -166,7 +167,8 @@ public partial class MainWindow
             SendTelegramPngOriginals: platform == "telegram" && (DestinationPngOriginals.IsChecked == true || DestinationPngDiscussion.IsChecked == true),
             TelegramPngInDiscussion: platform == "telegram" && DestinationPngDiscussion.IsChecked == true,
             DeviantArtAiGenerated: DeviantArtAiGenerated.IsChecked == true, DeviantArtNoAi: DeviantArtNoAi.IsChecked == true,
-            BooruTags: BooruClient.Supports(platform) ? string.Join(" ", BooruClient.Tags(DestinationBooruTags.Text, null)) : "", DeviantArtGalleryId: gallery);
+            BooruTags: BooruClient.Supports(platform) ? string.Join(" ", BooruClient.Tags(DestinationBooruTags.Text, null)) : "", DeviantArtGalleryId: gallery,
+            BooruUseLinkedSources: BooruClient.Supports(platform) && DestinationBooruSources.IsChecked == true);
         if (options.TelegramPngInDiscussion && options.TelegramTopicId is not null)
             throw new InvalidOperationException("Обсуждение PNG доступно для канала. Для темы форума выберите ответ на пост.");
         if (_destinations.Any(p => p.Id != id && p.Options.Platform == platform && p.Options.Chat == chat && p.Options.TelegramTopicId == topicId && p.Options.Demo == demo)) throw new InvalidOperationException("Такое назначение уже есть в списке.");

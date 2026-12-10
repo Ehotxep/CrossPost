@@ -8,7 +8,7 @@ using System.Text.RegularExpressions;
 
 namespace CrossPost.Core;
 
-public sealed class BooruClient(HttpClient http, string platform, string username, string key, string configuredTags) : IPublisher
+public sealed class BooruClient(HttpClient http, string platform, string username, string key, string configuredTags, string[]? sources = null) : IPublisher
 {
     public static bool Supports(string? platform) => platform is "floofgens" or "blep.art" or "e621";
 
@@ -41,6 +41,13 @@ public sealed class BooruClient(HttpClient http, string platform, string usernam
             .Select(tag => tag.TrimStart('#').ToLowerInvariant())
             .Where(tag => tag.Length > 0 && !tag.StartsWith("rating:", StringComparison.Ordinal))
             .Distinct(StringComparer.Ordinal).ToArray();
+
+    internal static void ValidateTags(string platform, string configured, Draft draft)
+    {
+        for (var index = 0; index < draft.Images.Length; index++)
+            if (Tags(configured, draft.Hashtags + " " + draft.BooruTagsFor(index)).Length < 4)
+                throw new InvalidOperationException($"{PublishLimits.Name(platform)}: для изображения {index + 1} нужно минимум четыре разных тега.");
+    }
 
     private HttpRequestMessage Request(HttpMethod method, string path)
     {
@@ -78,8 +85,7 @@ public sealed class BooruClient(HttpClient http, string platform, string usernam
         draft = draft.ForPlatform(platform);
         draft.Validate(platform);
         if (chat != NormalizeUsername(username)) throw new InvalidOperationException($"Аккаунт {Name} не совпадает с назначением.");
-        var tags = Tags(configuredTags, draft.Hashtags);
-        if (tags.Length < 4) throw new InvalidOperationException($"{Name} требует минимум четыре тега.");
+        ValidateTags(platform, configuredTags, draft);
         var rating = draft.ContentLabel switch { "sfw" => "s", "erotic" => "q", "explicit" => "e", _ => throw new InvalidOperationException("Выберите рейтинг.") };
         var pending = new Delivery(DeliveryState.Sending, chat, Kind: platform);
         var posts = new List<PublishedItem>();
@@ -87,6 +93,7 @@ public sealed class BooruClient(HttpClient http, string platform, string usernam
         var paths = draft.Images;
         for (var index = 0; index < paths.Length; index++)
         {
+            var tags = Tags(configuredTags, draft.Hashtags + " " + draft.BooruTagsFor(index));
             var note = $"Файл {index + 1} из {paths.Length}";
             FileStream file;
             try { file = File.OpenRead(paths[index]); }
@@ -147,6 +154,7 @@ public sealed class BooruClient(HttpClient http, string platform, string usernam
             using var body = new MultipartFormDataContent();
             body.Add(new StringContent(string.Join(" ", tags)), "upload[tag_string]");
             body.Add(new StringContent(rating), "upload[rating]");
+            if (sources is { Length: > 0 }) body.Add(new StringContent(string.Join("\n", sources)), "upload[source]");
             if (description.Length > 0) body.Add(new StringContent(description), "upload[description]");
             if (parent is not null) body.Add(new StringContent(parent), "upload[parent_id]");
             var attachment = new StreamContent(file);

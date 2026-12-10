@@ -16,6 +16,7 @@ public partial class MainWindow
     {
         if (TargetSummary is null) return;
         UpdateDestinationRows();
+        UpdateBooruImageTagInput();
     }
     private string[] SelectedPlatformNames() => new[] { (TargetTelegram.IsChecked == true,"telegram"), (TargetDiscord.IsChecked == true,"discord"), (TargetBluesky.IsChecked == true,"bluesky") }
         .Where(value => value.Item1).Select(value => value.Item2).ToArray();

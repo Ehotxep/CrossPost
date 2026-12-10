@@ -7,7 +7,7 @@ namespace CrossPost.Desktop;
 
 public partial class MainWindow
 {
-    private sealed record ImageReplacement(string OldPath, string NewPath, string OldAlt);
+    private sealed record ImageReplacement(string OldPath, string NewPath, string OldAlt, string OldTags);
     private ImageReplacement? _lastImageReplacement;
 
     private async void ReplaceImage(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
@@ -30,7 +30,7 @@ public partial class MainWindow
         await draft.CheckReplacementContentAsync(index, path, ct);
         ct.ThrowIfCancellationRequested();
         await CommitImageDraftAsync(draft, updated, index);
-        _lastImageReplacement = new(oldPath, path, draft.AltFor(index));
+        _lastImageReplacement = new(oldPath, path, draft.AltFor(index), draft.BooruTagsFor(index));
         UndoImageReplacementButton.Visibility = Visibility.Visible;
         StatusLabel.Text = "Изображение заменено.";
     }
@@ -43,7 +43,7 @@ public partial class MainWindow
         if (!File.Exists(last.OldPath)) throw new InvalidOperationException("Предыдущее изображение недоступно по исходному пути.");
         MainContent.IsEnabled = false;
         var draft = CurrentDraft;
-        await CommitImageDraftAsync(draft, draft.ReplaceImage(index, last.OldPath, last.OldAlt), index);
+        await CommitImageDraftAsync(draft, draft.ReplaceImage(index, last.OldPath, last.OldAlt, last.OldTags), index);
         ClearImageReplacement();
         StatusLabel.Text = "Предыдущее изображение возвращено.";
     });
@@ -55,12 +55,14 @@ public partial class MainWindow
         {
             var editor = ReadEditorDraft();
             if (!editor.Draft.Images.SequenceEqual(before.Images, StringComparer.OrdinalIgnoreCase)
-                || !Enumerable.Range(0, before.Images.Length).All(position => editor.Draft.AltFor(position) == before.AltFor(position)))
+                || !Enumerable.Range(0, before.Images.Length).All(position => editor.Draft.AltFor(position) == before.AltFor(position) &&
+                    editor.Draft.BooruTagsFor(position) == before.BooruTagsFor(position)))
                 throw new InvalidOperationException("Вложения изменились. Повторите действие.");
-            var updated = editor.Draft with { ImagePath = draft.ImagePath, AdditionalImagePaths = draft.AdditionalImagePaths, AltTexts = draft.AltTexts };
+            var updated = editor.Draft with { ImagePath = draft.ImagePath, AdditionalImagePaths = draft.AdditionalImagePaths, AltTexts = draft.AltTexts, BooruImageTags = draft.BooruImageTags };
             await PersistEditorDraftAsync(editor with { Draft = updated }, _activeSavedDraft);
             _images.Clear(); _images.AddRange(draft.Images);
             _alts.Clear(); _alts.AddRange(draft.AltTexts!);
+            LoadBooruImageTags(draft);
             RefreshImages(index);
             if (ImageList.SelectedItem is { } selected) ImageList.ScrollIntoView(selected);
             UpdatePreview();

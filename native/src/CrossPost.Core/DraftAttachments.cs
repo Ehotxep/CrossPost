@@ -12,26 +12,27 @@ public sealed partial record Draft
 
     public Draft RemoveImage(int index) => KeepImages(Enumerable.Range(0, Images.Length).Where(position => position != index));
 
-    public Draft AppendImages(IEnumerable<string> paths) => WithImages(Images.Select((path, index) => (path, AltFor(index)))
-        .Concat(paths.Select(path => (path, ""))));
+    public Draft AppendImages(IEnumerable<string> paths) => WithImages(Images.Select((path, index) => (path, AltFor(index), BooruTagsFor(index)))
+        .Concat(paths.Select(path => (path, "", ""))));
 
     private Draft KeepImages(IEnumerable<int> indices)
     {
         var source = Images;
-        return WithImages(indices.Select(index => (source[index], AltFor(index))));
+        return WithImages(indices.Select(index => (source[index], AltFor(index), BooruTagsFor(index))));
     }
 
-    internal Draft WithImages(IEnumerable<(string Path, string Alt)> attachments)
+    internal Draft WithImages(IEnumerable<(string Path, string Alt, string Tags)> attachments)
     {
         var items = attachments.ToArray();
         return this with
         {
             ImagePath = items.Length == 0 ? null : items[0].Path,
             AdditionalImagePaths = items.Skip(1).Select(item => item.Path).ToArray(),
-            AltTexts = items.Select(item => item.Alt).ToArray()
+            AltTexts = items.Select(item => item.Alt).ToArray(),
+            BooruImageTags = items.Select(item => item.Tags).ToArray()
         };
     }
-    public Draft ReplaceImage(int index, string path, string alt = "")
+    public Draft ReplaceImage(int index, string path, string alt = "", string booruTags = "")
     {
         var images = Images;
         if (index < 0 || index >= images.Length) throw new ArgumentOutOfRangeException(nameof(index));
@@ -41,7 +42,9 @@ public sealed partial record Draft
         var descriptions = Enumerable.Range(0, images.Length).Select(AltFor).ToArray();
         images[index] = path;
         descriptions[index] = alt;
-        return this with { ImagePath = images[0], AdditionalImagePaths = images[1..], AltTexts = descriptions };
+        var tags = Enumerable.Range(0, images.Length).Select(BooruTagsFor).ToArray();
+        tags[index] = booruTags;
+        return this with { ImagePath = images[0], AdditionalImagePaths = images[1..], AltTexts = descriptions, BooruImageTags = tags };
     }
 
     public async Task CheckReplacementContentAsync(int index, string path, CancellationToken ct)
@@ -59,7 +62,11 @@ public sealed record AttachmentUndo(Draft Before, Draft After)
     {
         if (!CanApply(current)) throw new InvalidOperationException("Вложения изменились. Отмена больше недоступна.");
         var descriptions = current.Images.Select((path, index) => (path, index))
-            .ToDictionary(item => item.path, item => current.AltFor(item.index), StringComparer.OrdinalIgnoreCase);
-        return current.WithImages(Before.Images.Select((path, index) => (path, descriptions.GetValueOrDefault(path, Before.AltFor(index)))));
+            .ToDictionary(item => item.path, item => (Alt: current.AltFor(item.index), Tags: current.BooruTagsFor(item.index)), StringComparer.OrdinalIgnoreCase);
+        return current.WithImages(Before.Images.Select((path, index) =>
+        {
+            var item = descriptions.GetValueOrDefault(path, (Alt: Before.AltFor(index), Tags: Before.BooruTagsFor(index)));
+            return (path, item.Alt, item.Tags);
+        }));
     }
 }

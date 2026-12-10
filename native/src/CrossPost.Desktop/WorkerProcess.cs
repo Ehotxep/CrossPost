@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 15;
+    private const int ProtocolVersion = 16;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -150,7 +150,9 @@ internal static class WorkerProcess
                                     var key = SecretVault.LoadDestination(job.Options.DestinationId);
                                     if (string.IsNullOrWhiteSpace(key) || job.BotId != job.Options.Chat)
                                         throw new QueuePausedException($"Проверьте сохранённое подключение {PublishLimits.Name(job.Options.Platform)}.");
-                                    return new BooruClient(booruHttp, job.Options.Platform, job.Options.Chat, key, job.Options.BooruTags);
+                                    var sources = job.Options.BooruUseLinkedSources && job.WorkId is { } workId
+                                        ? await store.ReadBooruSourcesAsync(workId, job.Options.Platform) : [];
+                                    return new BooruClient(booruHttp, job.Options.Platform, job.Options.Chat, key, job.Options.BooruTags, sources);
                                 }
                                 if (job.Options.Platform == "deviantart")
                                 {
@@ -313,7 +315,8 @@ internal static class WorkerProcess
             var floofgensId = await store.ReadDocumentAsync<Guid?>("floofgens-worker-smoke-id") ?? throw new InvalidOperationException("floofgens queue job missing");
             var floofgens = await WaitFor(floofgensId);
             if (floofgens.Platform != "floofgens" || floofgens.Delivery.Kind != "floofgens" ||
-                floofgens.Options?.BooruTags != "tag_one tag_two tag_three" || floofgens.Draft.Hashtags != "tag_four" ||
+                floofgens.Options is not { BooruTags: "tag_one tag_two tag_three", BooruUseLinkedSources: true } ||
+                floofgens.Draft.Hashtags != "tag_four" || floofgens.Draft.BooruImageTags?.Contains("file_tag") != true ||
                 floofgens.Created.UtcDateTime < closed)
                 throw new InvalidOperationException("floofgens demo job did not preserve tags in the background worker");
             foreach (var platform in new[] { "blep.art", "e621" })

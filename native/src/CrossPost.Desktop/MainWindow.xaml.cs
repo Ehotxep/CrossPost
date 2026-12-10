@@ -102,7 +102,7 @@ public partial class MainWindow : Window
         Closing += OnClosing;
     }
     private Draft CurrentDraft => new(TitleInput.Text, BodyInput.Text, _images.FirstOrDefault(), _images.Skip(1).ToArray(), _alts.ToArray(), SelectedBlueskyLabel, EnglishTitleInput.Text, EnglishBodyInput.Text, SelectedTextLanguage, new(_platformTexts), AddSignature.IsChecked == true, new(_publicationSignatures),
-        Hashtags: ManualHashtags.IsChecked == true ? DraftHashtags.Text : null, HashtagSettings: _hashtagSettings);
+        Hashtags: ManualHashtags.IsChecked == true ? DraftHashtags.Text : null, HashtagSettings: _hashtagSettings, BooruImageTags: _booruImageTags.ToArray());
     private async Task RunSmokeChecksAsync()
     {
         // Executed only with --smoke-test and an explicitly isolated data directory.
@@ -201,6 +201,7 @@ public partial class MainWindow : Window
         var draft = editor.Draft;
         TitleInput.Text = draft.Title; BodyInput.Text = draft.Text; _images.AddRange(draft.Images);
         _alts.AddRange(Enumerable.Range(0, draft.Images.Length).Select(draft.AltFor));
+        LoadBooruImageTags(draft);
         RefreshImages();
         DemoInput.IsChecked = _options.Demo; ChatInput.Text = _options.Chat;
         PrimaryTelegramSpoiler.IsChecked = _options.Spoiler;
@@ -262,6 +263,8 @@ public partial class MainWindow : Window
         if (_attachmentUndo is { } undo && !undo.CanApply(CurrentDraft)) ClearAttachmentUndo();
         while (_alts.Count < _images.Count) _alts.Add("");
         if (_alts.Count > _images.Count) _alts.RemoveRange(_images.Count, _alts.Count - _images.Count);
+        while (_booruImageTags.Count < _images.Count) _booruImageTags.Add("");
+        if (_booruImageTags.Count > _images.Count) _booruImageTags.RemoveRange(_images.Count, _booruImageTags.Count - _images.Count);
         ImageList.Visibility = _images.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         FileDropButton.Visibility = _images.Count==0 ? Visibility.Visible : Visibility.Collapsed;
         MediaManageBar.Visibility = MediaPreviewExpander.Visibility = _images.Count==0 ? Visibility.Collapsed : Visibility.Visible;
@@ -270,7 +273,7 @@ public partial class MainWindow : Window
         ImageList.SelectedIndex = _images.Count == 0 ? -1 : Math.Clamp(selection, 0, _images.Count - 1);
         UpdateImagePreview();
     }
-    private void ImageSelected(object sender, SelectionChangedEventArgs e) { UpdateImagePreview(); UpdateAltInput(); }
+    private void ImageSelected(object sender, SelectionChangedEventArgs e) { UpdateImagePreview(); UpdateAltInput(); UpdateBooruImageTagInput(); }
     private void UpdateImagePreview()
     {
         if (PreviewImage is null) return;

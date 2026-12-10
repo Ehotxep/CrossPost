@@ -13,8 +13,8 @@ public static class DestinationRouting
     {
         ValidateTopic(options);
         draft.Validate(options.Platform);
-        if (BooruClient.Supports(options.Platform) && BooruClient.Tags(options.BooruTags, draft.Hashtags).Length < 4)
-            throw new InvalidOperationException($"{PublishLimits.Name(options.Platform)} требует минимум четыре тега. Добавьте их в назначении или в черновике.");
+        if (BooruClient.Supports(options.Platform))
+            BooruClient.ValidateTags(options.Platform, options.BooruTags, draft);
     }
 
     internal static void ValidateTopic(AppOptions options)

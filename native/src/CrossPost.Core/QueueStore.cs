@@ -54,7 +54,8 @@ public sealed partial class Store
         using var select = connection.CreateCommand(); select.Transaction = transaction;
         select.CommandText = """
             SELECT json FROM queue WHERE state=$pending AND due<=$now
-            ORDER BY COALESCE(json_extract(json, '$.SendNow'), 0) DESC,due,id LIMIT 1
+            ORDER BY COALESCE(json_extract(json, '$.SendNow'), 0) DESC,due,
+                     COALESCE(json_extract(json, '$.Options.BooruUseLinkedSources'),0),id LIMIT 1
             """;
         select.Parameters.AddWithValue("$pending", (int)QueueState.Pending);
         select.Parameters.AddWithValue("$now", now.ToUnixTimeMilliseconds());

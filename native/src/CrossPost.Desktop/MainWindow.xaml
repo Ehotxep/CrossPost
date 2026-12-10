@@ -118,6 +118,10 @@
             <ComboBoxItem Content="Откровенное • porn" />
            </ComboBox>
           </WrapPanel>
+         <StackPanel x:Name="BooruTagPanel" Visibility="Collapsed" Margin="0,8,0,8">
+          <TextBlock Text="Теги выбранного изображения для booru" />
+          <TextBox x:Name="BooruImageTagsInput" TextChanged="BooruImageTagsChanged" AutomationProperties.Name="Теги выбранного изображения" />
+         </StackPanel>
          <StackPanel x:Name="BlueskyComposer" Visibility="Collapsed" Margin="0,8,0,8">
           <TextBlock Text="ALT выбранного изображения" Margin="0,8,0,0" />
           <TextBox x:Name="ImageAltInput" TextChanged="ImageAltChanged" TextWrapping="Wrap" AcceptsReturn="True" Height="65" />
@@ -734,6 +738,7 @@
           <TextBlock x:Name="DestinationE621Rules" Text="Публикуйте только работы, разрешённые правилами e621. ИИ-арт на e621 запрещён." TextWrapping="Wrap" Visibility="Collapsed" />
           <TextBlock Text="Теги назначения через пробел (можно дополнить в черновике)" TextWrapping="Wrap" />
           <TextBox x:Name="DestinationBooruTags" />
+          <CheckBox x:Name="DestinationBooruSources" Content="Добавлять ссылки на опубликованные посты этой работы" />
         </StackPanel>
         <TextBlock Text="Какие посты сюда отправлять" />
         <ComboBox x:Name="DestinationRating" SelectedIndex="0"><ComboBoxItem Content="Любой рейтинг" /><ComboBoxItem Content="Только SFW" /><ComboBoxItem Content="Только 18+" /></ComboBox>
