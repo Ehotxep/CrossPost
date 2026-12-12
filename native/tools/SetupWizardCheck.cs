@@ -27,7 +27,8 @@ public static class SetupWizardCheck
         var limit = DateTime.UtcNow.AddMinutes(3);
         var wizard = IntPtr.Zero;
         var changed = false;
-        var last = "";
+        var next = "Next";
+        var controls = "";
         while (DateTime.UtcNow < limit)
         {
             Thread.Sleep(250);
@@ -36,7 +37,12 @@ public static class SetupWizardCheck
             var visible = new Dictionary<string, IntPtr>(StringComparer.OrdinalIgnoreCase);
             EnumChildWindows(wizard, (control, unused) => {
                 if (IsWindowVisible(control) && IsWindowEnabled(control))
-                    visible[Read(control).Replace("&", "").Trim()] = control;
+                {
+                    var label = Read(control).Replace("&", "").Trim();
+                    // New Inno versions omit the trailing arrow on the Next button.
+                    if (label == "Next >" || label == "Next ❯") label = "Next";
+                    visible[label] = control;
+                }
                 return true;
             }, IntPtr.Zero);
             if (!changed)
@@ -47,15 +53,13 @@ public static class SetupWizardCheck
                 if (Read(edit) != chosen) throw new Exception("Destination edit rejected the chosen path");
                 changed = true;
             }
-            foreach (var name in new [] { "Next >", "Install", "Finish" })
-            {
-                if (last == name || !visible.TryGetValue(name, out var button)) continue;
-                if (!PostMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero)) throw new Exception("Wizard button failed");
-                last = name;
-                if (name == "Finish") return;
-                break;
-            }
+            controls = string.Join(", ", visible.Keys);
+            if (!visible.TryGetValue(next, out var button)) continue;
+            Console.WriteLine("Setup wizard: " + next);
+            if (!PostMessage(button, 0x00F5, IntPtr.Zero, IntPtr.Zero)) throw new Exception("Wizard button failed");
+            if (next == "Finish") return;
+            next = next == "Next" ? "Install" : "Finish";
         }
-        throw new TimeoutException("Installer wizard did not complete. Directory field edited: " + changed + ", last button: " + last);
+        throw new TimeoutException($"Installer wizard timed out. Directory changed: {changed}. Waiting for {next}. Visible: {controls}");
     }
 }
