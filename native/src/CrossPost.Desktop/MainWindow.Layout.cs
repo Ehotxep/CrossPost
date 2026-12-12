@@ -25,7 +25,7 @@ public partial class MainWindow
         var sidebar = Math.Clamp(width * .28, 280, 360);
         SettingsRail.Width = width < 950 ? 192 : 230;
         TaggerBadge.Visibility = width < 890 ? Visibility.Collapsed : Visibility.Visible;
-        PublicationColumn.Width = new(sidebar); HistoryDetailsColumn.Width = new(sidebar);
+        PublicationColumn.Width = new(_studio ? Math.Clamp(width * .45, 337, 560) : sidebar); HistoryDetailsColumn.Width = new(sidebar);
         var narrow = TextCard.ActualWidth > 0 && TextCard.ActualWidth < BilingualMinWidth;
         var bilingual = SelectedTextLanguage != "ru" || _platformTexts.Values.Any(t => !t.Enabled && t.Language is "en" or "both")
             || EnglishTitleInput.Text.Length > 0 || EnglishBodyInput.Text.Length > 0;
@@ -64,6 +64,11 @@ public partial class MainWindow
         if (selected > count) TargetSummary.Text += $" Исключено по рейтингу или отключено: {selected-count}.";
         var modes = rows.Where(r => r.Item1.IsChecked == true && DestinationRouting.Accepts(r.Item3.RatingRule, SelectedBlueskyLabel)).Select(r => r.Item3.Demo)
             .Concat(DestinationRouting.Select(_destinations, _extraSelected, SelectedBlueskyLabel).Select(t => t.Options.Demo)).ToArray();
+        StudioMode.Text = modes.Length == 0 ? "Нет получателей" : modes.All(d => d) ? "ДЕМО" :
+            modes.All(d => !d) ? "Реальная отправка" : "Реальная отправка + ДЕМО";
+        StudioMode.Foreground = modes.Any(d => !d) ? Brushes.Orange : (Brush)FindResource("MutedBrush");
+        StudioMode.ToolTip = TargetSummary.Text;
+        SyncStudioTargets();
         ModeLabel.Text = CurrentPlatformLabel + " • " + (modes.Length == 0 ? "назначения не выбраны" : modes.All(d => d) ? "выбранные назначения: ДЕМО" : modes.All(d => !d) ? "реальная отправка" : "есть реальные отправки и ДЕМО");
     }
     private BitmapSource? ThumbnailFor(string path)

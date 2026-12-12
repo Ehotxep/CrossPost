@@ -61,6 +61,7 @@
      <TextBlock Text="Новый пост" Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center" />
     </DockPanel>
     <Grid x:Name="ComposeColumns" Grid.Row="1">
+     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <Grid.ColumnDefinitions>
       <ColumnDefinition Width="*" />
       <ColumnDefinition Width="16" />
@@ -71,7 +72,7 @@
        <Border x:Name="MediaCard" Style="{StaticResource CardStyle}" AllowDrop="True" DragOver="ImageFilesDragOver" Drop="ImageFilesDrop">
         <StackPanel>
          <DockPanel Margin="0,0,0,14">
-          <TextBlock Text="JPEG, PNG, GIF, MP4 и WebM" Style="{StaticResource MutedTextStyle}" FontSize="12" DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right" />
+          <TextBlock x:Name="MediaFormats" Text="JPEG, PNG, GIF, MP4 и WebM" Style="{StaticResource MutedTextStyle}" FontSize="12" DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right" />
           <Button DockPanel.Dock="Right" Content="Подготовить видео…" Style="{StaticResource LinkButtonStyle}" Click="PrepareVideo" Margin="0,0,14,0"/>
           <TextBlock Text="Файлы" Style="{StaticResource SectionTitleStyle}" />
          </DockPanel>
@@ -91,9 +92,19 @@
           </ListBox.ItemsPanel>
           <ListBox.ItemTemplate>
            <DataTemplate>
-            <StackPanel Width="136" Margin="2">
+            <StackPanel Margin="2">
+             <StackPanel.Style>
+              <Style TargetType="StackPanel">
+               <Setter Property="Width" Value="136"/>
+               <Style.Triggers>
+                <DataTrigger Binding="{Binding Visibility,ElementName=StudioCard}" Value="Visible">
+                 <Setter Property="Width" Value="94"/>
+                </DataTrigger>
+               </Style.Triggers>
+              </Style>
+             </StackPanel.Style>
              <Border Background="{StaticResource FieldBrush}" CornerRadius="8" ClipToBounds="True">
-              <Image Source="{Binding Thumbnail}" Height="105" Width="136" Stretch="UniformToFill" />
+              <Image Source="{Binding Thumbnail}" Height="{Binding ActualWidth,RelativeSource={RelativeSource AncestorType=StackPanel}}" MaxHeight="105" Stretch="UniformToFill" />
              </Border>
              <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="0,6,0,0" />
             </StackPanel>
@@ -132,7 +143,7 @@
             <RadioButton x:Name="RatingErotic" GroupName="ContentRating" Style="{StaticResource SegmentRadioStyle}" Tag="1" Checked="RatingSegmentChanged"><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#F3BE55" Margin="0,0,7,0"/><TextBlock Text="Эротика"/></StackPanel></RadioButton>
             <RadioButton x:Name="RatingExplicit" GroupName="ContentRating" Style="{StaticResource SegmentRadioStyle}" Tag="2" Checked="RatingSegmentChanged"><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#FF7B72" Margin="0,0,7,0"/><TextBlock Text="Откровенное"/></StackPanel></RadioButton>
            </StackPanel></Border>
-           <TextBlock Text="От рейтинга зависит, куда уйдёт пост" Style="{StaticResource MutedTextStyle}" FontSize="11.5" VerticalAlignment="Center" Margin="12,0,0,0"/>
+           <TextBlock x:Name="RatingHint" Text="От рейтинга зависит, куда уйдёт пост" Style="{StaticResource MutedTextStyle}" FontSize="11.5" VerticalAlignment="Center" Margin="12,0,0,0"/>
            <TextBlock Visibility="Collapsed" Text="Рейтинг публикации" VerticalAlignment="Center" Margin="0,0,10,0" />
            <ComboBox x:Name="BlueskyRating" Visibility="Collapsed" Width="180" SelectedIndex="0" SelectionChanged="BlueskyRatingChanged">
             <ComboBoxItem Content="SFW" />
@@ -256,7 +267,7 @@
 
         </StackPanel>
        </Border>
-       <Border Style="{StaticResource CardStyle}">
+       <Border x:Name="ClassicPreviewCard" Style="{StaticResource CardStyle}">
         <StackPanel>
          <DockPanel>
           <TextBlock x:Name="ModeLabel" Style="{StaticResource MutedTextStyle}" FontSize="11" DockPanel.Dock="Right" HorizontalAlignment="Right" />
@@ -273,14 +284,67 @@
        </Border>
       </StackPanel>
      </ScrollViewer>
+     <Border x:Name="StudioCard" Grid.Column="2" Style="{StaticResource CardStyle}" Visibility="Collapsed" Padding="16" Margin="0">
+      <Grid>
+       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+       <DockPanel Margin="0,0,0,12">
+        <TextBlock Text="Предпросмотр" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" Margin="0,0,10,0"/>
+        <ComboBox x:Name="StudioPicker" AutomationProperties.Name="Назначение для предпросмотра" FontSize="12"
+                  ToolTip="Выбор для просмотра не меняет получателей поста" SelectionChanged="StudioDestinationChanged">
+         <ComboBox.ItemTemplate><DataTemplate>
+          <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" MaxWidth="350"/>
+         </DataTemplate></ComboBox.ItemTemplate>
+        </ComboBox>
+       </DockPanel>
+       <ScrollViewer x:Name="StudioScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel>
+         <Border Background="{StaticResource FieldBrush}" CornerRadius="11" Padding="13">
+          <StackPanel>
+           <DockPanel Margin="0,0,0,10">
+            <Border x:Name="StudioBadge" Width="32" Height="32" CornerRadius="9" Margin="0,0,10,0">
+             <TextBlock x:Name="StudioCode" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="11" FontWeight="Bold"/>
+            </Border>
+            <StackPanel>
+             <TextBlock x:Name="StudioAccount" FontWeight="SemiBold" TextWrapping="Wrap"/>
+             <TextBlock x:Name="StudioState" Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="0,2,0,0"/>
+            </StackPanel>
+           </DockPanel>
+           <Grid x:Name="StudioMedia" Visibility="Collapsed" Margin="0,0,0,10">
+            <Border Background="{StaticResource CanvasBrush}" CornerRadius="8">
+             <Image x:Name="StudioImage" Source="{Binding Source, ElementName=PreviewImage}" Stretch="Uniform" MaxHeight="254" RenderOptions.BitmapScalingMode="HighQuality"/>
+            </Border>
+            <TextBlock x:Name="StudioFile" Margin="12" TextWrapping="Wrap" HorizontalAlignment="Center"/>
+            <Border x:Name="StudioIndexBadge" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#D9111318" CornerRadius="9" Padding="7,3" Margin="6">
+             <TextBlock x:Name="StudioIndex" FontSize="11"/>
+            </Border>
+           </Grid>
+           <TextBlock x:Name="StudioText" TextWrapping="Wrap" LineHeight="20"/>
+          </StackPanel>
+         </Border>
+         <TextBlock x:Name="StudioNote" Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="0,9,0,0"/>
+        </StackPanel>
+       </ScrollViewer>
+       <WrapPanel Grid.Row="2" Margin="0,10,0,0">
+        <TextBlock x:Name="StudioCount" FontSize="12" VerticalAlignment="Center" Margin="0,0,14,0"/>
+        <Button Content="Найти похожие публикации" Click="FindSimilarPublications" Style="{StaticResource LinkButtonStyle}"/>
+       </WrapPanel>
+      </Grid>
+     </Border>
      <Border x:Name="PublicationSidebar" Grid.Column="2" Style="{StaticResource CardStyle}" Margin="0" VerticalAlignment="Top">
       <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="StudioActionsColumn" Width="0"/></Grid.ColumnDefinitions>
        <Grid.RowDefinitions>
         <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
        </Grid.RowDefinitions>
-       <DockPanel Margin="0,0,0,14">
+       <DockPanel x:Name="PublishHeading" Margin="0,0,0,14">
+        <StackPanel x:Name="StudioLinks" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed">
+         <Button x:Name="MoreStudioTargets" Content="Другие каналы ↓" Click="ScrollStudioTargets" Style="{StaticResource LinkButtonStyle}" Margin="0,0,12,0"/>
+         <Button Content="Каналы" Click="ShowDestinations" Style="{StaticResource LinkButtonStyle}" Margin="4,0,12,0"/>
+         <Button Content="Открыть очередь" Click="ShowQueue" Style="{StaticResource LinkButtonStyle}" Margin="0"/>
+        </StackPanel>
         <TextBlock x:Name="SelectedDestinationCount" Text="1 место" Style="{StaticResource MutedTextStyle}" FontSize="12" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center" />
-        <TextBlock Text="Публикация" Style="{StaticResource SectionTitleStyle}" />
+        <TextBlock x:Name="PublishTitle" Text="Публикация" Style="{StaticResource SectionTitleStyle}" DockPanel.Dock="Left" VerticalAlignment="Center"/>
+        <TextBlock x:Name="StudioMode" Visibility="Collapsed" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="12,0,4,0"/>
        </DockPanel>
        <StackPanel x:Name="ComposeActions" Grid.Row="1">
         <Grid Height="46">
@@ -296,13 +360,16 @@
         </WrapPanel>
         <Border BorderBrush="#262A34" BorderThickness="0,1,0,0"/>
        </StackPanel>
-       <ScrollViewer x:Name="DestinationScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
+       <ScrollViewer x:Name="DestinationScroll" ScrollChanged="StudioTargetsScrolled" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
         <StackPanel x:Name="SchedulePanel" Visibility="Collapsed" Margin="0,12,0,6">
          <TextBlock x:Name="ScheduleZoneLabel" Style="{StaticResource MutedTextStyle}" FontSize="12"/>
+         <StackPanel x:Name="ScheduleFields">
          <DatePicker x:Name="ScheduleDate" Margin="0,8,0,8"/>
          <TextBox x:Name="ScheduleClock" Text="12:00" Margin="0,0,0,8"/>
-         <Button Content="Запланировать" Click="SchedulePost" Margin="0"/>
+         <Button x:Name="ScheduleSubmit" Content="Запланировать" Click="SchedulePost" Margin="0"/>
+         </StackPanel>
         </StackPanel>
+        <UniformGrid x:Name="MainTargets" Columns="1">
         <CheckBox x:Name="TargetTelegram" Style="{StaticResource DestinationToggleStyle}" Checked="TargetSelectionChanged" Unchecked="TargetSelectionChanged" IsChecked="True">
          <Grid>
           <Grid.ColumnDefinitions>
@@ -348,13 +415,14 @@
           </StackPanel>
          </Grid>
         </CheckBox>
+        </UniformGrid>
         <TextBlock x:Name="ExtraDestinationHeading" Text="Другие каналы" FontWeight="SemiBold" Margin="0,12,0,4" />
         <ItemsControl x:Name="ExtraDestinations">
          <ItemsControl.ItemTemplate><DataTemplate>
           <CheckBox Style="{StaticResource DestinationToggleStyle}" Content="{Binding Label}" ToolTip="{Binding Label}" IsChecked="{Binding Selected, Mode=OneWay}" IsEnabled="{Binding Eligible}" Checked="ExtraDestinationChanged" Unchecked="ExtraDestinationChanged" Margin="0,4,0,4"><CheckBox.ContentTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" MaxWidth="210" /></DataTemplate></CheckBox.ContentTemplate></CheckBox>
          </DataTemplate></ItemsControl.ItemTemplate>
         </ItemsControl>
-        <WrapPanel Margin="0,8,0,0">
+        <WrapPanel x:Name="ClassicLinks" Margin="0,8,0,0">
          <Button Content="Настроить" Click="ShowDestinations" Style="{StaticResource LinkButtonStyle}" Margin="0,0,16,0"/>
          <Button Content="Открыть очередь" Style="{StaticResource LinkButtonStyle}" Click="ShowQueue"/>
         </WrapPanel>
@@ -742,6 +810,13 @@
        </StackPanel></Border>
        <Border x:Name="SettingsGeneralPanel" Style="{StaticResource CardStyle}">
         <StackPanel>
+         <TextBlock Text="Вид редактора" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,10"/>
+         <StackPanel x:Name="LayoutChoices" Orientation="Horizontal" Margin="0,0,0,8">
+          <RadioButton x:Name="ClassicChoice" GroupName="ComposerLayout" Style="{StaticResource SegmentRadioStyle}" Content="Классика" IsChecked="True" Click="ChangeComposerLayout"/>
+          <RadioButton x:Name="StudioChoice" GroupName="ComposerLayout" Style="{StaticResource SegmentRadioStyle}" Content="Студия" Click="ChangeComposerLayout"/>
+         </StackPanel>
+         <TextBlock x:Name="LayoutHint" Style="{StaticResource MutedTextStyle}" Margin="0,0,0,10"/>
+         <Button Content="Открыть редактор" Click="ShowCompose" Style="{StaticResource CompactButtonStyle}" HorizontalAlignment="Left" Margin="0,0,0,20"/>
          <CheckBox x:Name="LaunchAtLogin" Content="Запускать CrossPost при входе в Windows" Click="SetLaunchAtLogin" Margin="0,0,0,16" />
          <TextBlock Text="Обновления CrossPost Native" Style="{StaticResource SectionTitleStyle}" />
          <TextBlock x:Name="UpdateVersionLabel" Margin="0,8,0,8" />

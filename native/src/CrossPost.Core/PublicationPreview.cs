@@ -3,7 +3,12 @@ namespace CrossPost.Core;
 public sealed record PublicationPreview(string Language, string Text, int TextCount, int TextLimit, int ImageCount,
     string Media, string? Error)
 {
-    public static PublicationPreview Build(Draft draft, AppOptions options)
+    public static PublicationPreview Build(Draft draft, AppOptions options) => Render(draft, options, validate: true);
+
+    // Live typing must not open or inspect media files. Full validation remains in Build and enqueue.
+    public static PublicationPreview ForEditor(Draft draft, AppOptions options) => Render(draft, options, validate: false);
+
+    private static PublicationPreview Render(Draft draft, AppOptions options, bool validate)
     {
         try
         {
@@ -33,7 +38,7 @@ public sealed record PublicationPreview(string Language, string Text, int TextCo
             string? error = null;
             try
             {
-                DestinationRouting.ValidateDraft(options, rendered);
+                if (validate) DestinationRouting.ValidateDraft(options, rendered);
             }
             catch (Exception failure) when (failure is InvalidOperationException or IOException or UnauthorizedAccessException)
             { error = failure.Message; }

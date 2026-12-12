@@ -273,6 +273,7 @@ public partial class MainWindow : Window
         LoadDraftDestinations(editor);
         _activeSavedDraft = editor.SavedId is { } id ? await _store.ReadSavedDraftAsync(id) : null;
         UpdateActiveDraftLabel();
+        await LoadComposerLayoutAsync();
         _loaded = true;
         UpdatePreview(); ApplyMode();
         LoadExtraSettings();
@@ -298,6 +299,7 @@ public partial class MainWindow : Window
     private void UpdatePreview()
     {
         UpdateResponsiveLayout();
+        UpdateStudioPreview();
         PreviewHeading.Text = "Предпросмотр текста " + PublishLimits.Name(_variantPlatform);
         var source = CurrentDraft;
         try
@@ -334,8 +336,9 @@ public partial class MainWindow : Window
         ImageList.ItemsSource = _images.Select(path => new ImageRow(path,ThumbnailFor(path))).ToArray();
         ImageList.SelectedIndex = _images.Count == 0 ? -1 : Math.Clamp(selection, 0, _images.Count - 1);
         UpdateImagePreview();
+        UpdateStudioMedia();
     }
-    private void ImageSelected(object sender, SelectionChangedEventArgs e) { UpdateImagePreview(); UpdateAltInput(); UpdateBooruImageTagInput(); }
+    private void ImageSelected(object sender, SelectionChangedEventArgs e) { UpdateImagePreview(); UpdateStudioMedia(); UpdateAltInput(); UpdateBooruImageTagInput(); }
     private void UpdateImagePreview()
     {
         if (PreviewImage is null) return;

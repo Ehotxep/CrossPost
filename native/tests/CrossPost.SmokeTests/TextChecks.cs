@@ -117,6 +117,10 @@ internal static class TextChecks
                 Check(PublicationPreview.Build(draft, new(Platform: "discord")).Error?.Contains("английский") == true,
                     "Missing translation was not reported for the affected platform");
                 File.Delete(image);
+                Check(PublicationPreview.ForEditor(draft, new(Platform: "bluesky")) == bluesky &&
+                    PublicationPreview.ForEditor(draft, new(SendTelegramPngOriginals: true)) == telegram &&
+                    PublicationPreview.ForEditor(draft, new(Platform: "discord")).Error?.Contains("английский") == true,
+                    "Live preview read missing media or diverged from the destination text, language or PNG settings");
                 var missingFile = PublicationPreview.Build(draft, new(Platform: "bluesky"));
                 Check(missingFile.Error?.Contains("не найдено") == true && missingFile.Text == bluesky.Text &&
                     draft.Hashtags == "#Лиса", "A file error hid the preview text or mutated the draft");

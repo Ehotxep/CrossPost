@@ -110,7 +110,7 @@ public partial class MainWindow
             var key = (string)button.Tag;
             var keywords = key switch
             {
-                "general" => "автозапуск вход windows обновления zip папка данные",
+                "general" => "дизайн оформление вид интерфейс редактор классика студия studio classic автозапуск вход windows обновления zip папка данные",
                 "worker" => "очередь расписание процесс",
                 "journal" => "ошибки диагностика история отчёт",
                 "migration" => "импорт перенос профиль архив расписание база",

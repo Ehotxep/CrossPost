@@ -74,6 +74,7 @@ public partial class MainWindow
             { if(Math.Abs(ru-en)>1.5) throw new InvalidOperationException($"Bilingual columns not aligned: RU={ru}, EN={en}, card width={TextCard.ActualWidth}"); }
             else if(TextCard.ActualWidth>=BilingualMinWidth || en<=BodyInput.TranslatePoint(new Point(),TextCard).Y+BodyInput.ActualHeight)
                 throw new InvalidOperationException("Narrow bilingual editor overlaps or remains stacked at a wide width");
+            await RunStudioSmokeAsync();
             RatingExplicit.IsChecked=true;
             if(BlueskyRating.SelectedIndex!=2 || CurrentDraft.ContentLabel!="explicit") throw new InvalidOperationException("Segmented content rating did not update routing");
             RatingSafe.IsChecked=true;
