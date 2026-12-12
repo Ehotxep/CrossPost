@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using SkiaSharp;
 
 namespace CrossPost.Core;
@@ -11,6 +12,8 @@ internal static class JtpImage
     internal static float[] Prepare(string path, CancellationToken ct)
     {
         using var file = File.OpenRead(path);
+        var pngOrigin = PngOrientation(file, ct);
+        file.Position = 0;
         using var codec = SKCodec.Create(file) ?? throw new InvalidDataException("JTP не смог открыть изображение.");
         var w = codec.Info.Width;
         var h = codec.Info.Height;
@@ -19,7 +22,45 @@ internal static class JtpImage
         using var bitmap = new SKBitmap(w, h, SKColorType.Rgba8888, SKAlphaType.Unpremul);
         if (codec.GetPixels(bitmap.Info, bitmap.GetPixels()) != SKCodecResult.Success)
             throw new InvalidDataException("Не удалось прочитать первый кадр для JTP.");
-        return Prepare(bitmap.GetPixelSpan(), w, h, codec.EncodedOrigin, ct);
+        return Prepare(bitmap.GetPixelSpan(), w, h, pngOrigin ?? codec.EncodedOrigin, ct);
+    }
+
+    // Skia reports TopLeft for PNG even when the file carries an eXIf orientation.
+    // Skip image data without decoding it and inspect only the primary TIFF directory.
+    private static SKEncodedOrigin? PngOrientation(Stream file, CancellationToken ct)
+    {
+        Span<byte> header = stackalloc byte[8];
+        if (file.Length < 8) return null;
+        file.ReadExactly(header);
+        if (BinaryPrimitives.ReadUInt64BigEndian(header) != 0x89504E470D0A1A0A) return null;
+        while (file.Length - file.Position >= 12)
+        {
+            ct.ThrowIfCancellationRequested();
+            file.ReadExactly(header);
+            var size = BinaryPrimitives.ReadUInt32BigEndian(header);
+            if (size > file.Length - file.Position - 4 || header[4..].SequenceEqual("IEND"u8)) break;
+            if (header[4..].SequenceEqual("eXIf"u8) && size is >= 10 and <= 1024 * 1024)
+            {
+                var bytes = new byte[size];
+                file.ReadExactly(bytes);
+                var little = bytes.AsSpan(0, 2).SequenceEqual("II"u8);
+                if (!little && !bytes.AsSpan(0, 2).SequenceEqual("MM"u8)) break;
+                ushort Short(int at) => little ? BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(at))
+                    : BinaryPrimitives.ReadUInt16BigEndian(bytes.AsSpan(at));
+                uint Long(int at) => little ? BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(at))
+                    : BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(at));
+                var offset = Long(4);
+                if (Short(2) != 42 || offset < 8 || offset > size - 2) break;
+                var entries = Short((int)offset);
+                var pos = (int)offset + 2;
+                for (var i = 0; i < entries && pos <= bytes.Length - 12; i++, pos += 12)
+                    if (Short(pos) == 274 && Short(pos + 2) == 3 && Long(pos + 4) == 1 && Short(pos + 8) is >= 1 and <= 8)
+                        return (SKEncodedOrigin)Short(pos + 8);
+                break;
+            }
+            file.Position += (long)size + 4;
+        }
+        return null;
     }
 
     internal static float[] Prepare(ReadOnlySpan<byte> pixels, int w, int h, SKEncodedOrigin origin, CancellationToken ct)

@@ -134,6 +134,14 @@ public partial class MainWindow : Window
             var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
             using var stream = File.Create(path); encoder.Save(stream);
         }
+        App.TraceSmoke("packaged JTP decoder and inference providers");
+        using (var image = SkiaSharp.SKBitmap.Decode(paths[0]))
+        {
+            var providers = Microsoft.ML.OnnxRuntime.OrtEnv.Instance().GetAvailableProviders();
+            if (image is not { Width: 2, Height: 2 } || !providers.Contains("CPUExecutionProvider") ||
+                !providers.Contains("DmlExecutionProvider", StringComparer.OrdinalIgnoreCase))
+                throw new InvalidOperationException("JTP runtime missing in the Windows package");
+        }
         TitleInput.Text = "Демо-альбом"; BodyInput.Text = "Проверка окна без публикации";
         _images.Clear(); _alts.Clear(); await AddImagePathsAsync(paths); ImageList.SelectedIndex=0;
         if (ImageList.Items.Cast<ImageRow>().Any(row=>row.Thumbnail is null)) throw new InvalidOperationException("Media gallery thumbnails failed");

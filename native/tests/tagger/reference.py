@@ -20,6 +20,7 @@ for name, size, background in [
     ("landscape", (384, 255), (31, 111, 160, 255)),
     ("portrait", (173, 319), (40, 91, 127, 0)),
     ("large", (675, 465), (120, 90, 10, 255)),
+    ("rotated", (265, 111), (125, 106, 160, 60)),
 ]:
     img = Image.new("RGBA", size, background)
     draw = ImageDraw.Draw(img)
@@ -27,7 +28,12 @@ for name, size, background in [
     draw.ellipse((w // 6, h // 6, 5 * w // 6, 5 * h // 6), fill=(251, 210, 100, 255))
     draw.polygon([(0, h), (w // 2, h // 3), (w, h)], fill=(99, 151, 100, 175))
     path = root / (name + ".png")
-    img.save(path)
+    if name == "rotated":
+        exif = Image.Exif()
+        exif[274] = 6
+        img.save(path, exif=exif)
+    else:
+        img.save(path)
     x = jtp._prepare(path, torch)
     with torch.inference_mode():
         scores = model(x.unsqueeze(0))[0].tolist()

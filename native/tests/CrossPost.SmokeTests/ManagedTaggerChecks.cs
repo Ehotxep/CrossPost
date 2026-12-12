@@ -70,6 +70,14 @@ internal static class ManagedTaggerChecks
             var tensor = JtpImage.Prepare([255, 0, 0, 255, 0, 0, 255, 0], 2, 1, SKEncodedOrigin.RightTop, CancellationToken.None);
             Check(tensor.Length == 3 * 384 * 384 && tensor[0] == 0 && tensor[192] == 1 && tensor[384 * 384 + 192] == -1 &&
                 tensor[383 * 384 + 192] == 0, "EXIF orientation or alpha changed");
+            var path = Path.GetTempFileName();
+            try
+            {
+                File.WriteAllBytes(path, Convert.FromBase64String(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAGmVYSWZNTQAqAAAACAABARIAAwAAAAEABgAAAAAAANZnS2kAAAARSURBVHicY/jPwPCfgeE/AwAO+gL+4uqVTAAAAABJRU5ErkJggg=="));
+                Check(JtpImage.Prepare(path, CancellationToken.None).SequenceEqual(tensor), "PNG eXIf orientation ignored");
+            }
+            finally { File.Delete(path); }
             return Task.CompletedTask;
         });
         await run("JTP runtime opens external tensor offsets in a local directory", () =>
@@ -117,7 +125,7 @@ internal static class ManagedTaggerChecks
 
     public static async Task CompareAsync(string data)
     {
-        var images = new[] { "landscape", "portrait", "large" }.Select(name => Path.Combine(data, name + ".png")).ToArray();
+        var images = new[] { "landscape", "portrait", "large", "rotated" }.Select(name => Path.Combine(data, name + ".png")).ToArray();
         var tensors = images.Select(path => JtpImage.Prepare(path, CancellationToken.None)).ToArray();
         var output = await Tagger.PredictAsync(new TaggerSettings(data, UseGpu: false), tensors, CancellationToken.None);
         for (var i = 0; i < images.Length; i++)
@@ -131,7 +139,12 @@ internal static class ManagedTaggerChecks
             var matched = Tagger.Ranked(output.Labels, scores).SequenceEqual(tags);
             var sameTop = Enumerable.Range(0, scores.Length).OrderByDescending(n => scores[n]).Take(40)
                 .SequenceEqual(root.GetProperty("top").EnumerateArray().Select(n => n.GetInt32()));
-            var summary = $"JTP {Path.GetFileName(images[i])} CPU max error {error:G5}, top 40 identical {sameTop}, tags identical {matched}";
+            if (i == 0)
+            {
+                var suggestions = await Tagger.SuggestAsync(new TaggerSettings(data, UseGpu: false), images[i], CancellationToken.None);
+                Check(suggestions.SequenceEqual(tags), "Suggestions returned to the editor differ from Python");
+            }
+            var summary = $"JTP {Path.GetFileName(images[i])} CPU max error {error:G5}, top 40 identical {sameTop}, tags identical {matched} ({tags.Length})";
             Console.WriteLine("::notice::" + summary);
             Check(expected.Length == scores.Length && error < 0.001f && matched && sameTop, summary);
         }
