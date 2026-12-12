@@ -37,6 +37,12 @@ public partial class MainWindow
         ScheduleDate.SelectedDate = initial.Date; ScheduleClock.Text = initial.ToString("HH:mm");
         ScheduleZoneLabel.Text = "По расписанию • часовой пояс компьютера: " + TimeZoneInfo.Local.DisplayName;
     }
+    private void QueueListResized(object sender, SizeChangedEventArgs e)
+    {
+        if (e.HeightChanged && e.NewSize.Height < e.PreviousSize.Height && SelectedQueueRow is { } row)
+            QueueList.ScrollIntoView(row);
+    }
+
     private void SelectQueueJob(Guid id)
     {
         if (Queue.FirstOrDefault(row => row.Record.Id == id) is not { } row) return;
@@ -90,7 +96,7 @@ public partial class MainWindow
                 }
                 rows.Add(new(job, retried.Contains(job.Id), progress));
             }
-            var selected = added?.FirstOrDefault()?.Id ?? SelectedJob?.Id;
+            var selected = SelectedJob?.Id;
             Queue.Clear();
             foreach (var row in rows) Queue.Add(row);
             if (added is not null)

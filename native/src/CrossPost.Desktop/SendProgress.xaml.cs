@@ -63,6 +63,7 @@ public partial class SendProgress : UserControl
                 stop.Click += (_, _) => Selected?.Invoke(stop.JobId);
                 Stops.Children.Add(stop);
             }
+            UpdateLine();
             Viewport.ScrollToLeftEnd();
         }
 
@@ -117,8 +118,15 @@ public partial class SendProgress : UserControl
             _arrival = arrival;
             Plane.Visibility = Visibility.Visible;
             Plane.Opacity = 0;
-            Plane.BeginAnimation(OpacityProperty, new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(600))
-                { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }, FillBehavior = FillBehavior.Stop });
+            var fade = new DoubleAnimation(1, 0, TimeSpan.FromMilliseconds(600))
+                { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseIn }, FillBehavior = FillBehavior.Stop };
+            fade.Completed += (_, _) =>
+            {
+                if (_active >= 0) return;
+                _arrival = -1;
+                Plane.Visibility = Visibility.Collapsed;
+            };
+            Plane.BeginAnimation(OpacityProperty, fade);
             PositionPlane(true);
         }
         else if (moved || !_motion || _arrival < 0)
@@ -143,9 +151,14 @@ public partial class SendProgress : UserControl
     private void ResizeTrack(object sender, SizeChangedEventArgs e)
     {
         if (Stops.Children.Count == 0) return;
-        var inset = Track.ActualWidth / (2 * Stops.Children.Count);
-        Line.Margin = new Thickness(inset, 43, inset, 0);
+        UpdateLine();
         PositionPlane(_arrival >= 0);
+    }
+
+    private void UpdateLine()
+    {
+        var inset = Track.ActualWidth / (2 * Stops.Children.Count);
+        Line.Margin = new Thickness(inset, 42, inset, 0);
     }
 
     private void PositionPlane(bool animate)
