@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
 using CrossPost.Core;
@@ -12,14 +13,14 @@ public partial class MainWindow
 
     private async void InstallTagger(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
-        var python = new OpenFileDialog { Title = "Выберите установленный python.exe (рекомендуется Python 3.12)", Filter = "Python|python.exe" };
-        if (python.ShowDialog(this) != true) return;
-        var allowCpu = MessageBox.Show(this, "Разрешить установку JTP для процессора, если подходящей видеокарты NVIDIA нет?",
+        var allowCpu = MessageBox.Show(this, "Модель JTP PILOT² занимает 1,8 ГБ. Разрешить работу на процессоре, если DirectML недоступен?",
             "Установка JTP", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) == MessageBoxResult.Yes;
         MainContent.IsEnabled = false;
         StatusLabel.Text = "Готовлю установку JTP…";
         var progress = new Progress<string>(message => StatusLabel.Text = message);
-        var result = await ManagedTagger.InstallAsync(_http, python.FileName, Path.Combine(App.DataFolder, "tagger-runtime"), allowCpu, progress, ct);
+        // The model host redirects to its CDN. Keep this client separate from publication credentials.
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(2) };
+        var result = await ManagedTagger.InstallAsync(http, Path.Combine(App.DataFolder, "tagger-runtime"), allowCpu, progress, ct);
         ct.ThrowIfCancellationRequested();
         await _store.SaveDocumentAsync(TaggerSettingsKey, result.Settings);
         StatusLabel.Text = result.Device == "GPU" ? "Теггер JTP установлен и проверен на видеокарте." : "Теггер JTP установлен и проверен на процессоре.";
@@ -27,18 +28,15 @@ public partial class MainWindow
 
     private async void ConfigureTagger(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
-        var source = new OpenFolderDialog { Title = "Выберите папку программы CrossPost на Python" };
-        if (source.ShowDialog(this) != true) return;
-        if (!File.Exists(Path.Combine(source.FolderName, "app", "tagger", "jtp.py")))
-            throw new InvalidOperationException("В выбранной папке нет app/tagger/jtp.py.");
-        var python = new OpenFileDialog { Title = "Выберите python.exe с установленным JTP", Filter = "Python|python.exe" };
-        if (python.ShowDialog(this) != true) return;
-        var data = new OpenFolderDialog { Title = "Выберите папку данных Python-версии с models/jtp_pilot2" };
+        var data = new OpenFolderDialog { Title = "Выберите папку данных CrossPost с models/jtp_pilot2" };
         if (data.ShowDialog(this) != true) return;
-        var settings = new TaggerSettings(python.FileName, source.FolderName, data.FolderName);
-        await Tagger.CheckAsync(settings, ct);
-        await _store.SaveDocumentAsync(TaggerSettingsKey, settings);
-        StatusLabel.Text = "Теггер JTP подключён.";
+        MainContent.IsEnabled = false;
+        StatusLabel.Text = "Проверяю веса и запуск JTP…";
+        var settings = new TaggerSettings(data.FolderName);
+        var device = await Tagger.CheckAsync(settings, ct);
+        ct.ThrowIfCancellationRequested();
+        await _store.SaveDocumentAsync(TaggerSettingsKey, settings with { UseGpu = device == "GPU" });
+        StatusLabel.Text = $"Теггер JTP подключён · {device}.";
     });
 
     private async void SuggestBooruTags(object sender, RoutedEventArgs e) => await RunOperation(async ct =>

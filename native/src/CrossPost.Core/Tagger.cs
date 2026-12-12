@@ -1,40 +1,27 @@
 using System.Text.Json;
-using System.Globalization;
+using System.Text.Json.Serialization;
+using Microsoft.ML.OnnxRuntime;
+using Microsoft.ML.OnnxRuntime.Tensors;
 
 namespace CrossPost.Core;
 
-public sealed record TaggerSettings(string Python, string Source, string Data, bool Isolated = false);
+// Data also deserializes from existing jtp-tagger settings. Old executable paths are ignored.
+public sealed record TaggerSettings(string Data, bool AllowCpu = true, bool UseGpu = true)
+{
+    [JsonIgnore]
+    internal string Folder => Path.Combine(Data, "models", "jtp_pilot2");
+}
 
 public static class Tagger
 {
-    private const string Script = """
-        import json, os, sys
-        os.environ['CROSSPOST_DATA'] = sys.argv[1]
-        from app.tagger.jtp import predict
-        print('CROSSPOST_TAGS=' + json.dumps(predict(sys.argv[2], min_prob=float(sys.argv[3]), top=40)))
-        """;
-
-    public static async Task CheckAsync(TaggerSettings settings, CancellationToken ct)
+    public static async Task<string> CheckAsync(TaggerSettings settings, CancellationToken ct)
     {
-        if (!File.Exists(Path.Combine(settings.Source, "app", "tagger", "jtp.py")))
-            throw new InvalidOperationException("Проверьте папку исходников JTP.");
-        var model = Path.Combine(settings.Data, "models", "jtp_pilot2");
-        if (!File.Exists(Path.Combine(model, "tags.json")) ||
-            !File.Exists(Path.Combine(model, "JTP_PILOT2-e3-vit_so400m_patch14_siglip_384.safetensors")))
-            throw new InvalidOperationException("Отсутствуют веса или словарь JTP. Проверьте профиль или установите модель.");
-        const string probe = """
-            import importlib.util, sys
-            sys.exit(0 if all(importlib.util.find_spec(name) for name in ('torch','torchvision','timm','safetensors','PIL')) else 1)
-            """;
-        await LocalMediaTool.CheckAsync(settings.Python, settings.Isolated ? ["-I", "-c", probe] : ["-c", probe],
-            "Проверьте Python и зависимости JTP (PyTorch, torchvision, timm, safetensors, Pillow).", ct);
+        var result = await PredictAsync(settings, [new float[3 * JtpGraph.Size * JtpGraph.Size]], ct);
+        return result.Device;
     }
 
-    public static Task<string[]> SuggestAsync(TaggerSettings settings, string path, CancellationToken ct) => SuggestAsync(settings, path, 0.2, ct);
-
-    internal static async Task<string[]> SuggestAsync(TaggerSettings settings, string path, double threshold, CancellationToken ct)
+    public static async Task<string[]> SuggestAsync(TaggerSettings settings, string path, CancellationToken ct)
     {
-        await CheckAsync(settings, ct);
         var folder = Path.Combine(Path.GetTempPath(), "crosspost-tagger-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -47,28 +34,84 @@ public static class Tagger
                     "-map", "0:v:0", "-frames:v", "1", "-update", "1", frame], ct);
                 path = frame;
             }
-            var probability = threshold.ToString(CultureInfo.InvariantCulture);
-            string[] arguments = settings.Isolated
-                ? ["-I", "-c", "import sys; sys.path.insert(0, sys.argv.pop(1))\n" + Script, settings.Source, settings.Data, path, probability]
-                : ["-c", Script, settings.Data, path, probability];
-            var output = await LocalMediaTool.RunAsync(settings.Python, arguments, ct, settings.Source);
-            return Parse(output);
+            var input = await Task.Run(() => JtpImage.Prepare(path, ct), ct);
+            var result = await PredictAsync(settings, [input], ct);
+            return Ranked(result.Labels, result.Scores.Single());
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
 
-    public static string[] Parse(string output)
+    internal static string[] Ranked(string[] labels, float[] scores) =>
+        BooruClient.Tags("", string.Join(" ", Enumerable.Range(0, scores.Length)
+            .OrderByDescending(i => scores[i]).Take(40).Where(i => scores[i] >= 0.2 && labels[i].Length > 0)
+            .Select(i => labels[i].Replace(' ', '_'))));
+
+    internal static string[] ReadLabels(Stream stream)
     {
-        const string prefix = "CROSSPOST_TAGS=";
-        var line = output.Split('\n').LastOrDefault(item => item.StartsWith(prefix, StringComparison.Ordinal));
-        if (line is null) throw new InvalidOperationException("Теггер не вернул список тегов.");
-        try
+        using var json = JsonDocument.Parse(stream);
+        var root = json.RootElement;
+        return root.ValueKind == JsonValueKind.Object
+            ? root.EnumerateObject().Select(p => p.Name).ToArray()
+            : root.EnumerateArray().Select(p => p.GetString() ?? "").ToArray();
+    }
+
+    internal sealed record Prediction(string Device, string[] Labels, float[][] Scores);
+
+    internal static Task<Prediction> PredictAsync(TaggerSettings settings, float[][] inputs, CancellationToken ct) =>
+        Task.Run(async () =>
         {
-            using var json = JsonDocument.Parse(line[prefix.Length..]);
-            return BooruClient.Tags("", string.Join(" ", json.RootElement.EnumerateArray().Select(item =>
-                (item[0].GetString() ?? "").Replace(' ', '_'))));
+            if (!Path.IsPathFullyQualified(settings.Data) || !File.Exists(Path.Combine(settings.Folder, ManagedTagger.Weights)) ||
+                !File.Exists(Path.Combine(settings.Folder, ManagedTagger.Labels.Name)))
+                throw new InvalidOperationException("Не найдены веса или словарь JTP. Установите модель или выберите папку данных.");
+            using var words = File.OpenRead(Path.Combine(settings.Folder, ManagedTagger.Labels.Name));
+            using var weights = File.OpenRead(Path.Combine(settings.Folder, ManagedTagger.Weights));
+            if (!await ManagedTagger.MatchesAsync(words, ManagedTagger.Labels, ct) ||
+                !await ManagedTagger.MatchesAsync(weights, ManagedTagger.Model, ct))
+                throw new InvalidDataException("Веса или словарь не соответствуют JTP PILOT². Повторите установку.");
+            words.Position = weights.Position = 0;
+            var labels = ReadLabels(words);
+            if (labels.Length != JtpGraph.Labels) throw new InvalidDataException("Неверный размер словаря JTP.");
+            var graph = JtpGraph.Build(weights);
+            ct.ThrowIfCancellationRequested();
+            if (settings.UseGpu && OperatingSystem.IsWindows())
+            {
+                try { return new Prediction("GPU", labels, Run(graph, settings.Folder, inputs, true, ct)); }
+                catch (Exception ex) when (ex is OnnxRuntimeException or EntryPointNotFoundException or DllNotFoundException)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (!settings.AllowCpu)
+                        throw new InvalidOperationException("Не удалось запустить JTP через DirectML. Проверьте драйвер или разрешите работу на процессоре.", ex);
+                }
+            }
+            if (!settings.AllowCpu) throw new InvalidOperationException("Для работы JTP разрешите использование процессора.");
+            return new Prediction("CPU", labels, Run(graph, settings.Folder, inputs, false, ct));
+        }, ct);
+
+    internal static float[][] Run(byte[] graph, string folder, float[][] inputs, bool gpu, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var options = new SessionOptions { ExecutionMode = ExecutionMode.ORT_SEQUENTIAL, EnableMemoryPattern = !gpu };
+        options.AddSessionConfigEntry("session.model_external_initializers_file_folder_path", folder);
+        if (gpu) options.AppendExecutionProvider_DML(0);
+        using var session = new InferenceSession(graph, options);
+        using var run = new RunOptions();
+        using var registration = ct.Register(() => run.Terminate = true);
+        var results = new List<float[]>();
+        foreach (var input in inputs)
+        {
+            ct.ThrowIfCancellationRequested();
+            var tensor = new DenseTensor<float>(input, [1, 3, JtpGraph.Size, JtpGraph.Size]);
+            var values = new[] { NamedOnnxValue.CreateFromTensor("image", tensor) };
+            try
+            {
+                using var result = session.Run(values, session.OutputMetadata.Keys.ToArray(), run);
+                var scores = result.Single().AsTensor<float>().ToArray();
+                if (scores.Length != JtpGraph.Labels || scores.Any(x => !float.IsFinite(x) || x is < 0 or > 1))
+                    throw new InvalidDataException("JTP вернул некорректные оценки.");
+                results.Add(scores);
+            }
+            catch (OnnxRuntimeException) when (ct.IsCancellationRequested) { throw new OperationCanceledException(ct); }
         }
-        catch (Exception error) when (error is JsonException or InvalidOperationException or IndexOutOfRangeException)
-        { throw new InvalidOperationException("Теггер вернул некорректные теги."); }
+        return results.ToArray();
     }
 }

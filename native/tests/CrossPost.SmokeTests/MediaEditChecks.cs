@@ -107,7 +107,7 @@ internal static class MediaEditChecks
 
         await run("JTP output offers ranked, deduplicated tags for manual approval", () =>
         {
-            var tags = Tagger.Parse("model logs\nCROSSPOST_TAGS=[[\"blue eyes\",0.9],[\"Fur\",0.8],[\"fur\",0.7]]\n");
+            var tags = Tagger.Ranked(["blue eyes", "Fur", "fur", "low"], [0.9f, 0.8f, 0.7f, 0.19f]);
             Check(tags.SequenceEqual(["blue_eyes", "fur"]), "Model suggestions lost their order or normalized labels");
             return Task.CompletedTask;
         });

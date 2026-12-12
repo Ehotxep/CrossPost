@@ -11,4 +11,9 @@
   <ItemGroup>
     <InternalsVisibleTo Include="CrossPost.SmokeTests" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime.Managed" Version="1.24.4" />
+    <PackageReference Include="OnnxSharp" Version="0.3.2" />
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+  </ItemGroup>
 </Project>

@@ -15,10 +15,20 @@ if (args is ["--python-profile", var profilePath])
     return 0;
 }
 
-if (args is ["--managed-jtp", var python])
+if (args is ["--managed-jtp" or "--compare-jtp", var jtpPath])
 {
-    await ManagedTaggerChecks.RunModelAsync(python);
-    return 0;
+    try
+    {
+        if (args[0] == "--managed-jtp") await ManagedTaggerChecks.InstallAsync(jtpPath);
+        else await ManagedTaggerChecks.CompareAsync(jtpPath);
+        return 0;
+    }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine(error);
+        Console.WriteLine("::error::" + error.GetBaseException().Message.Split('\n')[0]);
+        return 1;
+    }
 }
 
 var failures = 0;
