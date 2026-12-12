@@ -51,12 +51,13 @@ public partial class MainWindow
         var count = rows.Count(row=>row.Item1.IsChecked==true && DestinationRouting.Accepts(row.Item3.RatingRule, SelectedBlueskyLabel))
             + DestinationRouting.Select(_destinations, _extraSelected, SelectedBlueskyLabel).Length;
         var selected = rows.Count(row=>row.Item1.IsChecked==true) + _extraSelected.Count;
-        SelectedDestinationCount.Text = count==0 ? "Не выбраны" : $"{count} " + (count % 100 is >= 11 and <= 14 ? "мест" : (count % 10) switch { 1 => "место", 2 or 3 or 4 => "места", _ => "мест" });
+        SelectedDestinationCount.Text = _studio ? $"({count})" : count==0 ? "Не выбраны" : $"{count} " + (count % 100 is >= 11 and <= 14 ? "мест" : (count % 10) switch { 1 => "место", 2 or 3 or 4 => "места", _ => "мест" });
         foreach (var (_,label,options) in rows)
         {
             var destination = options.Demo ? "ДЕМО" : options.Chat.Length>0 ? options.Chat : "Не настроено";
             var language = CurrentDraft.LanguageFor(options.Platform);
-            label.Text = destination+" · "+(language == "both" ? "RU + EN" : Draft.LanguageName(language))
+            var compactLanguage = language switch { "both" => "RU+EN", "ru" => "RU", _ => "EN" };
+            label.Text = destination+" · "+(_studio || language == "both" ? compactLanguage : Draft.LanguageName(language))
                 + (DestinationRouting.Accepts(options.RatingRule, SelectedBlueskyLabel) ? "" : " · не подходит рейтингу");
             label.ToolTip = label.Text;
         }
@@ -65,7 +66,7 @@ public partial class MainWindow
         var modes = rows.Where(r => r.Item1.IsChecked == true && DestinationRouting.Accepts(r.Item3.RatingRule, SelectedBlueskyLabel)).Select(r => r.Item3.Demo)
             .Concat(DestinationRouting.Select(_destinations, _extraSelected, SelectedBlueskyLabel).Select(t => t.Options.Demo)).ToArray();
         StudioMode.Text = modes.Length == 0 ? "Нет получателей" : modes.All(d => d) ? "ДЕМО" :
-            modes.All(d => !d) ? "Реальная отправка" : "Реальная отправка + ДЕМО";
+            modes.All(d => !d) ? "Реальная отправка" : "Реальные + ДЕМО";
         StudioMode.Foreground = modes.Any(d => !d) ? Brushes.Orange : (Brush)FindResource("MutedBrush");
         StudioMode.ToolTip = TargetSummary.Text;
         SyncStudioTargets();

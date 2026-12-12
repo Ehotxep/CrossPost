@@ -65,7 +65,14 @@ public partial class MainWindow
         PublishHeading.Margin = new Thickness(0,0,0,studio ? 2 : 14);
         PublishTitle.Text = studio ? "Получатели" : "Публикация";
         DockPanel.SetDock(SelectedDestinationCount, studio ? Dock.Left : Dock.Right);
-        SelectedDestinationCount.Margin = new Thickness(0,0,studio ? 10 : 0,0);
+        SelectedDestinationCount.Margin = new Thickness(studio ? 5 : 0,0,0,0);
+        MediaCard.Padding = TextCard.Padding = studio ? new Thickness(14,12,14,12) : new Thickness(20,18,20,18);
+        MediaCard.Margin = new Thickness(0,0,0,studio ? 10 : 16);
+        MediaTitleBar.Margin = new Thickness(0,0,0,studio ? 5 : 14);
+        RatingPanel.Margin = new Thickness(0,studio ? 7 : 14,0,0);
+        AddFiles.Content = studio ? "Добавить" : "Добавить файлы";
+        FileDropButton.Height = studio ? 110 : 150;
+        UpdateMediaLayout();
         MainTargets.Columns = studio ? 3 : 1;
         StudioActionsColumn.Width = new GridLength(studio ? 254 : 0);
         Grid.SetColumn(ComposeActions, studio ? 1 : 0);
@@ -85,21 +92,39 @@ public partial class MainWindow
         if (studio) UpdateStudioMedia();
     }
 
-    private void StudioTargetsScrolled(object sender, ScrollChangedEventArgs e)
+    private void StudioSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_studio) MoreStudioTargets.Content = DestinationScroll.VerticalOffset > 0 ? "Основные ↑" : "Другие каналы ↓";
+        // Reserve space for the caption even on a laptop with a short work area.
+        StudioImage.MaxHeight = Math.Clamp(e.NewSize.Height * .40, 92, 270);
     }
 
-    private void ScrollStudioTargets(object sender, RoutedEventArgs e)
+    private void UpdateMediaLayout()
     {
-        if (DestinationScroll.VerticalOffset > 0) DestinationScroll.ScrollToTop();
-        else DestinationScroll.ScrollToVerticalOffset(ExtraDestinationHeading.TranslatePoint(new Point(), DestinationScroll).Y);
+        var hasFiles = _images.Count > 0;
+        MediaTitle.Text = _studio && hasFiles ? $"Файлы · {_images.Count}" : "Файлы";
+        ImageLabel.Visibility = !_studio && hasFiles ? Visibility.Visible : Visibility.Collapsed;
+        MediaPreviewExpander.Visibility = hasFiles && (!_studio || _images.Any(Draft.IsVideo))
+            ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private bool _showAdditional;
+    private void ToggleStudioTargets(object sender, RoutedEventArgs e)
+    {
+        _showAdditional = !_showAdditional;
+        UpdateStudioBarHeight();
+        DestinationScroll.ScrollToTop();
     }
 
     private void UpdateStudioBarHeight()
     {
-        PublicationSidebar.Height = !_studio ? double.NaN :
-            SchedulePanel.Visibility == Visibility.Visible ? 200 : 118;
+        var expanded = _studio && _destinations.Length > 0 && _showAdditional;
+        var scheduled = SchedulePanel.Visibility == Visibility.Visible;
+        MoreStudioTargets.Visibility = _destinations.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        MoreStudioTargets.Content = expanded ? "Свернуть ↑" : $"Ещё {_destinations.Length} ↓";
+        MoreStudioTargets.ToolTip = "Дополнительные каналы публикации";
+        ExtraGroup.Visibility = !_studio || expanded ? Visibility.Visible : Visibility.Collapsed;
+        TargetSummary.Visibility = !_studio || expanded ? Visibility.Visible : Visibility.Collapsed;
+        PublicationSidebar.Height = !_studio ? double.NaN : expanded ? 244 : scheduled ? 202 : 118;
     }
 
     private sealed record StudioTarget(AppOptions Options, bool Enabled)
@@ -113,10 +138,15 @@ public partial class MainWindow
     private void SyncStudioTargets()
     {
         if (!_studio) return;
-        MoreStudioTargets.Visibility = _destinations.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        UpdateStudioBarHeight();
         var previous = StudioPicker.SelectedItem as StudioTarget;
         var choices = SelectedDestinationCandidates(all: true)
             .Select(candidate => new StudioTarget(candidate.Options, candidate.Enabled)).ToArray();
+        if (StudioPicker.ItemsSource is StudioTarget[] current && current.SequenceEqual(choices))
+        {
+            UpdateStudioPreview();
+            return;
+        }
         var selected = SelectedDestinationCandidates().Select(c => c.Options).ToArray();
         var preferred = choices.FirstOrDefault(t => previous != null && t.SameAs(previous.Options))
             ?? choices.FirstOrDefault(t => selected.Any(t.SameAs)) ?? choices[0];
@@ -139,8 +169,9 @@ public partial class MainWindow
         if (file == null) return;
         StudioFile.Visibility = PreviewImage.Source == null ? Visibility.Visible : Visibility.Collapsed;
         StudioFile.Text = Draft.IsVideo(file.Path) ? "Видео · " + file.Label : "Нет превью · " + file.Label;
-        StudioIndexBadge.Visibility = _images.Count > 1 && PreviewImage.Source != null ? Visibility.Visible : Visibility.Collapsed;
-        StudioIndex.Text = $"{ImageList.SelectedIndex + 1} / {_images.Count}";
+        var gif = Draft.IsGif(file.Path);
+        StudioIndexBadge.Visibility = (_images.Count > 1 || gif) && PreviewImage.Source != null ? Visibility.Visible : Visibility.Collapsed;
+        StudioIndex.Text = (gif ? "Первый кадр GIF · " : "") + $"{ImageList.SelectedIndex + 1} / {_images.Count}";
     }
 
     private void UpdateStudioPreview()
@@ -154,6 +185,7 @@ public partial class MainWindow
             !DestinationRouting.Accepts(options, draft.ContentLabel) ? "Не подходит рейтингу" :
             included ? "В списке получателей" : "Только просмотр";
         StudioAccount.Text = DestinationHeading(options);
+        StudioNote.Foreground = (Brush)FindResource(preview.Error != null ? "TextBrush" : "MutedBrush");
         StudioState.Text = state;
         (StudioCode.Text, StudioBadge.Background) = options.Platform switch
         {

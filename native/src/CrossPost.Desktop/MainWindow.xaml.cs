@@ -329,9 +329,9 @@ public partial class MainWindow : Window
         while (_booruImageTags.Count < _images.Count) _booruImageTags.Add("");
         if (_booruImageTags.Count > _images.Count) _booruImageTags.RemoveRange(_images.Count, _booruImageTags.Count - _images.Count);
         ImageList.Visibility = _images.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        ImageLabel.Visibility = _images.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        UpdateMediaLayout();
         FileDropButton.Visibility = _images.Count==0 ? Visibility.Visible : Visibility.Collapsed;
-        MediaManageBar.Visibility = MediaPreviewExpander.Visibility = _images.Count==0 ? Visibility.Collapsed : Visibility.Visible;
+        MediaManageBar.Visibility = _images.Count==0 ? Visibility.Collapsed : Visibility.Visible;
         foreach (var key in _thumbnails.Keys.Where(key=>!_images.Contains(key,StringComparer.OrdinalIgnoreCase)).ToArray()) _thumbnails.Remove(key);
         ImageList.ItemsSource = _images.Select(path => new ImageRow(path,ThumbnailFor(path))).ToArray();
         ImageList.SelectedIndex = _images.Count == 0 ? -1 : Math.Clamp(selection, 0, _images.Count - 1);
