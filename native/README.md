@@ -1,7 +1,7 @@
 # CrossPost Native — разработка 0.0.20-dev
 
-Нативное приложение C# / WPF для Windows x64. Для браузерных назначений и теггера
-требуется Python. Это отдельный предварительный выпуск CrossPost.
+Нативное приложение C# / WPF для Windows x64. Python требуется для браузерной
+отправки ВКонтакте и теггера JTP. Это отдельный предварительный выпуск CrossPost.
 
 Первый Windows-прототип 0.1.0 опубликован отдельно от Python-версий:
 [релиз native-v0.1.0](https://github.com/Ehotxep/CrossPost/releases/tag/native-v0.1.0).
@@ -235,11 +235,20 @@ Windows. В назначение Telegram очередь отправляет и
 ## Браузерные назначения
 
 В **Настройки → Каналы публикации** создайте назначение **ВКонтакте (браузер)**,
-**Reddit**, **JoyReactor** или **X**. Один раз нажмите **Подключить Python и Playwright…**
-и укажите папку исходников Python-версии CrossPost и `python.exe` из её окружения с
-Playwright и Pillow. Используется Edge или Chrome, либо Chromium, установленный
-через `python -m playwright install chromium`. Перепроверенные адаптеры Python доступны
-в [коммите 9a3c170](https://github.com/Ehotxep/CrossPost/tree/9a3c1702c5139baad0edd5f0dba4c639ac32f1b3).
+**Reddit**, **JoyReactor** или **X**.
+
+В текущей ветке Reddit, JoyReactor и X работают через Playwright для .NET.
+Драйвер входит в архив приложения. Нужен установленный Microsoft Edge или Google Chrome.
+Если оба недоступны, приложение попробует локальный Chromium подходящей версии Playwright.
+Для этих трёх назначений установка Python и исходники CrossPost не требуются.
+Сохраняется прежняя папка отдельного браузерного профиля каждого назначения.
+Если сайт завершил сеанс, войдите повторно. Подготовка создаёт временные JPEG-копии
+с учётом ориентации и белым фоном под прозрачными областями. Длинная сторона
+ограничена 8192 пикселями. Оригиналы не меняются.
+
+Для браузерной отправки ВКонтакте нажмите **Подключить Python и Playwright для ВК…**
+и укажите папку [исходников CrossPost](https://github.com/Ehotxep/CrossPost/tree/9a3c1702c5139baad0edd5f0dba4c639ac32f1b3)
+и `python.exe` с Playwright и Pillow.
 
 - **ВКонтакте.** Введите числовой ID сообщества. Поддерживаются текст, фото, одиночный GIF или MP4.
 - **Reddit.** Укажите `r/сообщество` и точное название flair, если оно требуется. Нужны заголовок и 1–10 изображений. Отметка NSFW берётся из рейтинга поста.
@@ -256,8 +265,12 @@ Playwright и Pillow. Используется Edge или Chrome, либо Chro
 подтверждённую ссылку, результат остаётся неизвестным и повтор требует проверки площадки.
 Существующий черновик сайта следует сохранить или очистить вручную перед новой попыткой.
 
-Для проверки на локальных HTML-страницах задайте `CROSSPOST_PYTHON_SOURCE` с путём к
-исходникам Python и выполните `python -B native/tests/browser/test_bridge.py -v`.
+Проверки на локальных HTML-страницах запускаются из каталога native после сборки.
+Для Reddit, JoyReactor и X выполните
+`dotnet run --project tests/CrossPost.SmokeTests -c Release --no-build -- --browser-forms`.
+Можно указать установленный Chromium через `PLAYWRIGHT_CHROMIUM_EXECUTABLE` для теста.
+Для ВК задайте `CROSSPOST_PYTHON_SOURCE` с путём к исходникам Python и выполните
+`python -B tests/browser/test_bridge.py -v`. Проверки не используют реальные аккаунты.
 
 ## DeviantArt — базовая публикация
 

@@ -9,6 +9,26 @@ internal static class BrowserChecks
 
     public static async Task RunAsync(Func<string, Func<Task>, Task> run)
     {
+        await run("Native browser profiles stay bound to one site and reject foreign editor origins", () =>
+        {
+            var folder = Directory.CreateTempSubdirectory("crosspost-browser-profiles-");
+            try
+            {
+                var id = Guid.NewGuid().ToString("N");
+                Directory.CreateDirectory(Path.Combine(BrowserPublisher.Profile(folder.FullName, id), "browser_profiles", "reddit"));
+                Check(BrowserPublisher.HasProfile(folder.FullName, id, "reddit") &&
+                    !BrowserPublisher.HasProfile(folder.FullName, id, "x") &&
+                    !BrowserPublisher.HasProfile(folder.FullName, "../", "reddit"), "Browser profile identity mismatch");
+                var request = new BrowserRequest("publish", "reddit", "art", "", "", [], "", false, []);
+                Check(NativeBrowser.IsEditor("https://reddit.com/r/Art/submit/?type=images", request) &&
+                    !NativeBrowser.IsEditor("https://user@www.reddit.com/r/art/submit", request) &&
+                    !NativeBrowser.IsEditor("https://www.reddit.com:9443/r/art/submit", request) &&
+                    !NativeBrowser.IsEditor("https://www.reddit.com/r/other/submit", request) &&
+                    !NativeBrowser.IsEditor("http://www.reddit.com/r/art/submit", request), "Unexpected Reddit editor accepted");
+            }
+            finally { folder.Delete(true); }
+            return Task.CompletedTask;
+        });
         await run("Browser targets preserve frozen inputs and require a durable submission checkpoint and matching URL", async () =>
         {
             var folder = Directory.CreateTempSubdirectory("crosspost-browser-smoke-");

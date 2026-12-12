@@ -30,8 +30,11 @@ public sealed class BrowserPublisher : IPublisher
     private readonly AppOptions _options;
     private readonly Func<BrowserRequest, Func<Task>, CancellationToken, Task<BrowserReply>> _run;
 
-    public BrowserPublisher(AppOptions options, BrowserRuntime? runtime = null, string? data = null, string? profile = null)
-        : this(options, (request, beforePublish, ct) => RunAsync(runtime!, Profile(data!, profile!), request, beforePublish, ct)) { }
+    public BrowserPublisher(AppOptions options, BrowserRuntime? runtime = null, string? data = null, string? profile = null,
+        Func<string[], string, string, CancellationToken, Task<string[]>>? prepare = null)
+        : this(options, (request, beforePublish, ct) => BrowserDestination.Native(request.Platform)
+            ? NativeBrowser.RunAsync(Profile(data!, profile!), request, beforePublish, prepare, ct)
+            : RunVkAsync(runtime, Profile(data!, profile!), request, beforePublish, ct)) { }
 
     internal BrowserPublisher(AppOptions options, Func<BrowserRequest, Func<Task>, CancellationToken, Task<BrowserReply>> run)
     { _options = options; _run = run; }
@@ -42,10 +45,21 @@ public sealed class BrowserPublisher : IPublisher
         return Path.Combine(data, "browser-accounts", id.ToString("N"));
     }
 
-    public static async Task SignInAsync(BrowserRuntime runtime, string data, string profile, string platform, string target, CancellationToken ct)
+    public static bool HasProfile(string data, string profile, string platform)
     {
-        var reply = await RunAsync(runtime, Profile(data, profile), new("login", platform, target, "", "", [], "", false, []),
-            () => throw new InvalidOperationException("При входе публикация недоступна."), ct);
+        if (!Guid.TryParseExact(profile, "N", out _) || !BrowserDestination.Supports(platform)) return false;
+        var site = platform == "vk-browser" ? "vk" : platform;
+        return Directory.Exists(Path.Combine(Profile(data, profile), "browser_profiles", site));
+    }
+
+    public static async Task SignInAsync(BrowserRuntime? runtime, string data, string profile, string platform, string target, CancellationToken ct)
+    {
+        var request = new BrowserRequest("login", platform, target, "", "", [], "", false, []);
+        var root = Profile(data, profile);
+        static Task CannotPublish() => throw new InvalidOperationException("При входе публикация недоступна.");
+        var reply = BrowserDestination.Native(platform)
+            ? await NativeBrowser.RunAsync(root, request, CannotPublish, null, ct)
+            : await RunVkAsync(runtime, root, request, CannotPublish, ct);
         if (reply.State != "signed-in") throw new InvalidOperationException(reply.Message ?? "Вход в браузере не подтверждён.");
     }
 
@@ -81,8 +95,10 @@ public sealed class BrowserPublisher : IPublisher
     public Task<EditResult> EditAsync(Publication publication, string text, CancellationToken ct) =>
         Task.FromResult(new EditResult(false, Error: "Изменение браузерных публикаций пока недоступно."));
 
-    private static async Task<BrowserReply> RunAsync(BrowserRuntime runtime, string data, BrowserRequest request, Func<Task> beforePublish, CancellationToken ct)
+    private static async Task<BrowserReply> RunVkAsync(BrowserRuntime? runtime, string data, BrowserRequest request, Func<Task> beforePublish, CancellationToken ct)
     {
+        if (request.Platform != "vk-browser" || runtime is null)
+            return new("refused", Message: "Проверьте настройки браузерного подключения ВКонтакте.");
         try { await runtime.CheckAsync(ct); }
         catch (InvalidOperationException error) { return new("refused", Message: error.Message); }
         catch (OperationCanceledException) { return new("refused", Message: "Проверка браузера отменена до отправки."); }

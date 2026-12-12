@@ -744,7 +744,7 @@
            <TextBox x:Name="DestinationJoyMatureTags" />
           </StackPanel>
           <WrapPanel>
-           <Button Content="Подключить Python и Playwright…" Click="ConfigureBrowserRuntime" />
+           <Button x:Name="ConfigureVkBrowser" Content="Подключить Python и Playwright для ВК…" Click="ConfigureBrowserRuntime" />
            <Button Content="Войти в отдельном браузере…" Click="SignInBrowserDestination" />
           </WrapPanel>
           <TextBlock x:Name="DestinationBrowserStatus" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" />

@@ -1,9 +1,7 @@
-"""Protocol used by the Windows queue to run the existing browser adapters."""
+"""Protocol used by the Windows queue to run the VK browser adapter."""
 import json
-import os
 import re
 import sys
-import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -15,9 +13,7 @@ def event(kind, **values):
 
 def main():
     request = json.loads(sys.stdin.readline())
-    platform = request['platform']
-    site = 'vk' if platform == 'vk-browser' else platform
-    if site not in ('vk', 'reddit', 'joyreactor', 'x'):
+    if request['platform'] != 'vk-browser':
         event('result', state='refused', message='Неизвестная площадка.')
         return
     from app.publish import browser, social_web, vk_web
@@ -32,14 +28,13 @@ def main():
     vk_confirmation = ''
     previous_vk_links = set()
 
-    def command_boundary(page=None):
+    def command_boundary(page):
         nonlocal armed
         if armed:
             raise NotPublishedError('Повторный запуск отправки остановлен.')
-        if page is not None and not vk_group(page):
+        if not vk_group(page):
             raise NotPublishedError('ВКонтакте: не подтверждена стена выбранного сообщества.')
-        if page is not None:
-            previous_vk_links.update(vk_links(page))
+        previous_vk_links.update(vk_links(page))
         event('commit')
         if sys.stdin.readline().strip() != 'commit':
             raise NotPublishedError('Очередь не подтвердила отправку.')
@@ -83,24 +78,16 @@ def main():
         with session(**kwargs) as (context, page):
             browser_page = page
             yield context, page
-            if site == 'vk' and armed:
+            if armed:
                 verified = vk_links(page) - previous_vk_links
                 if len(verified) == 1:
                     vk_confirmation = verified.pop()
-
-    def progress(value):
-        if site == 'x' and value == .8 and not armed:
-            if browser_page is None or urlsplit(browser_page.url).hostname != 'x.com':
-                raise NotPublishedError('X изменил адрес редактора.')
-            command_boundary()
 
     def log(message):
         if message == 'публикую':
             if browser_page is None:
                 raise NotPublishedError('Не найдено окно редактора.')
-            if site != 'vk' and not social_web._site_host_ok(site, browser_page.url):
-                raise NotPublishedError('Сайт изменил адрес редактора.')
-            command_boundary(browser_page if site == 'vk' else None)
+            command_boundary(browser_page)
 
     def guard_submit():
         from playwright.sync_api import Locator
@@ -108,16 +95,14 @@ def main():
 
         def click(locator, *args, **kwargs):
             nonlocal clicked
-            label, control, element_id = locator.evaluate('el => [String(el.innerText || el.value || "").trim(), el.getAttribute("data-testid"), el.id]')
-            submit = control in ('tweetButton', 'tweetButtonInline') or element_id == 'send_post' or re.fullmatch(
-                r'(?i)Publish(?: now)?|Опубликовать(?: сейчас)?|Отправить', label) or (site != 'vk' and label.lower() == 'post')
+            label, element_id = locator.evaluate('el => [String(el.innerText || el.value || "").trim(), el.id]')
+            submit = element_id == 'send_post' or re.fullmatch(
+                r'(?i)Publish(?: now)?|Опубликовать(?: сейчас)?|Отправить', label)
             if submit:
                 if not armed or clicked:
                     raise NotPublishedError('Очередь не разрешила нажатие кнопки публикации.')
-                if (site == 'vk' and not vk_group(browser_page)) or (site != 'vk' and not social_web._site_host_ok(site, browser_page.url)):
+                if not vk_group(browser_page):
                     raise NotPublishedError('Адрес редактора изменился перед публикацией.')
-                if site == 'reddit' and urlsplit(browser_page.url).path.rstrip('/').lower() != f'/r/{target.lower()}/submit':
-                    raise NotPublishedError('Редактор Reddit перешёл в другое сообщество.')
                 clicked = True
             return original(locator, *args, **kwargs)
 
@@ -126,15 +111,7 @@ def main():
 
     try:
         if login:
-            if site == 'vk':
-                vk_web.login(lambda **_: None)
-            else:
-                # The login helper's default Reddit community is only a sample.
-                # Use the actual selected community to check access to its form.
-                url_for = social_web._url
-                if site == 'reddit':
-                    social_web._url = lambda name, community=target: url_for(name, community)
-                social_web.login(site, lambda **_: None)
+            vk_web.login(lambda **_: None)
             event('result', state='signed-in')
             return
 
@@ -143,17 +120,10 @@ def main():
         try:
             files = request['files']
             title, text = request['title'], request['text']
-            if site == 'vk':
-                vk_web._clear_draft = require_empty_vk
-                kind = {'gif': 'gif', 'mp4': 'video'}.get(Path(files[0]).suffix.lstrip('.').lower(), 'images') if files else 'images'
-                vk_web.post(target, files, '\n\n'.join(filter(None, (title, text))), log=log, kind=kind)
-                link = vk_confirmation
-            else:
-                with tempfile.TemporaryDirectory(prefix='crosspost-images-') as directory:
-                    paths = prepare_jpeg(files, directory, limit=5 * 1024 * 1024 if site == 'x' else None)
-                    result = social_web.post(site, paths, title, text, community=target if site == 'reddit' else 'FurAI',
-                                             flair=request['flair'], nsfw=request['mature'], tags=request['tags'], progress=progress, log=log)
-                    link = result.get('link', '')
+            vk_web._clear_draft = require_empty_vk
+            kind = {'gif': 'gif', 'mp4': 'video'}.get(Path(files[0]).suffix.lstrip('.').lower(), 'images') if files else 'images'
+            vk_web.post(target, files, '\n\n'.join(filter(None, (title, text))), log=log, kind=kind)
+            link = vk_confirmation
             event('result', state='sent' if clicked and link else 'unknown', link=link)
         finally:
             unguard()
@@ -164,26 +134,6 @@ def main():
     except Exception:
         event('result', state='unknown' if armed else 'refused',
               message='Не удалось подготовить браузер или вложения. Проверьте вход и форму площадки.')
-
-
-def prepare_jpeg(files, directory, limit):
-    from PIL import Image, ImageOps
-    paths = []
-    for index, filename in enumerate(files):
-        output = Path(directory) / f'{index}.jpg'
-        with Image.open(filename) as source:
-            image = ImageOps.exif_transpose(source).convert('RGBA')
-            background = Image.new('RGB', image.size, 'white')
-            background.paste(image, mask=image.getchannel('A'))
-            for quality in (92, 80, 65):
-                background.save(output, 'JPEG', quality=quality, optimize=True)
-                if limit is None or output.stat().st_size <= limit:
-                    break
-            else:
-                from core.common import NotPublishedError
-                raise NotPublishedError('X: подготовьте JPEG до 5 MiB или уменьшите размер изображения.')
-        paths.append(str(output))
-    return paths
 
 
 if __name__ == '__main__':

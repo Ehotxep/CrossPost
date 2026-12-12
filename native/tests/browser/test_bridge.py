@@ -14,9 +14,8 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 SOURCE = Path(os.environ['CROSSPOST_PYTHON_SOURCE']).resolve()
-sys.path[:0] = [str(SOURCE), str(SOURCE / 'tests' / 'browser')]
-from test_social_web import JOY, REDDIT, X_FORM
-from app.publish import browser, social_web, vk_web
+sys.path.insert(0, str(SOURCE))
+from app.publish import browser, vk_web
 
 SCRIPT = Path(__file__).resolve().parents[2] / 'src' / 'CrossPost.Core' / 'BrowserBridge.py'
 spec = importlib.util.spec_from_file_location('bridge', SCRIPT)
@@ -54,11 +53,11 @@ class BrowserBridge(unittest.TestCase):
         cls.folder.cleanup()
 
     @contextmanager
-    def fixture(self, platform, html, grant=True):
+    def fixture(self, html, grant=True):
         ctx = self.chromium.new_context()
         page = ctx.new_page()
         navigations = []
-        form_path = {'vk-browser': '/club42', 'reddit': '/r/furai/submit', 'joyreactor': '/post/add', 'x': '/compose/post'}[platform]
+        form_path = '/club42'
 
         def route(request):
             from urllib.parse import urlsplit
@@ -73,10 +72,10 @@ class BrowserBridge(unittest.TestCase):
 
         @contextmanager
         def session(**kwargs):
-            self.assertEqual(kwargs['platform'], 'vk' if platform == 'vk-browser' else platform)
+            self.assertEqual(kwargs['platform'], 'vk')
             yield ctx, page
 
-        options = dict(action='publish', platform=platform, target={'vk-browser': '42', 'reddit': 'furai', 'x': 'x.com', 'joyreactor': 'joyreactor.cc'}[platform],
+        options = dict(action='publish', platform='vk-browser', target='42',
                        title='Title', text='Body', files=[self.photo], flair='', mature=False, tags=['ai art'])
         messages = []
         try:
@@ -89,26 +88,15 @@ class BrowserBridge(unittest.TestCase):
         finally:
             ctx.close()
 
-    def test_all_publish_through_real_adapters_once(self):
-        x = X_FORM.replace('window.submits++', "window.submits++;notice.innerHTML='Your post was sent <a href=https://x.com/fixture/status/123456>View</a>'") + '<div id="notice" data-testid="toast"></div>'
-        for platform, form, expected in (
-            ('vk-browser', VK, 'https://vk.com/wall-42_10'),
-            ('reddit', REDDIT, 'https://www.reddit.com/r/FurAI/comments/abc123/art/'),
-            ('joyreactor', JOY, 'https://joyreactor.cc/post/12345'),
-            ('x', x, 'https://x.com/fixture/status/123456'),
-        ):
-            with self.subTest(platform=platform), self.fixture(platform, form) as (page, navigations, messages):
-                bridge.main()
-                self.assertEqual(messages, [dict(kind='commit'), dict(kind='result', state='sent', link=expected)])
-                if platform == 'x':
-                    self.assertEqual(page.evaluate('window.submits'), 1)
-                else:
-                    from urllib.parse import urlsplit
-                    self.assertEqual(navigations.count(urlsplit(expected).path.rstrip('/').lower()), 1)
+    def test_vk_publishes_once(self):
+        with self.fixture(VK) as (_, navigations, messages):
+            bridge.main()
+            self.assertEqual(messages, [dict(kind='commit'), dict(kind='result', state='sent', link='https://vk.com/wall-42_10')])
+            self.assertEqual(navigations.count('/wall-42_10'), 1)
 
     def test_review_rejects_vk_restored_draft_and_preserves_text(self):
         existing = VK.replace('id="text"></div>', 'id="text">User draft</div>')
-        with self.fixture('vk-browser', existing) as (page, _, messages):
+        with self.fixture(existing) as (page, _, messages):
             bridge.main()
             self.assertEqual([m['kind'] for m in messages], ['result'])
             self.assertEqual(messages[0]['state'], 'refused')
@@ -116,7 +104,7 @@ class BrowserBridge(unittest.TestCase):
             self.assertEqual(page.evaluate('window.submits'), 0)
 
     def test_missing_grant_blocks_submit(self):
-        with self.fixture('x', X_FORM, grant=False) as (page, _, messages):
+        with self.fixture(VK, grant=False) as (page, _, messages):
             bridge.main()
             self.assertEqual([m['kind'] for m in messages], ['commit', 'result'])
             self.assertEqual(messages[-1]['state'], 'refused')
@@ -124,7 +112,7 @@ class BrowserBridge(unittest.TestCase):
 
     def test_vk_does_not_confirm_an_unrelated_feed_link(self):
         feed = VK.replace("location.href='/wall-42_10'", "document.body.insertAdjacentHTML('beforeend','<a href=/wall-42_10>Updated feed</a>')")
-        with self.fixture('vk-browser', feed) as (page, _, messages):
+        with self.fixture(feed) as (page, _, messages):
             bridge.main()
             self.assertEqual(messages, [dict(kind='commit'), dict(kind='result', state='unknown', link='')])
             self.assertEqual(page.evaluate('window.submits'), 1)

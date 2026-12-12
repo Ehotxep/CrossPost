@@ -154,10 +154,13 @@ internal static class WorkerProcess
                         if (BrowserDestination.Supports(job.Options.Platform))
                         {
                             if (job.Options.Demo) return new BrowserPublisher(job.Options);
+                            if (!BrowserPublisher.HasProfile(App.DataFolder, job.BotId, job.Options.Platform))
+                                throw new QueuePausedException("Войдите в браузер для этого назначения.");
+                            if (BrowserDestination.Native(job.Options.Platform))
+                                return new BrowserPublisher(job.Options, data: App.DataFolder, profile: job.BotId, prepare: BlueskyMedia.PrepareBrowserAsync);
                             var browser = await store.ReadDocumentAsync<BrowserRuntime>(BrowserRuntime.SettingsKey);
-                            if (browser is not { Available: true } || !Guid.TryParseExact(job.BotId, "N", out _) ||
-                                !Directory.Exists(BrowserPublisher.Profile(App.DataFolder, job.BotId)))
-                                throw new QueuePausedException("Подключите Python и войдите в браузер для этого назначения.");
+                            if (browser is not { Available: true })
+                                throw new QueuePausedException("Подключите Python и Playwright для ВКонтакте.");
                             return new BrowserPublisher(job.Options, browser, App.DataFolder, job.BotId);
                         }
                         if (BooruClient.Supports(job.Options.Platform))

@@ -50,6 +50,15 @@ public partial class MainWindow
             using var stream = File.OpenRead(path);
             return BitmapDecoder.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames[0];
         }
+        var upload = Directory.CreateTempSubdirectory("crosspost-jpeg-test-");
+        try
+        {
+            var files = await BlueskyMedia.PrepareBrowserAsync([rotated, noisy], "x", upload.FullName, CancellationToken.None);
+            if (files.Length != 2 || files.Any(path => !path.EndsWith(".jpg") || new FileInfo(path).Length > 5 * 1024 * 1024)
+                || BlueskyMedia.ImageSize(files[0]) != (8, 16) || !hash.SequenceEqual(SHA256.HashData(File.ReadAllBytes(noisy))))
+                throw new InvalidOperationException("Browser preparation changed orientation, original or size");
+        }
+        finally { upload.Delete(true); }
         var transparentFiles = await BlueskyMedia.PrepareAsync([original.Images[0]], CancellationToken.None);
         var transparent = new FormatConvertedBitmap(Read(transparentFiles[0]), PixelFormats.Bgra32, null, 0);
         var alpha = new byte[4]; transparent.CopyPixels(new System.Windows.Int32Rect(0, 0, 1, 1), alpha, 4, 0);

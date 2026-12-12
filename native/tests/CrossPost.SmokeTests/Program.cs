@@ -3,6 +3,12 @@ using System.Text;
 using System.Text.Json;
 using CrossPost.Core;
 
+if (args is ["--browser-forms"])
+{
+    await BrowserFormChecks.RunAsync();
+    return 0;
+}
+
 if (args is ["--python-profile", var profilePath])
 {
     await MigrationChecks.CheckPythonProfileAsync(profilePath);

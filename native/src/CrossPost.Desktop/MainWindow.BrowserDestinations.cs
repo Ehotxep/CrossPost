@@ -24,7 +24,7 @@ public partial class MainWindow
     }
 
     private string? BrowserProfileFor(string platform, string target) => _browserLogin is { } login &&
-        login.Platform == platform && login.Target == target && Directory.Exists(BrowserPublisher.Profile(App.DataFolder, login.Profile)) ? login.Profile : null;
+        login.Platform == platform && login.Target == target && BrowserPublisher.HasProfile(App.DataFolder, login.Profile, platform) ? login.Profile : null;
 
     private void UpdateBrowserDestination()
     {
@@ -33,6 +33,7 @@ public partial class MainWindow
         DestinationBrowserPanel.Visibility = BrowserDestination.Supports(platform) ? Visibility.Visible : Visibility.Collapsed;
         DestinationBrowserTargetPanel.Visibility = platform is "vk-browser" or "reddit" ? Visibility.Visible : Visibility.Collapsed;
         DestinationBrowserTargetLabel.Text = platform == "vk-browser" ? "Числовой ID сообщества ВКонтакте" : "Имя сообщества Reddit";
+        ConfigureVkBrowser.Visibility = platform == "vk-browser" ? Visibility.Visible : Visibility.Collapsed;
         DestinationRedditPanel.Visibility = platform == "reddit" ? Visibility.Visible : Visibility.Collapsed;
         DestinationJoyPanel.Visibility = platform == "joyreactor" ? Visibility.Visible : Visibility.Collapsed;
         if (!BrowserDestination.Supports(platform)) return;
@@ -53,18 +54,22 @@ public partial class MainWindow
         var runtime = new BrowserRuntime(python.FileName, source.FolderName);
         await runtime.CheckAsync(ct);
         await _store.SaveDocumentAsync(BrowserRuntime.SettingsKey, runtime);
-        StatusLabel.Text = "Python для браузерной отправки настроен.";
+        StatusLabel.Text = "Python для браузерной отправки ВКонтакте настроен.";
     });
 
     private async void SignInBrowserDestination(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
         var platform = DestinationPlatformKey;
         var target = BrowserDestination.Target(platform, DestinationBrowserTarget.Text);
-        var runtime = await _store.ReadDocumentAsync<BrowserRuntime>(BrowserRuntime.SettingsKey);
-        if (runtime is not { Available: true }) throw new InvalidOperationException("Сначала подключите Python и Playwright.");
+        BrowserRuntime? runtime = null;
+        if (platform == "vk-browser")
+        {
+            runtime = await _store.ReadDocumentAsync<BrowserRuntime>(BrowserRuntime.SettingsKey);
+            if (runtime is not { Available: true }) throw new InvalidOperationException("Для ВК подключите Python и Playwright.");
+        }
         MainContent.IsEnabled = false;
         var profile = Guid.NewGuid().ToString("N");
-        StatusLabel.Text = "Войдите вручную в открывшемся браузере.";
+        StatusLabel.Text = "Войдите вручную в открывшемся браузере и откройте форму нового поста.";
         await BrowserPublisher.SignInAsync(runtime, App.DataFolder, profile, platform, target, ct);
         _browserLogin = new(platform, target, profile);
         UpdateBrowserDestination();
@@ -73,7 +78,12 @@ public partial class MainWindow
 
     private async Task RunBrowserDestinationSmokeAsync(string image)
     {
-        App.TraceSmoke("browser destinations in demo mode");
+        App.TraceSmoke("packaged Playwright driver and browser destinations in demo mode");
+        using (var playwright = await Microsoft.Playwright.Playwright.CreateAsync())
+        {
+            if (playwright.Chromium.Name != "chromium")
+                throw new InvalidOperationException("Packaged Playwright driver is not available");
+        }
         var routes = new[] { (7, "vk-browser", "-4242"), (8, "reddit", "r/CrossPostFixture"), (9, "joyreactor", ""), (10, "x", "") };
         foreach (var (index, platform, address) in routes)
         {
@@ -85,6 +95,8 @@ public partial class MainWindow
             DestinationJoyTags.Text = "test tag, ai art";
             if (DestinationBrowserPanel.Visibility != Visibility.Visible || DestinationSecretPanel.Visibility != Visibility.Collapsed)
                 throw new InvalidOperationException("Browser destination did not show its editor");
+            if ((ConfigureVkBrowser.Visibility == Visibility.Visible) != (platform == "vk-browser"))
+                throw new InvalidOperationException("Python runtime selector must only be shown for VK");
             await SaveDestinationAsync(CancellationToken.None);
         }
         var targets = _destinations.Where(profile => BrowserDestination.Supports(profile.Options.Platform))

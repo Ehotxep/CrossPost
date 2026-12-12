@@ -23,12 +23,19 @@ internal static class BlueskyMedia
         }
     }
 
-    public static Task<string[]> PrepareAsync(string[] paths, CancellationToken ct)
+    public static Task<string[]> PrepareAsync(string[] paths, CancellationToken ct) =>
+        EncodeAsync(paths, Path.Combine(App.DataFolder, "prepared-media", Guid.NewGuid().ToString("N")), null, ct);
+
+    public static Task<string[]> PrepareBrowserAsync(string[] paths, string platform, string folder, CancellationToken ct) =>
+        EncodeAsync(paths, folder, platform, ct);
+
+    private static Task<string[]> EncodeAsync(string[] paths, string folder, string? browser, CancellationToken ct)
     {
+        var maxDimension = browser is null ? 2048 : 8192;
+        var limit = browser switch { "x" => 5 * 1024 * 1024, null => PublishLimits.BlueskyImage, _ => int.MaxValue };
         var result = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
-            var folder = Path.Combine(App.DataFolder, "prepared-media", Guid.NewGuid().ToString("N"));
             try
             {
                 Directory.CreateDirectory(folder); var files = new List<string>();
@@ -36,12 +43,12 @@ internal static class BlueskyMedia
                 {
                     ct.ThrowIfCancellationRequested();
                     BitmapSource source;
-                    ushort orientation = 1; var decodeWidth = 2048;
+                    ushort orientation = 1; var decodeWidth = maxDimension;
                     using (var stream = File.OpenRead(paths[index]))
                     {
                         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
                         var frame = decoder.Frames[0];
-                        decodeWidth = Math.Max(1, (int)(frame.PixelWidth * Math.Min(1d, 2048d / Math.Max(frame.PixelWidth, frame.PixelHeight))));
+                        decodeWidth = Math.Max(1, (int)(frame.PixelWidth * Math.Min(1d, (double)maxDimension / Math.Max(frame.PixelWidth, frame.PixelHeight))));
                         if (frame.Metadata is BitmapMetadata metadata)
                         {
                             try { if (metadata.GetQuery("/app1/ifd/{ushort=274}") is ushort value) orientation = value; }
@@ -57,7 +64,7 @@ internal static class BlueskyMedia
                         8 => new Matrix(0, -1, 1, 0, 0, 0), _ => Matrix.Identity
                     };
                     if (!matrix.IsIdentity) { var oriented = new TransformedBitmap(source, new MatrixTransform(matrix)); oriented.Freeze(); source = oriented; }
-                    var maximum = 2048;
+                    var maximum = maxDimension;
                     byte[]? bytes = null; var extension = ".png";
                     for (var attempt = 0; attempt < 8 && bytes is null; attempt++)
                     {
@@ -78,27 +85,30 @@ internal static class BlueskyMedia
                             BitmapEncoder encoder = png ? new PngBitmapEncoder() : new JpegBitmapEncoder { QualityLevel = quality };
                             encoder.Frames.Add(BitmapFrame.Create(bitmap)); using var output = new MemoryStream(); encoder.Save(output); return output.ToArray();
                         }
-                        var png = Encode(Resize(false), true);
-                        if (png.Length <= PublishLimits.BlueskyImage) { bytes = png; extension = ".png"; break; }
+                        if (browser is null)
+                        {
+                            var png = Encode(Resize(false), true);
+                            if (png.Length <= limit) { bytes = png; extension = ".png"; break; }
+                        }
                         var opaque = Resize(true);
-                        foreach (var quality in new[] { 90, 80, 65, 50 })
+                        foreach (var quality in browser is null ? new[] { 90, 80, 65, 50 } : new[] { 92, 80, 65 })
                         {
                             ct.ThrowIfCancellationRequested(); var jpeg = Encode(opaque, false, quality);
-                            if (jpeg.Length <= PublishLimits.BlueskyImage) { bytes = jpeg; extension = ".jpg"; break; }
+                            if (jpeg.Length <= limit) { bytes = jpeg; extension = ".jpg"; break; }
                         }
                         maximum = (int)(maximum * 0.75);
                     }
-                    if (bytes is null) throw new InvalidOperationException("Не удалось подготовить изображение под лимит Bluesky.");
+                    if (bytes is null) throw new InvalidOperationException("Не удалось подготовить изображение под лимит площадки.");
                     var file = Path.Combine(folder, index + extension); File.WriteAllBytes(file, bytes); files.Add(file);
                 }
                 ct.ThrowIfCancellationRequested(); result.SetResult(files.ToArray());
             }
             catch (Exception error)
             {
-                try { if (Directory.Exists(folder)) Directory.Delete(folder, true); } catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
+                try { if (browser is null && Directory.Exists(folder)) Directory.Delete(folder, true); } catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException) { }
                 if (error is OperationCanceledException) result.SetCanceled(ct); else result.SetException(error);
             }
-        }) { IsBackground = true, Name = "Bluesky media preparation" };
+        }) { IsBackground = true, Name = "CrossPost media preparation" };
         thread.SetApartmentState(ApartmentState.STA); thread.Start(); return result.Task;
     }
 }
