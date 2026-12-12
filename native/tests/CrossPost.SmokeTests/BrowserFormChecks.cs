@@ -60,6 +60,7 @@ internal static class BrowserFormChecks
             await File.WriteAllBytesAsync(path, Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="));
             var second = Path.Combine(folder.FullName, "second.png");
             File.Copy(path, second);
+            await VkBrowserChecks.RunAsync(browser, path, second);
             async Task Scenario(string name, string platform, string html, string? expected, int grants, int submits,
                 Func<IPage, Task>? onGrant = null, string? restored = null)
             {

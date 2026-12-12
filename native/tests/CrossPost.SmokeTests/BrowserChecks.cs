@@ -19,6 +19,9 @@ internal static class BrowserChecks
                 Check(BrowserPublisher.HasProfile(folder.FullName, id, "reddit") &&
                     !BrowserPublisher.HasProfile(folder.FullName, id, "x") &&
                     !BrowserPublisher.HasProfile(folder.FullName, "../", "reddit"), "Browser profile identity mismatch");
+                Directory.CreateDirectory(Path.Combine(BrowserPublisher.Profile(folder.FullName, id), "browser_profiles", "vk"));
+                Check(BrowserPublisher.HasProfile(folder.FullName, id, "vk-browser") &&
+                    NativeBrowser.Address("vk-browser", "-42") == "https://vk.com/club42", "Legacy VK profile or group lost");
                 var request = new BrowserRequest("publish", "reddit", "art", "", "", [], "", false, []);
                 Check(NativeBrowser.IsEditor("https://reddit.com/r/Art/submit/?type=images", request) &&
                     !NativeBrowser.IsEditor("https://user@www.reddit.com/r/art/submit", request) &&

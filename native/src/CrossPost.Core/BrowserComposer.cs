@@ -4,7 +4,7 @@ using Microsoft.Playwright;
 
 namespace CrossPost.Core;
 
-internal sealed class BrowserComposer(IPage page, BrowserRequest request, CancellationToken ct)
+internal sealed partial class BrowserComposer(IPage page, BrowserRequest request, CancellationToken ct)
 {
     private const string XEditor = "[data-testid=tweetTextarea_0][contenteditable=true]";
     private const string XImages = "[data-testid=attachments] img, [data-testid=tweetPhoto] img";
@@ -48,6 +48,7 @@ internal sealed class BrowserComposer(IPage page, BrowserRequest request, Cancel
 
     internal async Task WaitForSignInAsync()
     {
+        if (request.Platform == "vk-browser") { await WaitForVkSignInAsync(); return; }
         while (!page.IsClosed)
         {
             ct.ThrowIfCancellationRequested();
@@ -243,6 +244,7 @@ internal sealed class BrowserComposer(IPage page, BrowserRequest request, Cancel
 
     internal async Task<BrowserReply> PublishAsync(Func<Task> beforePublish, TimeSpan? confirmationTimeout = null)
     {
+        if (request.Platform == "vk-browser") return await PublishVkAsync(beforePublish, confirmationTimeout);
         var (button, images) = await PrepareAsync();
         await VerifyAsync(button, images);
         var previous = await LinksAsync();

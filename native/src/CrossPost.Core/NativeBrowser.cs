@@ -7,6 +7,7 @@ internal static class NativeBrowser
 {
     internal static string Address(string platform, string target) => platform switch
     {
+        "vk-browser" => $"https://vk.com/club{BrowserDestination.Target(platform, target)}",
         "reddit" => $"https://www.reddit.com/r/{BrowserDestination.Target(platform, target)}/submit/",
         "joyreactor" => "https://joyreactor.cc/post/add",
         "x" => "https://x.com/compose/post",
@@ -44,7 +45,7 @@ internal static class NativeBrowser
         Func<string[], string, string, CancellationToken, Task<string[]>>? prepare, CancellationToken ct)
     {
         var login = request.Action == "login";
-        var profile = Path.Combine(root, "browser_profiles", request.Platform);
+        var profile = Path.Combine(root, "browser_profiles", BrowserDestination.ProfileSite(request.Platform));
         if (!login && !Directory.Exists(profile))
             return new("refused", Message: "Профиль браузера недоступен. Войдите в настройках назначения.");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -56,7 +57,7 @@ internal static class NativeBrowser
         var submitted = false;
         try
         {
-            if (!login)
+            if (!login && request.Platform != "vk-browser")
             {
                 if (prepare is null) throw new BrowserFormException("Подготовка изображений для браузера недоступна.");
                 temporary = Directory.CreateTempSubdirectory("CrossPost-upload-");
@@ -80,7 +81,7 @@ internal static class NativeBrowser
             }
             else
             {
-                stage = "заполнение формы и загрузка изображений";
+                stage = "заполнение формы и загрузка вложений";
                 result = await composer.PublishAsync(async () =>
                 {
                     await beforePublish();
@@ -96,7 +97,7 @@ internal static class NativeBrowser
             if (submitted) return new("unknown");
             return new("refused", Message: token.IsCancellationRequested ? "Браузерная операция отменена или истекло время ожидания."
                 : error is BrowserFormException ? error.Message
-                : $"Сбой на этапе «{stage}». Проверьте изображения, вход и форму сайта.");
+                : $"Сбой на этапе «{stage}». Проверьте вложения, вход и форму сайта.");
         }
         finally
         {

@@ -1,8 +1,6 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using CrossPost.Core;
-using Microsoft.Win32;
 
 namespace CrossPost.Desktop;
 
@@ -33,7 +31,6 @@ public partial class MainWindow
         DestinationBrowserPanel.Visibility = BrowserDestination.Supports(platform) ? Visibility.Visible : Visibility.Collapsed;
         DestinationBrowserTargetPanel.Visibility = platform is "vk-browser" or "reddit" ? Visibility.Visible : Visibility.Collapsed;
         DestinationBrowserTargetLabel.Text = platform == "vk-browser" ? "Числовой ID сообщества ВКонтакте" : "Имя сообщества Reddit";
-        ConfigureVkBrowser.Visibility = platform == "vk-browser" ? Visibility.Visible : Visibility.Collapsed;
         DestinationRedditPanel.Visibility = platform == "reddit" ? Visibility.Visible : Visibility.Collapsed;
         DestinationJoyPanel.Visibility = platform == "joyreactor" ? Visibility.Visible : Visibility.Collapsed;
         if (!BrowserDestination.Supports(platform)) return;
@@ -45,32 +42,14 @@ public partial class MainWindow
 
     private void DestinationBrowserTargetChanged(object sender, TextChangedEventArgs e) => UpdateBrowserDestination();
 
-    private async void ConfigureBrowserRuntime(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
-    {
-        var source = new OpenFolderDialog { Title = "Выберите папку исходников CrossPost на Python" };
-        if (source.ShowDialog(this) != true) return;
-        var python = new OpenFileDialog { Title = "Выберите python.exe с Playwright и Pillow", Filter = "Python|python.exe" };
-        if (python.ShowDialog(this) != true) return;
-        var runtime = new BrowserRuntime(python.FileName, source.FolderName);
-        await runtime.CheckAsync(ct);
-        await _store.SaveDocumentAsync(BrowserRuntime.SettingsKey, runtime);
-        StatusLabel.Text = "Python для браузерной отправки ВКонтакте настроен.";
-    });
-
     private async void SignInBrowserDestination(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
         var platform = DestinationPlatformKey;
         var target = BrowserDestination.Target(platform, DestinationBrowserTarget.Text);
-        BrowserRuntime? runtime = null;
-        if (platform == "vk-browser")
-        {
-            runtime = await _store.ReadDocumentAsync<BrowserRuntime>(BrowserRuntime.SettingsKey);
-            if (runtime is not { Available: true }) throw new InvalidOperationException("Для ВК подключите Python и Playwright.");
-        }
         MainContent.IsEnabled = false;
         var profile = Guid.NewGuid().ToString("N");
         StatusLabel.Text = "Войдите вручную в открывшемся браузере и откройте форму нового поста.";
-        await BrowserPublisher.SignInAsync(runtime, App.DataFolder, profile, platform, target, ct);
+        await BrowserPublisher.SignInAsync(App.DataFolder, profile, platform, target, ct);
         _browserLogin = new(platform, target, profile);
         UpdateBrowserDestination();
         StatusLabel.Text = "Вход выполнен. Сохраните назначение для отправки.";
@@ -95,13 +74,12 @@ public partial class MainWindow
             DestinationJoyTags.Text = "test tag, ai art";
             if (DestinationBrowserPanel.Visibility != Visibility.Visible || DestinationSecretPanel.Visibility != Visibility.Collapsed)
                 throw new InvalidOperationException("Browser destination did not show its editor");
-            if ((ConfigureVkBrowser.Visibility == Visibility.Visible) != (platform == "vk-browser"))
-                throw new InvalidOperationException("Python runtime selector must only be shown for VK");
             await SaveDestinationAsync(CancellationToken.None);
         }
         var targets = _destinations.Where(profile => BrowserDestination.Supports(profile.Options.Platform))
             .Select(profile => new PublishTarget(profile.Options, "demo")).ToArray();
         if (targets.Length != routes.Length || targets.Any(target => !target.Options.Demo) ||
+            targets.Single(target => target.Options.Platform == "vk-browser").Options.Chat != "4242" ||
             targets.Single(target => target.Options.Platform == "reddit").Options is not { Chat: "crosspostfixture", BrowserFlair: "Fixture flair" })
             throw new InvalidOperationException("Browser settings did not survive saving");
         var draft = new Draft("Browser check", "Local queue smoke", image);

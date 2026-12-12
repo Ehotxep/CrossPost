@@ -5,8 +5,8 @@ namespace CrossPost.Core;
 
 public static class BrowserDestination
 {
-    public static bool Native(string platform) => platform is "reddit" or "joyreactor" or "x";
-    public static bool Supports(string platform) => platform == "vk-browser" || Native(platform);
+    public static bool Supports(string platform) => platform is "vk-browser" or "reddit" or "joyreactor" or "x";
+    internal static string ProfileSite(string platform) => platform == "vk-browser" ? "vk" : platform;
 
     public static string Target(string platform, string input) => platform switch
     {
