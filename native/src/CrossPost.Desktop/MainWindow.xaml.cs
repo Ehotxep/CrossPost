@@ -92,6 +92,8 @@ public partial class MainWindow : Window
                 await InitializeAsync();
                 App.TraceSmoke("appearance and contrast");
                 await RunAppearanceSmokeAsync();
+                App.TraceSmoke("send route transitions");
+                await RunSendRouteSmokeAsync();
                 App.TraceSmoke("telegram demo");
                 await RunSmokeChecksAsync();
                 await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);

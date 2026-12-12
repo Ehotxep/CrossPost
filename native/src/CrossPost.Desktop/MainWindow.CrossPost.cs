@@ -130,8 +130,8 @@ public partial class MainWindow
             "Публикация", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
         await SaveDraftAsync(); await WorkerProcess.EnsureStartedAsync();
         var jobs = await new QueuePlanner(_store).AddBatchAsync(draft, targets, due, ct);
-        await LoadQueueAsync(); SwitchView(QueueView);
-        QueueList.SelectedItem = Queue.FirstOrDefault(row => row.Record.Id == jobs[0].Id);
+        SwitchView(QueueView);
+        await ShowNewJobsAsync(jobs);
         StatusLabel.Text = $"Сохранено назначений: {jobs.Length}. Результат каждого появится в очереди и истории; отправки связаны в одну работу.";
     });
 }

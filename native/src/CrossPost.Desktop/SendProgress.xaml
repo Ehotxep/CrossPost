@@ -1,0 +1,48 @@
+<UserControl x:Class="CrossPost.Desktop.SendProgress"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+ <UserControl.Resources>
+  <Storyboard x:Key="Hover" RepeatBehavior="Forever" AutoReverse="True">
+   <DoubleAnimation Storyboard.TargetName="Bob" Storyboard.TargetProperty="Y" From="0" To="-3" Duration="0:0:0.65">
+    <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
+   </DoubleAnimation>
+   <DoubleAnimation Storyboard.TargetName="Tilt" Storyboard.TargetProperty="Angle" From="25" To="31" Duration="0:0:0.65">
+    <DoubleAnimation.EasingFunction><SineEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
+   </DoubleAnimation>
+  </Storyboard>
+ </UserControl.Resources>
+ <Border Style="{StaticResource CardStyle}" Margin="0,0,0,10" Padding="16,4">
+  <Grid>
+   <Grid.ColumnDefinitions><ColumnDefinition Width="210"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+   <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+    <TextBlock x:Name="Heading" FontFamily="{StaticResource InterHeadingFont}" FontSize="15"/>
+    <TextBlock x:Name="Detail" FontSize="12" Margin="0,5,0,9" TextTrimming="CharacterEllipsis" Foreground="{StaticResource AccentInkBrush}"/>
+    <Border Background="{StaticResource LineBrush}" Height="4" CornerRadius="2">
+     <Border x:Name="Bar" Background="{StaticResource GoodBrush}" CornerRadius="2">
+      <Border.RenderTransform><ScaleTransform x:Name="Fraction" ScaleX="0"/></Border.RenderTransform>
+     </Border>
+    </Border>
+   </StackPanel>
+   <ScrollViewer x:Name="Viewport" Grid.Column="1" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+    <Grid x:Name="Track" Width="{Binding ViewportWidth, ElementName=Viewport}" SizeChanged="ResizeTrack" HorizontalAlignment="Center">
+     <Border x:Name="Line" Height="2" Background="{StaticResource LineBrush}" Margin="0,43,0,0" VerticalAlignment="Top"/>
+     <UniformGrid x:Name="Stops" Rows="1"/>
+     <Canvas IsHitTestVisible="False">
+      <Viewbox x:Name="Plane" Width="26" Height="26" Canvas.Top="3" Visibility="Collapsed">
+       <Viewbox.RenderTransform><TranslateTransform x:Name="Flight"/></Viewbox.RenderTransform>
+       <Grid Width="32" Height="32" RenderTransformOrigin=".5,.5">
+        <Grid.RenderTransform>
+         <TransformGroup><RotateTransform x:Name="Tilt" Angle="25"/><TranslateTransform x:Name="Bob"/></TransformGroup>
+        </Grid.RenderTransform>
+        <Path Data="M3 12 L29 3 20 29 13 19Z" Fill="{StaticResource Panel}" Stroke="{StaticResource AccentInkBrush}" StrokeThickness="1.6" StrokeLineJoin="Round"/>
+        <Path Data="M3 12 L13 19 29 3Z" Fill="{StaticResource AccentBrush}" Opacity=".24"/>
+        <Path Data="M13 19 L20 29 29 3Z" Fill="{StaticResource AccentBrush}" Opacity=".55"/>
+        <Path Data="M29 3 L13 19 10 26 17 23" Stroke="{StaticResource AccentInkBrush}" StrokeThickness="1.6" StrokeLineJoin="Round"/>
+       </Grid>
+      </Viewbox>
+     </Canvas>
+    </Grid>
+   </ScrollViewer>
+  </Grid>
+ </Border>
+</UserControl>

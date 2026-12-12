@@ -28,20 +28,44 @@ public partial class MainWindow
     private QueueRow? SelectedQueueRow => QueueList.SelectedItem as QueueRow;
     private ScheduledPost? SelectedJob => SelectedQueueRow?.Record;
     private bool _refreshingQueue;
+    private readonly SendProgress SendRoute = new() { Visibility = Visibility.Collapsed };
     private void InitializeQueueUi()
     {
+        SendRouteHost.Content = SendRoute;
+        SendRoute.Selected += SelectQueueJob;
         var initial = DateTime.Now.AddHours(1);
         ScheduleDate.SelectedDate = initial.Date; ScheduleClock.Text = initial.ToString("HH:mm");
         ScheduleZoneLabel.Text = "По расписанию • часовой пояс компьютера: " + TimeZoneInfo.Local.DisplayName;
     }
-    private async Task LoadQueueAsync()
+    private void SelectQueueJob(Guid id)
     {
-        if (_refreshingQueue) return;
+        if (Queue.FirstOrDefault(row => row.Record.Id == id) is not { } row) return;
+        QueueList.SelectedItem = row;
+        QueueList.ScrollIntoView(row);
+    }
+
+    private void UpdateSendRoute(IReadOnlySet<Guid>? added = null)
+    {
+        if (!QueueView.IsVisible) return;
+        var job = SelectedJob ?? Queue.FirstOrDefault(row => row.Record.State == QueueState.Running)?.Record;
+        SendRoute.ShowBatch(Queue, job, SystemParameters.ClientAreaAnimation, added);
+    }
+
+    private Task _queueLoad = Task.CompletedTask;
+    private Task LoadQueueAsync() => _queueLoad.IsCompleted ? _queueLoad = RefreshQueueRowsAsync(null) : _queueLoad;
+    private async Task ShowNewJobsAsync(ScheduledPost[] added)
+    {
+        // A poll started before the insert cannot select the new jobs.
+        if (!_queueLoad.IsCompleted) await _queueLoad;
+        await (_queueLoad = RefreshQueueRowsAsync(added));
+    }
+
+    private async Task RefreshQueueRowsAsync(ScheduledPost[]? added)
+    {
         _refreshingQueue = true;
         try
         {
             RefreshWorkerBadge();
-            var selected = SelectedJob?.Id;
             var retried = await _store.RetriedQueueIdsAsync();
             var jobs = await _store.QueueAsync();
             var rows = new List<QueueRow>();
@@ -66,9 +90,16 @@ public partial class MainWindow
                 }
                 rows.Add(new(job, retried.Contains(job.Id), progress));
             }
+            var selected = added?.FirstOrDefault()?.Id ?? SelectedJob?.Id;
             Queue.Clear();
             foreach (var row in rows) Queue.Add(row);
-            if (selected is not null) QueueList.SelectedItem = Queue.FirstOrDefault(row => row.Record.Id == selected);
+            if (added is not null)
+            {
+                SelectQueueJob(added[0].Id);
+                SetQueueTime(added[0]);
+            }
+            else if (selected is not null) QueueList.SelectedItem = Queue.FirstOrDefault(row => row.Record.Id == selected);
+            UpdateSendRoute(added?.Select(job => job.Id).ToHashSet());
             WorkerLabel.Text = running ? "Очередь работает в отдельном процессе и продолжит работу после закрытия окна."
                 : "Фоновая очередь остановлена. Задания сохраняются; для выполнения нажмите «Запустить очередь».";
         }
@@ -98,6 +129,7 @@ public partial class MainWindow
     private Task EnqueueAsync(DateTimeOffset due) => EnqueueTargetsAsync(due, false);
     private void QueueSelected(object sender, SelectionChangedEventArgs e)
     {
+        if (!_refreshingQueue) UpdateSendRoute();
         var job = SelectedJob;
         PauseJobButton.IsEnabled = job?.State == QueueState.Pending;
         ResumeJobButton.IsEnabled = job?.State is QueueState.Pending or QueueState.Paused;
@@ -111,8 +143,13 @@ public partial class MainWindow
             ? $"{row.Title} • {row.Destination} • {Draft.LanguageName(row.Record.Options.TextLanguage)}\n{row.Progress}{row.Record.Error}"
                 + (row.Retried ? "\nДля этой записи уже создана новая попытка." : "")
             : "Выберите задание.";
-        if (job is not null && !_refreshingQueue)
-        { var due = job.Due.ToLocalTime(); QueueDate.SelectedDate = due.Date; QueueClock.Text = due.ToString("HH:mm"); }
+        if (job is not null && !_refreshingQueue) SetQueueTime(job);
+    }
+    private void SetQueueTime(ScheduledPost job)
+    {
+        var due = job.Due.ToLocalTime();
+        QueueDate.SelectedDate = due.Date;
+        QueueClock.Text = due.ToString("HH:mm");
     }
     private async void PauseJob(object sender, RoutedEventArgs e) => await Guard(async () =>
     {
@@ -188,13 +225,13 @@ public partial class MainWindow
         var now = DateTimeOffset.UtcNow;
         var attempt = unknown ? await _store.RetryUnknownQueueAfterVerificationAsync(row.Record.Id, now, ct)
             : await _store.RetryRefusedQueueAsync(row.Record.Id, now, ct);
-        await LoadQueueAsync();
         if (attempt is null)
         {
+            await LoadQueueAsync();
             StatusLabel.Text = "Повтор недоступен. Проверьте состояние задания и его запись в истории.";
             return;
         }
-        QueueList.SelectedItem = Queue.FirstOrDefault(item => item.Record.Id == attempt.Id);
+        await ShowNewJobsAsync([attempt]);
         StatusLabel.Text = "Повтор поставлен в очередь. Сведения о предыдущей попытке сохранены.";
     });
     private async void EditQueuedText(object sender, RoutedEventArgs e) => await RunOperation(async ct =>

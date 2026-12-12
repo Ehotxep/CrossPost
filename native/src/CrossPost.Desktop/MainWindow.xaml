@@ -539,13 +539,16 @@
      <Button Content="← Публикации" Click="ShowLibrary" DockPanel.Dock="Right" HorizontalAlignment="Right" />
      <TextBlock Text="Очередь публикаций" Style="{StaticResource PageTitleStyle}" Grid.Row="0" />
     </DockPanel>
-    <StackPanel Grid.Row="1" Margin="0,10,0,10">
-     <TextBlock x:Name="WorkerLabel" TextWrapping="Wrap" />
-     <WrapPanel>
-      <Button Content="Запустить очередь" Click="StartWorker" />
-      <Button Content="Остановить очередь" Click="StopWorker" />
-      <Button Content="Обновить" Click="RefreshQueue" />
-     </WrapPanel>
+    <StackPanel Grid.Row="1">
+     <DockPanel Margin="0,6,0,12">
+      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+       <Button Style="{StaticResource CompactButtonStyle}" Content="Запустить очередь" Click="StartWorker"/>
+       <Button Style="{StaticResource CompactButtonStyle}" Content="Остановить очередь" Click="StopWorker"/>
+       <Button Style="{StaticResource CompactButtonStyle}" Content="Обновить" Click="RefreshQueue" Margin="0"/>
+      </StackPanel>
+      <TextBlock x:Name="WorkerLabel" TextWrapping="Wrap" FontSize="12" Margin="0,0,10,0" VerticalAlignment="Center"/>
+     </DockPanel>
+     <ContentControl x:Name="SendRouteHost" HorizontalContentAlignment="Stretch"/>
     </StackPanel>
     <ListView Grid.Row="2" x:Name="QueueList" ItemsSource="{Binding Queue}" SelectionChanged="QueueSelected" Background="#1A1D24" Foreground="#E8EAF0">
      <ListView.View>
@@ -557,7 +560,8 @@
       </GridView>
      </ListView.View>
     </ListView>
-    <StackPanel Grid.Row="3" Margin="0,12,0,0">
+    <ScrollViewer Grid.Row="3" Margin="0,10,0,0" VerticalScrollBarVisibility="Auto" MaxHeight="208">
+     <StackPanel>
      <TextBlock x:Name="QueueDetails" TextWrapping="Wrap" />
      <WrapPanel>
       <Button x:Name="PauseJobButton" Content="Приостановить" Click="PauseJob" IsEnabled="False" />
@@ -573,7 +577,8 @@
       <DatePicker x:Name="QueueDate" Width="145" Margin="0,4,10,4" />
       <TextBox x:Name="QueueClock" Width="85" Margin="0,4,10,4" />
      </WrapPanel>
-    </StackPanel>
+     </StackPanel>
+    </ScrollViewer>
    </Grid>
    <Grid x:Name="LibraryView" Visibility="Collapsed">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>

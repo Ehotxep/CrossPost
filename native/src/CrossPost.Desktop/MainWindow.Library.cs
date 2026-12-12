@@ -12,8 +12,9 @@ public record PublicationBadge(string Code,string Name,string Color)
     public static PublicationBadge For(string platform) => platform.Replace("demo.", "", StringComparison.Ordinal) switch
     {
         "telegram" => new("TG","Telegram","#2CA5D0"), "discord" => new("DS","Discord","#6673F2"), "bluesky" => new("BS","Bluesky","#208BFE"),
-        "vk" => new("VK","ВКонтакте","#2879F0"), "deviantart" => new("DA","DeviantArt","#008F59"),
-        "blep.art" or "e621" => new("BA",platform,"#5867A4"), "reddit" => new("R","Reddit","#D94217"),
+        "vk" or "vk-browser" => new("VK","ВКонтакте","#2879F0"), "deviantart" => new("DA","DeviantArt","#008F59"),
+        "floofgens" => new("FG","floofgens.net","#5867A4"), "x" => new("X","X","#586174"),
+        "blep.art" => new("BA",platform,"#5867A4"), "e621" => new("E6",platform,"#5867A4"), "reddit" => new("R","Reddit","#D94217"),
         "joyreactor" => new("JR","JoyReactor","#B64B13"), _ => new("•",platform,"#586174")
     };
 }
