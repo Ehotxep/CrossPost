@@ -14,7 +14,17 @@ function Invoke-SetupProcess([string]$File, [string]$Options) {
     $process = Start-Process -FilePath $File -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART $Options" -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw "Setup failed: $($process.ExitCode)" }
 }
-Invoke-SetupProcess $setup ('/DIR="' + $root + '"')
+Add-Type -Path "$PSScriptRoot/SetupWizardCheck.cs"
+$marker = "$root unused"
+$wizard = Start-Process -FilePath $setup -ArgumentList ('/LANG=english /SP- /NORESTART /SUPPRESSMSGBOXES /DIR="' + $marker + '"') -PassThru
+try {
+    [SetupWizardCheck]::Install($marker, $root)
+    if (-not $wizard.WaitForExit(30000) -or $wizard.ExitCode -ne 0 -or (Test-Path $marker)) {
+        throw 'The interactive installer did not honor the chosen directory.'
+    }
+} finally {
+    if (-not $wizard.HasExited) { $wizard.Kill($true) }
+}
 $manifest = Get-Content "$root/bin/native-package.json" -Raw | ConvertFrom-Json
 if ($manifest.Version -ne $Version -or -not $manifest.Files.Count) { throw 'Manifest mismatch' }
 foreach ($file in $manifest.Files) {
