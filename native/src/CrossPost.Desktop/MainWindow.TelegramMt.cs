@@ -17,7 +17,7 @@ internal static class MtProfile
         return string.IsNullOrEmpty(json) ? null : JsonSerializer.Deserialize<TelegramMtSettings>(json);
     }
 
-    internal static TelegramMt? Bot() => Read() is { Originals: true } settings ? new(settings, Folder) : null;
+    internal static TelegramMt? Bot() => Read() is { } settings && (settings.Originals || settings.Posts) ? new(settings, Folder) : null;
 }
 
 public partial class MainWindow
@@ -35,6 +35,7 @@ public partial class MainWindow
         MtId.Text = mt?.ApiId.ToString() ?? "";
         MtHash.Password = mt?.ApiHash ?? "";
         MtOriginals.IsChecked = mt?.Originals == true;
+        MtPosts.IsChecked = mt?.Posts == true;
         MtStatus.Text = unavailable ? "Не удалось прочитать защищённые настройки MTProto." : mt is null ? "MTProto выключен." : mt.UserId > 0 ? "Вход для статистики сохранён." : "Для статистики нужен вход.";
         LaunchAtLogin.IsEnabled = string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CROSSPOST_NATIVE_DATA"));
         if (!LaunchAtLogin.IsEnabled) return;
@@ -68,7 +69,7 @@ public partial class MainWindow
             throw new InvalidOperationException("Проверьте API ID и API hash Telegram.");
         var current = old is not null && old.ApiId == id && old.ApiHash == hash ? old :
             new TelegramMtSettings(id, hash, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Guid.NewGuid().ToString("N"), false);
-        SecretVault.Save(JsonSerializer.Serialize(current with { Originals = MtOriginals.IsChecked == true }), "mtproto");
+        SecretVault.Save(JsonSerializer.Serialize(current with { Originals = MtOriginals.IsChecked == true, Posts = MtPosts.IsChecked == true }), "mtproto");
         LoadExtraSettings();
         StatusLabel.Text = "Настройки MTProto сохранены.";
         return Task.CompletedTask;
@@ -78,7 +79,8 @@ public partial class MainWindow
     {
         var files = CurrentDraft.Images.Where(Draft.IsPng).ToArray();
         if (files.Length is < 1 or > 10) throw new InvalidOperationException("Выберите от 1 до 10 PNG в редакторе.");
-        var mt = MtProfile.Bot() ?? throw new InvalidOperationException("Сохраните настройки досылки через MTProto.");
+        if (MtProfile.Read() is not { Originals: true } saved) throw new InvalidOperationException("Сохраните настройки досылки через MTProto.");
+        var mt = new TelegramMt(saved, MtProfile.Folder);
         if (_options.Demo) throw new InvalidOperationException("Предзагрузка недоступна в деморежиме.");
         var token = SecretVault.Load();
         var bot = TelegramClient.BotId(token);

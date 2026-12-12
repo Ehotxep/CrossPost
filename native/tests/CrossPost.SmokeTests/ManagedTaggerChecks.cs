@@ -128,11 +128,17 @@ internal static class ManagedTaggerChecks
         var images = new[] { "landscape", "portrait", "large", "rotated" }.Select(name => Path.Combine(data, name + ".png")).ToArray();
         var tensors = images.Select(path => JtpImage.Prepare(path, CancellationToken.None)).ToArray();
         var output = await Tagger.PredictAsync(new TaggerSettings(data, UseGpu: false), tensors, CancellationToken.None);
+        var albumScores = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < images.Length; i++)
         {
             using var json = JsonDocument.Parse(File.ReadAllBytes(Path.ChangeExtension(images[i], ".json")));
             var root = json.RootElement;
             var expected = root.GetProperty("scores").EnumerateArray().Select(e => e.GetSingle()).ToArray();
+            for (var j = 0; j < expected.Length; j++)
+            {
+                var label = output.Labels[j].Replace(' ', '_');
+                albumScores[label] = Math.Max(albumScores.GetValueOrDefault(label), expected[j]);
+            }
             var tags = BooruClient.Tags("", string.Join(" ", root.GetProperty("tags").EnumerateArray().Select(e => e.GetString())));
             var scores = output.Scores[i];
             var error = expected.Zip(scores, (a, b) => Math.Abs(a - b)).Max();
@@ -148,5 +154,9 @@ internal static class ManagedTaggerChecks
             Console.WriteLine("::notice::" + summary);
             Check(expected.Length == scores.Length && error < 0.001f && matched && sameTop, summary);
         }
+        var album = new Draft(ImagePath: images[0], AdditionalImagePaths: images[1..], HashtagSettings: new(Safe: "safe", Constant: "art"));
+        var hashtags = await Tagger.SuggestHashtagsAsync(new TaggerSettings(data, UseGpu: false), album, CancellationToken.None);
+        Check(hashtags == HashtagSuggestions.Build(album, albumScores, new()), "Album hashtags differ from Python reference scores");
+        Console.WriteLine("PASS JTP album hashtags match Python reference scores");
     }
 }

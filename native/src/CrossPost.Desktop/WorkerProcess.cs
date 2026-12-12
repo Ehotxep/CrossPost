@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 26;
+    private const int ProtocolVersion = 27;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");

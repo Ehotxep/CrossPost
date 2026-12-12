@@ -22,7 +22,7 @@ public partial class MainWindow
         if (MessageBox.Show(this, $"Переслать выбранный пост в тему «{target.Name}»?", "Telegram",
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         var result = await _store.ForwardTelegramPostAsync(_http, SecretVault.Load(), source.Id,
-            target.Options with { DestinationName = target.Name }, ct);
+            target.Options with { DestinationName = target.Name }, ct, MtProfile.Bot());
         await LoadHistoryAsync();
         await OpenHistoryRecordAsync(result.Id);
         StatusLabel.Text = result.Delivery.State == DeliveryState.Sent ? "Пост переслан в тему." : result.Delivery.Error;

@@ -443,7 +443,7 @@ public partial class MainWindow : Window
         ? demo ? new DemoBluesky() : new BlueskyClient(_http, _bluesky.Handle, SecretVault.Load("bluesky"), channel ?? _bluesky.Did, contentLabel ?? SelectedBlueskyLabel, _bluesky.Languages, BlueskyMedia.ImageSize)
         : platform == "discord"
         ? demo ? new DemoDiscord() : new DiscordClient(_http, DiscordEndpoint.Parse(SecretVault.LoadDestination(destinationId)), channel ?? _discord.ChannelId, _discord.Spoiler, _discord.SuppressEmbeds)
-        : demo ? new DemoTelegram() : new TelegramClient(_http, SecretVault.Load());
+        : demo ? new DemoTelegram() : new TelegramClient(_http, SecretVault.Load(), mt: MtProfile.Bot());
     private async Task RunOperation(Func<CancellationToken, Task> action)
     {
         if (_busy) return;

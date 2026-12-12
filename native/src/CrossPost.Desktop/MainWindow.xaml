@@ -904,11 +904,13 @@
           <Button Content="Проверить бота" Click="CheckBot" />
           <Button Content="Проверить права в чате" Click="CheckPrimaryTelegramDestination" />
          </WrapPanel>
-         <Expander Header="MTProto • загрузка PNG и статистика" Margin="0,14,0,0">
+         <Expander Header="MTProto • отправка и статистика" Margin="0,14,0,0">
           <StackPanel>
            <TextBlock Text="Введите параметры приложения с my.telegram.org. Для просмотра статистики нужен отдельный вход в аккаунт Telegram." TextWrapping="Wrap" />
            <TextBlock Text="API ID" /><TextBox x:Name="MtId" />
            <TextBlock Text="API hash" /><PasswordBox x:Name="MtHash" />
+           <CheckBox x:Name="MtPosts" Content="Отправлять текст и фото, править текст и пересылать через MTProto" />
+           <TextBlock Text="Для видео, замены вложений и проверки чата требуется Bot API." TextWrapping="Wrap" />
            <CheckBox x:Name="MtOriginals" Content="Досылать PNG через MTProto с возобновлением загрузки" />
            <WrapPanel><Button Content="Сохранить MTProto" Click="SaveMt" />
             <Button Content="Войти для статистики…" Click="SignInMt" />

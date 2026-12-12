@@ -7,12 +7,12 @@ using WTelegram;
 namespace CrossPost.Core;
 
 // The desktop stores this configuration in the per-user protected vault, never in a job.
-public sealed record TelegramMtSettings(int ApiId, string ApiHash, string Key, string Profile, bool Originals, long UserId = 0)
+public sealed record TelegramMtSettings(int ApiId, string ApiHash, string Key, string Profile, bool Originals, long UserId = 0, bool Posts = false)
 {
     public override string ToString() => "Telegram MTProto";
 }
 
-public sealed class TelegramMt(TelegramMtSettings settings, string directory)
+public sealed partial class TelegramMt(TelegramMtSettings settings, string directory)
 {
     private const long ChannelOffset = 1_000_000_000_000;
     // The desktop and the worker must never open the same bot session simultaneously.
@@ -46,8 +46,10 @@ public sealed class TelegramMt(TelegramMtSettings settings, string directory)
         foreach (var path in files) await UploadAsync(client, bot, path, true, timeout.Token);
     }
 
-    private Client Open(string purpose, Func<string, string?>? prompt = null)
+    internal Client Open(string purpose, Func<string, string?>? prompt = null)
     {
+        if (purpose != "metrics" && !(purpose.StartsWith("bot-", StringComparison.Ordinal) && purpose.Length > 4 && purpose[4..].All(char.IsAsciiDigit)))
+            throw new InvalidOperationException("Неверная сессия Telegram.");
         if (!Guid.TryParseExact(settings.Profile, "N", out _) || settings.ApiId <= 0 ||
             settings.ApiHash.Length != 32 || settings.Key.Length != 64)
             throw new InvalidOperationException("Проверьте настройки MTProto.");
@@ -157,6 +159,7 @@ public sealed class TelegramMt(TelegramMtSettings settings, string directory)
     {
         if (response is UpdateShortSentMessage { id: > 0 } single && randomIds.Length == 1) return [single.id];
         var confirmed = response.UpdateList.OfType<UpdateMessageID>().Where(u => u.id > 0).ToLookup(u => u.random_id);
+        if (randomIds.Length == 0 || randomIds.Any(id => confirmed[id].Count() != 1)) throw new InvalidDataException();
         var ids = randomIds.Select(id => (long)confirmed[id].Single().id).ToArray();
         if (ids.Distinct().Count() != randomIds.Length) throw new InvalidDataException();
         return ids;
@@ -199,7 +202,7 @@ public sealed class TelegramMt(TelegramMtSettings settings, string directory)
             var response = album.Count == 1
                 ? await client.Messages_SendMedia(peer, album[0].media, "", album[0].random_id, target, silent: true).WaitAsync(ct)
                 : await client.Messages_SendMultiMedia(peer, album.ToArray(), target, silent: true).WaitAsync(ct);
-            var ids = SentIds(response, album.Select(a => a.random_id).ToArray());
+            var ids = PostedIds(response, album.Select(a => a.random_id).ToArray(), chat, topic);
             return confirmed = post with { State = DeliveryState.Sent, Error = "", TelegramOriginals = originals with { State = TelegramOriginalsState.Sent, MessageIds = ids } };
         }
         catch (Exception)

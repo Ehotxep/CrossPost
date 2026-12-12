@@ -124,6 +124,17 @@ public sealed partial class TelegramClient(HttpClient http, string token, int? t
         var images = draft.Images;
         var video = images.Length == 1 && Draft.IsMp4(images[0]);
         var spoiler = spoilerNsfw && draft.ContentLabel is ("erotic" or "explicit");
+        if (mt is { Posts: true } && !video)
+        {
+            var message = await mt.PublishAsync(token, chat, draft, topicId, spoiler, checkpoint, ct);
+            if (message.State != DeliveryState.Sent || images.Length == 0) return message;
+            var png = sendPngOriginals ? images.Where(Draft.IsPng).ToArray() : [];
+            if (png.Length > 0) message = message with { State = DeliveryState.Sending,
+                TelegramOriginals = new(TelegramOriginalsState.Pending, png.Length, []) };
+            if (checkpoint != null) await checkpoint(message);
+            if (png.Length == 0) return message;
+            return await SendOriginalsAsync(message, png, thread, ct, checkpoint);
+        }
         var confirmed = new Delivery(DeliveryState.Sending, chat);
         try
         {
@@ -249,7 +260,7 @@ public sealed partial class TelegramClient(HttpClient http, string token, int? t
                         "Пост опубликован. Не удалось получить копию в обсуждении Telegram. PNG не отправлены." };
             }
         }
-        if (mt is not null && reply is > 0)
+        if (mt is { Originals: true } && reply is > 0)
             return await mt.SendAsync(token, post, files, chat, reply.Value, thread is null ? null : topicId, ct, checkpoint);
         try
         {
@@ -300,6 +311,8 @@ public sealed partial class TelegramClient(HttpClient http, string token, int? t
         var isText = publication.Delivery.Kind == "text";
         if (text.Length > (isText ? 4096 : 1024) || (isText && string.IsNullOrWhiteSpace(text)))
             throw new InvalidOperationException(isText ? "Текст: от 1 до 4096 символов." : "Подпись: до 1024 символов.");
+        if (mt is { Posts: true })
+            return await mt.EditAsync(token, publication.Delivery.ChatId, publication.Delivery.EditMessageId.Value, text, ct);
         using var body = Form(("chat_id", publication.Delivery.ChatId),
             ("message_id", publication.Delivery.EditMessageId.Value.ToString(CultureInfo.InvariantCulture)),
             (isText ? "text" : "caption", WebUtility.HtmlEncode(text)), ("parse_mode", "HTML"));

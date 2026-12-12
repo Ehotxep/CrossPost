@@ -13,6 +13,7 @@ public sealed partial class TelegramClient
         var pending = new Delivery(DeliveryState.Sending, targetChat, Kind: "telegram-forward");
         if (ct.IsCancellationRequested)
             return pending with { State = DeliveryState.Refused, Error = "Пересылка отменена до отправки." };
+        if (mt is { Posts: true }) return await mt.ForwardAsync(token, fromChat, messageIds, pending, topic, ct);
         try
         {
             using var content = Form(("chat_id", targetChat), ("message_thread_id", topic.ToString(CultureInfo.InvariantCulture)),
@@ -55,7 +56,7 @@ public sealed partial class Store
         options.Chat.StartsWith("-100", StringComparison.Ordinal) && options.Chat.Length > 4 &&
         long.TryParse(options.Chat, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _);
 
-    public async Task<Publication> ForwardTelegramPostAsync(HttpClient http, string token, Guid sourceId, AppOptions target, CancellationToken ct)
+    public async Task<Publication> ForwardTelegramPostAsync(HttpClient http, string token, Guid sourceId, AppOptions target, CancellationToken ct, TelegramMt? mt = null)
     {
         if (!IsTelegramForwardTarget(target))
             throw new InvalidOperationException("Выберите тему Telegram с числовым ID группы.");
@@ -66,7 +67,7 @@ public sealed partial class Store
         var (source, pending) = await BeginTelegramForwardAsync(id, sourceId, target, bot, ct);
         var messages = source.Delivery.AllMediaMessageIds.Concat([source.Delivery.EditMessageId ?? 0])
             .Where(message => message > 0).Distinct().Order().ToArray();
-        var delivery = await new TelegramClient(http, token).ForwardToTopicAsync(source.Delivery.ChatId, messages, target.Chat, topic, ct);
+        var delivery = await new TelegramClient(http, token, mt: mt).ForwardToTopicAsync(source.Delivery.ChatId, messages, target.Chat, topic, ct);
         var result = pending with { Delivery = delivery };
         await SavePublicationAsync(result);
         return result;

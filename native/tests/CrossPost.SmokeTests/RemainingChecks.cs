@@ -14,6 +14,12 @@ internal static class RemainingChecks
             var folder = Directory.CreateTempSubdirectory("crosspost-mt-");
             try
             {
+                var settings = new TelegramMtSettings(123, new string('a', 32), new string('1', 64), Guid.NewGuid().ToString("N"), true);
+                var mt = new TelegramMt(settings, folder.FullName);
+                // Exercise WTelegram's actual session initialization, without opening a connection.
+                await using (var bot = mt.Open("bot-123"))
+                await using (var user = mt.Open("metrics"))
+                    Check(!ReferenceEquals(bot, user));
                 var path = Path.Combine(folder.FullName, "sample.png");
                 await File.WriteAllBytesAsync(path, new byte[TelegramParts.Block + 10]);
                 long file = 0;
@@ -47,6 +53,20 @@ internal static class RemainingChecks
             var message = new TL.Message { id = 7, peer_id = new TL.PeerChannel { channel_id = 42 },
                 flags = TL.Message.Flags.has_views, views = 29, forwards = 3,
                 fwd_from = new TL.MessageFwdHeader { from_id = new TL.PeerChannel { channel_id = 88 }, channel_post = 12 } };
+            Check(TelegramMt.MatchesPost(message, "-1000000000042", 7, null));
+            Check(!TelegramMt.MatchesPost(message, "-1000000000042", 7, 12));
+            message.reply_to = new TL.MessageReplyHeader { reply_to_msg_id = 12, reply_to_top_id = 99 };
+            Check(TelegramMt.MatchesPost(message, "-1000000000042", 7, 99));
+            Check(!TelegramMt.MatchesPost(message, "-1000000000042", 7, 12));
+            Check(!TelegramMt.MatchesPost(message, "-1000000000043", 7, 99));
+            var reply = new TL.Updates { updates = [new TL.UpdateMessageID { random_id = 1, id = 7 },
+                new TL.UpdateNewChannelMessage { message = message }] };
+            Check(TelegramMt.PostedIds(reply, [1], "-1000000000042", 99).Single() == 7);
+            foreach (var (chat, topic, random) in new[] { ("-1000000000042", 12, 1), ("-1000000000043", 99, 1), ("-1000000000042", 99, 3) })
+            {
+                try { TelegramMt.PostedIds(reply, [random], chat, topic); throw new Exception("Wrong confirmation accepted"); }
+                catch (InvalidDataException) { }
+            }
             Check(TelegramMt.ChannelId("-1000000000042") == 42 && TelegramMt.ChannelId("-42") == 0);
             Check(TelegramMt.Counters(message, 42, 7) == new MetricValues(29, null, 3));
             Check(TelegramMt.Counters(message, 42, 8) == null && TelegramMt.Counters(message, 41, 7) == null);
