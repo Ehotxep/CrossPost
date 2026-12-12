@@ -7,6 +7,7 @@ DefaultDirName={localappdata}\Programs\CrossPostNative
 DisableDirPage=no
 UsePreviousAppDir=yes
 DisableWelcomePage=yes
+DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
