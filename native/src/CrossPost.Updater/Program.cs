@@ -10,6 +10,7 @@ internal static class Program
     private static int Main(string[] args) => RunAsync(args).GetAwaiter().GetResult();
     private static async Task<int> RunAsync(string[] args)
     {
+        using var installerMarker = new System.Threading.Mutex(false, @"Local\CrossPost.Native.Updater");
         string? transaction = null; UpdateRequest? request = null;
         try
         {

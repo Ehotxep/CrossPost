@@ -31,7 +31,7 @@ internal static class BlueskyMedia
 
     private static Task<string[]> EncodeAsync(string[] paths, string folder, string? browser, CancellationToken ct)
     {
-        var maxDimension = browser is null ? 2048 : 8192;
+        var maxDimension = browser switch { null => 2048, "deviantart" => 1600, _ => 8192 };
         var limit = browser switch { "x" => 5 * 1024 * 1024, null => PublishLimits.BlueskyImage, _ => int.MaxValue };
         var result = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -48,7 +48,7 @@ internal static class BlueskyMedia
                     {
                         var decoder = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None);
                         var frame = decoder.Frames[0];
-                        decodeWidth = Math.Max(1, (int)(frame.PixelWidth * Math.Min(1d, (double)maxDimension / Math.Max(frame.PixelWidth, frame.PixelHeight))));
+                        decodeWidth = Math.Max(1, (int)(frame.PixelWidth * Math.Min(browser == "deviantart" ? .5 : 1d, (double)maxDimension / Math.Max(frame.PixelWidth, frame.PixelHeight))));
                         if (frame.Metadata is BitmapMetadata metadata)
                         {
                             try { if (metadata.GetQuery("/app1/ifd/{ushort=274}") is ushort value) orientation = value; }

@@ -27,6 +27,9 @@ public sealed record PublicationPreview(string Language, string Text, int TextCo
             var gifs = images.Count(Draft.IsGif);
             if (gifs > 0 && (platform == "deviantart" || BooruClient.Supports(platform)))
                 media = $"GIF без перекодирования: {gifs}.";
+            if (options.DeviantArtAccess is { } access)
+                media += (access.Price == "" ? "" : $" Платное скачивание · {access.Price} USD.") +
+                    (access.Tiers == "" ? "" : " Подписчики · " + string.Join(", ", access.Names));
             string? error = null;
             try
             {

@@ -11,6 +11,7 @@ public sealed partial class Store
         command.CommandText = """
             CREATE TABLE IF NOT EXISTS queue(id TEXT PRIMARY KEY, state INTEGER NOT NULL, due INTEGER NOT NULL, json TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS queue_due ON queue(state, due);
+            CREATE TABLE IF NOT EXISTS queue_imports(import_key TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS queue_retries(source_id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL);
             """;
         await command.ExecuteNonQueryAsync();
@@ -19,9 +20,20 @@ public sealed partial class Store
     {
         await InsertQueueBatchAsync([job]);
     }
-    public async Task InsertQueueBatchAsync(IEnumerable<ScheduledPost> jobs)
+    public Task InsertQueueBatchAsync(IEnumerable<ScheduledPost> jobs) => InsertQueueBatchAsync(jobs, null);
+
+    internal async Task InsertQueueBatchAsync(IEnumerable<ScheduledPost> jobs, Guid? importKey)
     {
         using var connection = await OpenAsync(); using var transaction = connection.BeginTransaction(deferred: false);
+        if (importKey is { } key)
+        {
+            using var marker = connection.CreateCommand();
+            marker.Transaction = transaction;
+            marker.CommandText = "INSERT OR IGNORE INTO queue_imports(import_key) VALUES($key)";
+            marker.Parameters.AddWithValue("$key", key.ToString());
+            if (await marker.ExecuteNonQueryAsync() != 1)
+                throw new InvalidOperationException("Задание уже переносилось для этого назначения. Проверьте очередь и историю.");
+        }
         foreach (var job in jobs) await InsertQueueRowAsync(connection, transaction, job);
         transaction.Commit();
     }

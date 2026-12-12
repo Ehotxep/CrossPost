@@ -126,6 +126,11 @@
         "resolved": "9.0.0",
         "contentHash": "hyJB4UlpAi19Xr9AXzu2NuagKC4lPfHObNMEAA0HmqFz2rX7wKgzeYzO/jM/eBHDhnUGFFEjk5cOoJaxqg5J4A=="
       },
+      "WTelegramClient": {
+        "type": "Transitive",
+        "resolved": "4.4.13",
+        "contentHash": "oWBceV/YQdXjT52kbFk1I71kcD47dsXxyGJMMEzuAl5UgfT3DSYwBLv4MLoQWAAqLC7Ed4YsVJXp2Pw2tNL+MA=="
+      },
       "crosspost.core": {
         "type": "Project",
         "dependencies": {
@@ -133,7 +138,8 @@
           "Microsoft.ML.OnnxRuntime.Managed": "[1.24.4, )",
           "Microsoft.Playwright": "[1.64.1, )",
           "OnnxSharp": "[0.3.2, )",
-          "SkiaSharp": "[3.119.4, )"
+          "SkiaSharp": "[3.119.4, )",
+          "WTelegramClient": "[4.4.13, )"
         }
       },
       "crosspost.update": {

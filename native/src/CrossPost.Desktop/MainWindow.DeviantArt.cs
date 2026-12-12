@@ -7,6 +7,28 @@ namespace CrossPost.Desktop;
 public partial class MainWindow
 {
     private DeviantArtLogin? _deviantArtLogin;
+    private (string Profile, string User)? _paidLogin;
+
+    private async void SignInDeviantArtPaid(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (_editingDestination is not { } id || WorkerProcess.ReadDeviantArtSession(id) is not { } session)
+            throw new InvalidOperationException("Сначала сохраните вход DeviantArt через API.");
+        MainContent.IsEnabled = false;
+        var profile = Guid.NewGuid().ToString("N");
+        StatusLabel.Text = $"Войдите как {session.Username} и откройте редактор DeviantArt.";
+        await DeviantArtPaid.SignInAsync(App.DataFolder, profile, session.Username, ct);
+        _paidLogin = (profile, session.Username);
+        StatusLabel.Text = "Вход подтверждён. Укажите цену или уровни и сохраните назначение.";
+    });
+
+    private DeviantArtAccess? ReadPaidAccess(string username)
+    {
+        if (string.IsNullOrWhiteSpace(DaPrice.Text) && string.IsNullOrWhiteSpace(DaTiers.Text)) return null;
+        if (_paidLogin is not { } saved || !saved.User.Equals(username, StringComparison.OrdinalIgnoreCase) ||
+            !DeviantArtPaid.Available(App.DataFolder, saved.Profile))
+            throw new InvalidOperationException("Войдите в платный редактор DeviantArt для этого аккаунта.");
+        return DeviantArtAccess.Create(saved.Profile, username, DaPrice.Text, DaTiers.Text);
+    }
 
     private void LoadDeviantArtDestination(DestinationProfile? profile)
     {
@@ -16,6 +38,10 @@ public partial class MainWindow
         DeviantArtClientId.Text = session?.ClientId ?? "";
         DeviantArtAiGenerated.IsChecked = profile?.Options.DeviantArtAiGenerated ?? true;
         DeviantArtNoAi.IsChecked = profile?.Options.DeviantArtNoAi ?? true;
+        var access = profile?.Options.DeviantArtAccess;
+        _paidLogin = access == null ? null : (access.Profile, access.Username);
+        DaPrice.Text = access?.Price ?? "";
+        DaTiers.Text = access?.Tiers ?? "";
         var saved = profile?.Options.DeviantArtGalleryId;
         var folders = string.IsNullOrEmpty(saved) ? Array.Empty<DeviantArtGallery>() : [new(saved, saved)];
         SetDeviantArtGalleries(folders, saved ?? "");

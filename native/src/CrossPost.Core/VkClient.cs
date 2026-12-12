@@ -194,8 +194,70 @@ public sealed class VkClient(HttpClient http, string token, string groupId, stri
         { throw new VkFailure($"ВКонтакте: {step}, подтверждение не получено." + (mutation ? " Проверьте стену сообщества." : " Пост не создавался."), mutation); }
     }
 
-    public Task<EditResult> EditAsync(Publication publication, string text, CancellationToken ct) =>
-        Task.FromResult(new EditResult(false, Error: "Редактирование записей ВКонтакте пока недоступно."));
+    private async Task<JsonElement> ReadWallPostAsync(string id, CancellationToken ct)
+    {
+        var result = await CallAsync("wall.getById", ct, fields: [("posts", $"-{groupId}_{id}")]);
+        var item = First(result.ValueKind == JsonValueKind.Object ? result.GetProperty("items") : result);
+        if (item.GetProperty("owner_id").GetInt64().ToString(CultureInfo.InvariantCulture) != "-" + groupId ||
+            PositiveId(item, "id") != id) throw new VkFailure("ВКонтакте вернул другую запись.");
+        return item;
+    }
+
+    public async Task<MetricValues?> ReadMetricsAsync(string postId, CancellationToken ct)
+    {
+        if (!Regex.IsMatch(postId, "^[1-9][0-9]*$")) return null;
+        static long? Count(JsonElement post, string name) =>
+            post.TryGetProperty(name, out var counter) && counter.ValueKind == JsonValueKind.Object &&
+            counter.TryGetProperty("count", out var count) && count.TryGetInt64(out var value) && value >= 0 ? value : null;
+        try
+        {
+            var post = await ReadWallPostAsync(postId, ct);
+            var values = new MetricValues(Count(post, "views"), Count(post, "likes"), Count(post, "reposts"), Count(post, "comments"));
+            return values.HasData ? values : null;
+        }
+        catch (VkFailure error) { throw new InvalidOperationException(error.Message); }
+    }
+
+    public async Task<EditResult> EditAsync(Publication publication, string text, CancellationToken ct)
+    {
+        var old = publication.Delivery;
+        var prefix = $"wall-{groupId}_";
+        var attachments = old.AttachmentIds ?? [];
+        if (publication.Platform != "vk" || publication.Demo || publication.BotId != expectedAccount || old.ChatId != groupId ||
+            old.Kind != "vk" || old.State != DeliveryState.Sent || old.RemoteMessageId is not { } remote ||
+            !remote.StartsWith(prefix, StringComparison.Ordinal) || !Regex.IsMatch(remote[prefix.Length..], "^[1-9][0-9]*$") ||
+            attachments.Length != publication.Draft.Images.Length || text.Length > PublishLimits.Text("vk") ||
+            string.IsNullOrWhiteSpace(text) && attachments.Length == 0)
+            return new(false, Error: "Проверьте исходную запись, аккаунт и текст ВКонтакте.");
+        var id = remote[prefix.Length..];
+        var submitted = false;
+        try
+        {
+            await InspectAsync(ct);
+            var current = await ReadWallPostAsync(id, ct);
+            var media = new List<string>();
+            if (current.TryGetProperty("attachments", out var items))
+                foreach (var item in items.EnumerateArray())
+                {
+                    var type = item.GetProperty("type").GetString();
+                    if (type is not ("photo" or "video")) return new(false, Error: "В записи есть неподдерживаемые вложения.");
+                    var file = item.GetProperty(type);
+                    media.Add(type + file.GetProperty("owner_id").GetInt64().ToString(CultureInfo.InvariantCulture) + "_" + PositiveId(file, "id"));
+                }
+            if (!attachments.SequenceEqual(media) || current.GetProperty("text").GetString()?.ReplaceLineEndings() != publication.EditText.ReplaceLineEndings())
+                return new(false, Error: "Запись изменилась на стене. Текст и вложения оставлены без изменений.");
+            ct.ThrowIfCancellationRequested();
+            submitted = true;
+            var result = await CallAsync("wall.edit", ct, true, [("owner_id", "-" + groupId), ("post_id", id),
+                ("message", text), ("attachments", string.Join(",", attachments))]);
+            if (result.ValueKind == JsonValueKind.Number && result.GetInt32() == 1 ||
+                result.ValueKind == JsonValueKind.Object && PositiveId(result, "post_id") == id) return new(true);
+        }
+        catch (VkFailure ex) when (!ex.Unknown) { return new(false, Error: ex.Message); }
+        catch (Exception) when (!submitted) { return new(false, Error: "Не удалось проверить запись ВКонтакте перед изменением."); }
+        catch (Exception) { }
+        return new(false, true, "ВКонтакте не подтвердил изменение. Проверьте стену.");
+    }
 }
 
 public sealed class DemoVk : IPublisher
@@ -208,5 +270,5 @@ public sealed class DemoVk : IPublisher
         return Task.FromResult(new Delivery(DeliveryState.Sent, chat, Kind: "vk", RemoteMessageId: "demo-" + Guid.NewGuid().ToString("N")));
     }
     public Task<EditResult> EditAsync(Publication publication, string text, CancellationToken ct) =>
-        Task.FromResult(new EditResult(false, Error: "Редактирование записей ВКонтакте пока недоступно."));
+        Task.FromResult(new EditResult(publication.Demo && publication.Platform == "vk" && text.Length <= PublishLimits.Text("vk")));
 }

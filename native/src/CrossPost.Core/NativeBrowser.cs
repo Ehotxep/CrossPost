@@ -23,7 +23,7 @@ internal static class NativeBrowser
             && actual.AbsolutePath.TrimEnd('/').Equals(expected.AbsolutePath.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
     }
 
-    private static async Task<IBrowserContext> OpenAsync(IPlaywright playwright, string profile, CancellationToken ct)
+    internal static async Task<IBrowserContext> OpenAsync(IPlaywright playwright, string profile, CancellationToken ct)
     {
         foreach (var channel in new string?[] { "msedge", "chrome", null })
         {
@@ -106,7 +106,7 @@ internal static class NativeBrowser
         }
     }
 
-    private static async Task CloseAsync(IBrowserContext context)
+    internal static async Task CloseAsync(IBrowserContext context)
     {
         try { await context.CloseAsync(); }
         catch (Exception error) when (error is PlaywrightException or ObjectDisposedException) { }

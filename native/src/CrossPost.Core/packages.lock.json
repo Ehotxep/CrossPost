@@ -51,6 +51,12 @@
           "SkiaSharp.NativeAssets.macOS": "3.119.4"
         }
       },
+      "WTelegramClient": {
+        "type": "Direct",
+        "requested": "[4.4.13, )",
+        "resolved": "4.4.13",
+        "contentHash": "oWBceV/YQdXjT52kbFk1I71kcD47dsXxyGJMMEzuAl5UgfT3DSYwBLv4MLoQWAAqLC7Ed4YsVJXp2Pw2tNL+MA=="
+      },
       "Google.Protobuf": {
         "type": "Transitive",
         "resolved": "3.29.3",

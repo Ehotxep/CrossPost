@@ -41,6 +41,24 @@ public partial class MainWindow
         if (_loaded && !_settingTexts) TextsChanged();
     }
 
+    private async void SuggestHashtags(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (!_hashtagSettings.Enabled) throw new InvalidOperationException("Сначала включите хэштеги в настройках.");
+        var settings = await _store.ReadDocumentAsync<TaggerSettings>(TaggerSettingsKey) ??
+            throw new InvalidOperationException("Сначала установите или подключите JTP.");
+        MainContent.IsEnabled = false;
+        StatusLabel.Text = "Подбираю хэштеги для публикации…";
+        var tags = await Tagger.SuggestHashtagsAsync(settings, CurrentDraft, ct);
+        ct.ThrowIfCancellationRequested();
+        if (tags.Length == 0) { StatusLabel.Text = "Подходящих хэштегов не найдено."; return; }
+        if (ManualHashtags.IsChecked == true && DraftHashtags.Text.Length > 0 &&
+            MessageBox.Show(this, tags, "Заменить введённые хэштеги?", MessageBoxButton.YesNo, MessageBoxImage.Question,
+                MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        LoadDraftHashtags(tags);
+        TextsChanged();
+        StatusLabel.Text = "Проверьте предложенные хэштеги в редакторе.";
+    });
+
     private async void SavePublicationHashtags(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
         var settings = new PublicationHashtags(EnableHashtags.IsChecked == true, HashtagsAtEnd.IsChecked == true,

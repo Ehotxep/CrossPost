@@ -99,7 +99,7 @@ public sealed class DeviantArtClient(HttpClient http, DeviantArtSession session,
     private static string Outcome(int index, int count, string message, bool unknown) =>
         $"Работа {index + 1} из {count}. {message}" + (unknown ? " Проверьте галерею и Sta.sh перед повтором." : "");
 
-    private static string WorkTitle(string title, int index, int count)
+    internal static string WorkTitle(string title, int index, int count)
     {
         var baseTitle = string.IsNullOrWhiteSpace(title) ? "Untitled" : title.Trim();
         var suffix = count > 1 ? $" ({index + 1}/{count})" : "";

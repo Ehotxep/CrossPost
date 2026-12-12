@@ -8,7 +8,7 @@ namespace CrossPost.Core;
 public sealed record TelegramDestinationAccess(string Name, bool? CanSendText, bool? CanSendPhotos, bool? CanSendDocuments);
 
 public sealed partial class TelegramClient(HttpClient http, string token, int? topicId = null, bool sendPngOriginals = false,
-    bool spoilerNsfw = false, bool pngInDiscussion = false) : IPublisher
+    bool spoilerNsfw = false, bool pngInDiscussion = false, TelegramMt? mt = null) : IPublisher
 {
     private sealed class ApiFailure(string message, bool unknown) : Exception(message)
     { public bool Unknown { get; } = unknown; }
@@ -249,6 +249,8 @@ public sealed partial class TelegramClient(HttpClient http, string token, int? t
                         "Пост опубликован. Не удалось получить копию в обсуждении Telegram. PNG не отправлены." };
             }
         }
+        if (mt is not null && reply is > 0)
+            return await mt.SendAsync(token, post, files, chat, reply.Value, thread is null ? null : topicId, ct, checkpoint);
         try
         {
             ct.ThrowIfCancellationRequested();

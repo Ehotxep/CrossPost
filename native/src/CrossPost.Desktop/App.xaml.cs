@@ -38,6 +38,7 @@ public partial class App : Application
         if (e.Args.Contains("--worker"))
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            using var workerMarker = new Mutex(false, @"Local\CrossPost.Native.Worker");
             try { Shutdown(await WorkerProcess.RunAsync()); }
             catch (Exception error)
             {

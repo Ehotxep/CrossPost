@@ -14,7 +14,7 @@ public record MigrationDestination(string Id, string Name, string RatingRule = "
     public override string ToString() => Name;
 }
 public record MigrationItem(string Key, string Kind, string Name, Draft Draft, string[] Warnings,
-    bool Ready = false, DateTimeOffset? Updated = null)
+    bool Ready = false, DateTimeOffset? Updated = null, DateTimeOffset? ScheduledAt = null, bool Incomplete = false)
 {
     public override string ToString() => $"{Kind}: {Name}";
 }
@@ -47,6 +47,16 @@ public static partial class PythonProfile
         return document.RootElement.Clone();
     }
     private static string DestinationRating(JsonElement value) => Text(value, "rating") switch { "sfw" => "sfw", "nsfw" => "nsfw", _ => "all" };
+    public static async Task<TelegramMtSettings> ReadMtSettingsAsync(EncryptedProfileArchive archive, CancellationToken ct = default)
+    {
+        var keys = await JsonAsync(archive, "telegram.json", ct);
+        var hash = Text(keys, "api_hash").Trim();
+        if (!int.TryParse(Text(keys, "api_id"), NumberStyles.None, CultureInfo.InvariantCulture, out var id) ||
+            id <= 0 || hash.Length != 32 || !hash.All(Uri.IsHexDigit))
+            throw new InvalidOperationException("В копии нет корректных API ID и API hash Telegram.");
+        return new(id, hash, Convert.ToHexString(RandomNumberGenerator.GetBytes(32)), Guid.NewGuid().ToString("N"), false);
+    }
+
     public static async Task<(TranslationOptions Options, string Key)> ReadTranslationMigrationAsync(EncryptedProfileArchive archive,
         CancellationToken ct = default)
     {
@@ -191,7 +201,7 @@ public static partial class PythonProfile
                 notes.Add("Группа Telegram без сохранённого ID темы оставлена в копии.");
         }
         if (Text(telegram, "transport") == "mtproto")
-            notes.Add("MTProto остаётся в копии. Нативная версия использует Bot API.");
+            notes.Add("Параметры MTProto переносятся отдельно. Для статистики нужен новый вход.");
         return (channels.ToArray(), topics.ToArray(), notes.ToArray());
     }
 
@@ -289,10 +299,11 @@ public static partial class PythonProfile
             var actual = Convert.ToHexString(await SHA256.HashDataAsync(input, ct));
             return actual.Equals(expected, StringComparison.OrdinalIgnoreCase);
         }
-        async Task Add(string key, string kind, string name, JsonElement raw, bool ready = false, DateTimeOffset? updated = null, int excludedTargets = 0)
+        async Task Add(string key, string kind, string name, JsonElement raw, bool ready = false, DateTimeOffset? updated = null, int excludedTargets = 0, DateTimeOffset? scheduledAt = null)
         {
             ct.ThrowIfCancellationRequested();
             if (raw.ValueKind != JsonValueKind.Object || !keys.Add(key)) { skippedItems++; return; }
+            var skippedBefore = skippedAttachments;
             var warnings = new List<string>(); var images = new List<string>(); var alts = new List<string>();
             var tags = new List<string>();
             var files = Property(raw, "files");
@@ -344,7 +355,7 @@ public static partial class PythonProfile
                 Text(english, "title"), Text(english, "text"), PlatformTexts: platformTexts,
                 IncludeSignature: Flag(raw, "signature", true), Hashtags: ReadHashtags(Property(raw, "hashtags")),
                 BooruImageTags: tags.Any(tag => tag.Length > 0) ? tags.ToArray() : null);
-            items.Add(new(key, kind, string.IsNullOrWhiteSpace(name) ? draft.Title is { Length: > 0 } title ? title : "Без названия" : name, draft, warnings.Distinct().ToArray(), ready, updated));
+            items.Add(new(key, kind, string.IsNullOrWhiteSpace(name) ? draft.Title is { Length: > 0 } title ? title : "Без названия" : name, draft, warnings.Distinct().ToArray(), ready, updated, scheduledAt, skippedBefore != skippedAttachments));
         }
         var current = Property(ui, "draft");
         if (current.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)) await Add("current", "Текущий черновик", "", current);
@@ -382,18 +393,21 @@ public static partial class PythonProfile
                                 using var json = JsonDocument.Parse(reader["draft"].ToString() ?? "{}");
                                 var name = columns.Contains("name") ? reader["name"].ToString() ?? "" : Text(json.RootElement, "title");
                                 var itemKind = kind;
+                                DateTimeOffset? scheduledAt = null;
                                 if (table == "scheduled")
                                 {
                                     var state = columns.Contains("state") ? reader["state"].ToString() ?? "" : "неизвестно";
                                     var due = columns.Contains("run_at") ? reader["run_at"].ToString() ?? "" : "";
                                     name += " · " + due + " · " + state;
                                     if (state is not ("pending" or "missed")) itemKind = "Архив расписания";
+                                    else if (DateTimeOffset.TryParse(due, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var time))
+                                        scheduledAt = time.ToUniversalTime();
                                 }
                                 var ready = table == "saved_drafts" && columns.Contains("status") && reader["status"].ToString() == "ready";
                                 var updated = table == "saved_drafts" && columns.Contains("updated")
                                     && DateTimeOffset.TryParse(reader["updated"].ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)
                                         ? date : (DateTimeOffset?)null;
-                                await Add(table + ":" + reader["id"], itemKind, name, json.RootElement, ready, updated);
+                                await Add(table + ":" + reader["id"], itemKind, name, json.RootElement, ready, updated, scheduledAt: scheduledAt);
                             }
                             catch (JsonException) { skippedItems++; }
                         }

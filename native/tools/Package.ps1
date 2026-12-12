@@ -2,7 +2,7 @@ param([string]$Version, [string]$Folder = "artifacts/win-x64", [string]$Output =
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path $Folder).Path
 foreach ($required in @('onnxruntime.dll', 'Microsoft.ML.OnnxRuntime.dll', 'DirectML.dll', 'libSkiaSharp.dll',
-                        'SkiaSharp.dll', 'OnnxSharp.dll', 'Google.Protobuf.dll', 'Microsoft.Playwright.dll', '.playwright/node/win32_x64/node.exe', '.playwright/package/cli.js')) {
+                        'SkiaSharp.dll', 'OnnxSharp.dll', 'Google.Protobuf.dll', 'Microsoft.Playwright.dll', 'WTelegramClient.dll', '.playwright/node/win32_x64/node.exe', '.playwright/package/cli.js')) {
     if (-not (Test-Path (Join-Path $root $required) -PathType Leaf)) { throw "Missing application component: $required" }
 }
 $files = @(Get-ChildItem $root -File -Recurse | Where-Object Name -ne 'native-package.json' | ForEach-Object {

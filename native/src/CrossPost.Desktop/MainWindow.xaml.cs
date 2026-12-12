@@ -274,6 +274,7 @@ public partial class MainWindow : Window
         UpdateActiveDraftLabel();
         _loaded = true;
         UpdatePreview(); ApplyMode();
+        LoadExtraSettings();
         await LoadHistoryAsync();
         await LoadQueueAsync();
         if (!App.SmokeTest && !App.UpdateLaunch && (await _store.QueueAsync()).Any(job => job.State is QueueState.Pending or QueueState.Running)) await WorkerProcess.EnsureStartedAsync();
@@ -501,7 +502,7 @@ public partial class MainWindow : Window
     {
         _selected = (HistoryList.SelectedItem as HistoryRow)?.Record;
         EditInput.Text = _selected?.EditText ?? "";
-        EditInput.IsReadOnly = _selected?.Platform is "bluesky" or "vk" or "deviantart" ||
+        EditInput.IsReadOnly = _selected?.Platform is "bluesky" or "deviantart" ||
             (_selected is not null && BrowserDestination.Supports(_selected.Platform)) || BooruClient.Supports(_selected?.Platform) || _selected?.Delivery.Kind == "telegram-forward";
         UpdateTelegramForwardTargets();
         PublishedWorkLinks.ItemsSource = _selected?.Delivery.PublishedItems;
@@ -530,7 +531,17 @@ public partial class MainWindow : Window
         if (_selected is not { } selected) return;
         if (!selected.Demo && MessageBox.Show("Изменить это сообщение в " + PublishLimits.Name(selected.Platform) + "?", "Редактирование", MessageBoxButton.YesNo) != MessageBoxResult.Yes) return;
         StatusLabel.Text = selected.Demo ? "Демонстрационное изменение…" : "Сохраняю на площадке…";
-        var updated = await new Workflow(_store).EditAsync(Client(selected.Demo, selected.Platform, selected.Delivery.ChatId, destinationId: selected.Options?.DestinationId ?? ""), selected, EditInput.Text, ct);
+        var id = selected.Options?.DestinationId ?? "";
+        IPublisher editor;
+        if (selected.Platform == "vk" && !selected.Demo)
+        {
+            if (!_destinations.Any(p => p.Id == id && p.Enabled && !p.Options.Demo && p.Options.Platform == "vk" &&
+                p.Options.Chat == selected.Delivery.ChatId && p.CredentialId == selected.BotId))
+                throw new InvalidOperationException("Включите исходное назначение ВКонтакте.");
+            editor = await WorkerProcess.VkConnectionAsync(_http, id, selected.Delivery.ChatId, selected.BotId, ct);
+        }
+        else editor = selected.Platform == "vk" ? new DemoVk() : Client(selected.Demo, selected.Platform, selected.Delivery.ChatId, destinationId: id);
+        var updated = await new Workflow(_store).EditAsync(editor, selected, EditInput.Text, ct);
         await LoadHistoryAsync();
         StatusLabel.Text = updated.Result.Confirmed ? (selected.Demo ? "ДЕМО: изменение сохранено." : "Изменение сохранено на площадке.") : updated.Result.Error;
     });
@@ -554,6 +565,7 @@ public partial class MainWindow : Window
                 "Подтвердить PNG", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         ct.ThrowIfCancellationRequested();
         var confirmed = await _store.ConfirmTelegramOriginalsAsync(post.Id, post.Revision);
+        LoadExtraSettings();
         await LoadHistoryAsync();
         await LoadQueueAsync();
         StatusLabel.Text = confirmed is null ? "Запись изменилась. Проверьте её в истории." : "Наличие PNG подтверждено вручную.";
@@ -578,7 +590,7 @@ public partial class MainWindow : Window
         if (MessageBox.Show(this, prompt, "Дослать PNG", MessageBoxButton.YesNo,
             needsVerification ? MessageBoxImage.Warning : MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
 
-        var workflow = new Workflow(_store);
+        var workflow = new Workflow(_store, MtProfile.Bot());
         var token = SecretVault.Load();
         var updated = needsVerification ? await workflow.ResendTelegramOriginalsAfterVerificationAsync(_http, token, post.Id, post.Revision, ct)
             : await workflow.ResendTelegramOriginalsAsync(_http, token, post.Id, ct);

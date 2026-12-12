@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 25;
+    private const int ProtocolVersion = 26;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -179,8 +179,15 @@ internal static class WorkerProcess
                                     throw new InvalidOperationException("Подключение DeviantArt изменилось. Проверьте назначение.");
                                 var client = new DeviantArtClient(http, session, job.Options.DeviantArtAiGenerated, job.Options.DeviantArtNoAi, job.Options.DeviantArtGalleryId);
                                 var renewed = await client.RefreshAsync(ct);
+                                if (renewed != session) SecretVault.Save(JsonSerializer.Serialize(renewed), "destination:" + job.Options.DestinationId);
+                                if (job.Options.DeviantArtAccess is { } access)
+                                {
+                                    if (!access.Username.Equals(renewed.Username, StringComparison.OrdinalIgnoreCase) ||
+                                        !DeviantArtPaid.Available(App.DataFolder, access.Profile))
+                                        throw new InvalidOperationException("Повторите вход в платный редактор DeviantArt.");
+                                    return new DeviantArtPaid(App.DataFolder, job.Options, BlueskyMedia.PrepareBrowserAsync);
+                                }
                                 if (renewed == session) return client;
-                                SecretVault.Save(JsonSerializer.Serialize(renewed), "destination:" + job.Options.DestinationId);
                                 return new DeviantArtClient(http, renewed, job.Options.DeviantArtAiGenerated, job.Options.DeviantArtNoAi, job.Options.DeviantArtGalleryId);
                             }
                             catch (InvalidOperationException error) { throw new QueuePausedException(error.Message); }
@@ -190,18 +197,7 @@ internal static class WorkerProcess
                             if (job.Options.Demo) return new DemoVk();
                             try
                             {
-                                using var credentialLock = SecretVault.LockDestination(job.Options.DestinationId);
-                                var vkToken = SecretVault.LoadDestination(job.Options.DestinationId);
-                                if (string.IsNullOrWhiteSpace(vkToken))
-                                    throw new InvalidOperationException("Укажите токен ВКонтакте для этого назначения.");
-                                var session = ParseVkIdSession(vkToken);
-                                if (session is null) return new VkClient(http, vkToken, job.Options.Chat, job.BotId);
-                                if (session.UserId != job.BotId)
-                                    throw new InvalidOperationException("Подключение VK ID принадлежит другому аккаунту.");
-                                var renewed = await session.RefreshAsync(http, ct);
-                                if (renewed != session)
-                                    SecretVault.Save(JsonSerializer.Serialize(renewed), "destination:" + job.Options.DestinationId);
-                                return new VkClient(http, renewed.AccessToken, job.Options.Chat, job.BotId);
+                                return await VkConnectionAsync(http, job.Options.DestinationId, job.Options.Chat, job.BotId, ct);
                             }
                             catch (InvalidOperationException error) { throw new QueuePausedException(error.Message); }
                         }
@@ -216,7 +212,7 @@ internal static class WorkerProcess
                         if (job.Options.Demo) return new DemoTelegram(job.Options.SendTelegramPngOriginals);
                         var secret = SecretVault.Load();
                         if (TelegramClient.BotId(secret) != job.BotId) throw new QueuePausedException("Изменился бот Telegram. Проверьте назначение.");
-                        return new TelegramClient(http, secret, job.Options.TelegramTopicId, job.Options.SendTelegramPngOriginals, job.Options.Spoiler, job.Options.TelegramPngInDiscussion);
+                        return new TelegramClient(http, secret, job.Options.TelegramTopicId, job.Options.SendTelegramPngOriginals, job.Options.Spoiler, job.Options.TelegramPngInDiscussion, MtProfile.Bot());
                     }
                     if (job.Options.Platform == "bluesky")
                     {
@@ -244,7 +240,7 @@ internal static class WorkerProcess
                     var token = SecretVault.Load();
                     if (TelegramClient.BotId(token) != job.BotId)
                         throw new QueuePausedException("Выбран другой бот. Верните нужного бота и включите задание вручную.");
-                    return (IPublisher)new TelegramClient(http, token, job.Options.TelegramTopicId, job.Options.SendTelegramPngOriginals, job.Options.Spoiler, job.Options.TelegramPngInDiscussion);
+                    return (IPublisher)new TelegramClient(http, token, job.Options.TelegramTopicId, job.Options.SendTelegramPngOriginals, job.Options.Spoiler, job.Options.TelegramPngInDiscussion, MtProfile.Bot());
                 }
 
                 async Task DeliverAsync(ScheduledPost job, CancellationTokenSource operation)
@@ -318,6 +314,22 @@ internal static class WorkerProcess
             }
         }
     }
+    internal static async Task<VkClient> VkConnectionAsync(HttpClient http, string id, string group, string account, CancellationToken ct)
+    {
+        using var credentialLock = SecretVault.LockDestination(id);
+        var vkToken = SecretVault.LoadDestination(id);
+        if (string.IsNullOrWhiteSpace(vkToken))
+            throw new InvalidOperationException("Укажите токен ВКонтакте для этого назначения.");
+        var session = ParseVkIdSession(vkToken);
+        if (session is null) return new VkClient(http, vkToken, group, account);
+        if (session.UserId != account)
+            throw new InvalidOperationException("Подключение VK ID принадлежит другому аккаунту.");
+        var renewed = await session.RefreshAsync(http, ct);
+        if (renewed != session)
+            SecretVault.Save(JsonSerializer.Serialize(renewed), "destination:" + id);
+        return new VkClient(http, renewed.AccessToken, group, account);
+    }
+
     internal static VkIdSession? ParseVkIdSession(string value)
     {
         if (!value.StartsWith('{')) return null;

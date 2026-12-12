@@ -160,7 +160,7 @@ internal static class MigrationChecks
                 using (var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path.Combine(source, "posts.db"), Pooling = false }.ToString()))
                 {
                     await db.OpenAsync(); using var command = db.CreateCommand();
-                    command.CommandText = "CREATE TABLE saved_drafts(id INTEGER,name TEXT,draft TEXT,status TEXT,updated TEXT); CREATE TABLE scheduled(id INTEGER,draft TEXT,state TEXT); INSERT INTO saved_drafts VALUES(1,'Saved',$draft,'ready','2026-11-03T02:00:00+00:00'); INSERT INTO scheduled VALUES(1,$draft,'pending');";
+                    command.CommandText = "CREATE TABLE saved_drafts(id INTEGER,name TEXT,draft TEXT,status TEXT,updated TEXT); CREATE TABLE scheduled(id INTEGER,draft TEXT,state TEXT,run_at TEXT); INSERT INTO saved_drafts VALUES(1,'Saved',$draft,'ready','2026-11-03T02:00:00+00:00'); INSERT INTO scheduled VALUES(1,$draft,'pending','2026-12-03T12:00:00+03:00');";
                     command.Parameters.AddWithValue("$draft", draft); await command.ExecuteNonQueryAsync();
                 }
                 using var archive = await EncryptedProfileArchive.CreateAsync(source, Path.Combine(root, "archive"), Wrap);
@@ -218,6 +218,9 @@ internal static class MigrationChecks
                 Check(current.Draft.Images.Length == 1 && File.Exists(current.Draft.Images[0]) && !current.Draft.Images[0].StartsWith(source), "Media not owned by native app");
                 Check(current.Draft.AltFor(0) == "Accessible description" && current.Draft.EnglishTitle == "English" && current.Draft.ContentLabel == "explicit", "Text/ALT/rating lost");
                 Check(current.Draft.ForPlatform("telegram").Title == "Telegram" && current.Draft.LanguageFor("discord") == "en" && current.Draft.ForPlatform("discord").Title == "Custom English", "Per-platform texts lost");
+                var scheduled = record.Items.Single(i => i.Kind == "Расписание");
+                Check(scheduled.Incomplete && scheduled.ScheduledAt == new DateTimeOffset(2026, 12, 3, 9, 0, 0, TimeSpan.Zero),
+                    "Imported schedule lost missing attachment or time zone");
                 Check(current.Warnings.Any(w => w.Contains("отсутствует")) && record.Items.Single(i => i.Kind == "Расписание").Warnings.Any(w => w.Contains("паузе")), "Review warnings missing");
                 var json = JsonSerializer.Serialize(record); Check(!json.Contains("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") && !json.Contains("private-token") && !json.Contains("private-webhook") && !json.Contains("unknown-secret"), "Secrets leaked into SQLite document");
                 var store = new Store(Path.Combine(root, "native")); await store.InitializeAsync(); await store.SaveDocumentAsync("python-migration", record);
@@ -324,7 +327,11 @@ internal static class MigrationChecks
                 var source = Path.Combine(root, "python"); Directory.CreateDirectory(source);
                 var path = Path.Combine(source, "publish.json");
                 await File.WriteAllTextAsync(path, """{"translate":{"base":"http://127.0.0.1:11434/v1/chat/completions/","model":"translator","style":"Кратко","api_key":"sample-key"}}""");
+                await File.WriteAllTextAsync(Path.Combine(source, "telegram.json"), """{"api_id":125,"api_hash":"0123456789abcdef0123456789abcdef","user_id":456}""");
                 using var archive = await EncryptedProfileArchive.CreateAsync(source, Path.Combine(root, "translation"), Wrap);
+                var mt = await PythonProfile.ReadMtSettingsAsync(archive);
+                Check(mt.ApiId == 125 && !mt.Originals && mt.UserId == 0 && mt.Key.Length == 64 && !mt.ToString().Contains(mt.ApiHash),
+                    "MTProto import reused a session or enabled the transport");
                 var (options, key) = await PythonProfile.ReadTranslationMigrationAsync(archive);
                 Check(options.Address == "http://127.0.0.1:11434/v1" && options.Model == "translator" && options.Style == "Кратко"
                     && key == "sample-key" && !JsonSerializer.Serialize(options).Contains(key), "Translation migration mixed its key into public settings or lost a field");

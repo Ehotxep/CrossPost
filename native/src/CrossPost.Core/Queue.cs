@@ -48,7 +48,21 @@ public sealed class QueuePlanner(Store store)
         var jobs = await AddBatchAsync(draft, [new(options, botId)], due);
         return jobs[0];
     }
-    public async Task<ScheduledPost[]> AddBatchAsync(Draft draft, PublishTarget[] targets, DateTimeOffset due, CancellationToken ct = default)
+    public Task<ScheduledPost[]> AddBatchAsync(Draft draft, PublishTarget[] targets, DateTimeOffset due, CancellationToken ct = default) =>
+        AddBatchCoreAsync(draft, targets, due, null, ct);
+
+    public async Task<ScheduledPost> ImportPausedAsync(MigrationRecord source, MigrationItem item, PublishTarget target, CancellationToken ct = default)
+    {
+        if (!source.Items.Contains(item) || item.Kind != "Расписание" || !item.Key.StartsWith("scheduled:", StringComparison.Ordinal) ||
+            item.ScheduledAt is not { } due || item.Incomplete)
+            throw new InvalidOperationException("Выберите ожидающее или пропущенное задание с датой и полным набором файлов.");
+        var profile = Path.TrimEndingDirectorySeparator(Path.GetFullPath(source.Source));
+        if (OperatingSystem.IsWindows()) profile = profile.ToUpperInvariant();
+        var key = Library.Key($"import-schedule|{profile}|{item.Key}|{DestinationRouting.Key(target.Options)}");
+        return (await AddBatchCoreAsync(item.Draft, [target], due, key, ct))[0];
+    }
+
+    private async Task<ScheduledPost[]> AddBatchCoreAsync(Draft draft, PublishTarget[] targets, DateTimeOffset due, Guid? importKey, CancellationToken ct)
     {
         if (targets.Length == 0) throw new InvalidOperationException("Выберите назначения публикации.");
         if (targets.Select(target => DestinationRouting.Key(target.Options)).Distinct().Count() != targets.Length)
@@ -70,7 +84,7 @@ public sealed class QueuePlanner(Store store)
                 for (var index = 0; index < draft.Images.Length; index++)
                 {
                     var path = draft.Images[index];
-                    var preserveName = BooruClient.Supports(target.Options.Platform) || Draft.IsVideo(path) ||
+                    var preserveName = target.Options.DeviantArtAccess is not null || BooruClient.Supports(target.Options.Platform) || Draft.IsVideo(path) ||
                         target.Options is { Platform: "telegram", SendTelegramPngOriginals: true } && Draft.IsPng(path);
                     var copy = preserveName
                         ? Path.Combine(folder, index.ToString(System.Globalization.CultureInfo.InvariantCulture), Path.GetFileName(path))
@@ -86,10 +100,13 @@ public sealed class QueuePlanner(Store store)
                 }
                 var snapshot = draft.ForPlatform(target.Options.Platform) with { ImagePath = copies.FirstOrDefault(), AdditionalImagePaths = copies.Skip(1).ToArray() };
                 snapshot.Validate(target.Options.Platform);
-                jobs.Add(new(id, DateTimeOffset.UtcNow, due.ToUniversalTime(), snapshot, target.Options with { TextLanguage = draft.LanguageFor(target.Options.Platform) }, target.CredentialId, WorkId: workId));
+                jobs.Add(new(id, DateTimeOffset.UtcNow, due.ToUniversalTime(), snapshot, target.Options with { TextLanguage = draft.LanguageFor(target.Options.Platform) }, target.CredentialId,
+                    State: importKey is null ? QueueState.Pending : QueueState.Paused,
+                    Error: importKey is null ? "" : "Из Python. Отключите исходное задание и проверьте текст, файлы, назначение и время.",
+                    WorkId: workId));
             }
             ct.ThrowIfCancellationRequested();
-            await store.InsertQueueBatchAsync(jobs); return jobs.ToArray();
+            await store.InsertQueueBatchAsync(jobs, importKey); return jobs.ToArray();
         }
         catch
         {

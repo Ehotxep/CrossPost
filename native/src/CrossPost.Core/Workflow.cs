@@ -1,6 +1,6 @@
 namespace CrossPost.Core;
 
-public sealed class Workflow(Store store)
+public sealed class Workflow(Store store, TelegramMt? mt = null)
 {
     public async Task<Publication> SendAsync(IPublisher publisher, string botId, AppOptions options, Draft draft, CancellationToken ct, Guid? queueId = null, Guid? workId = null)
     {
@@ -64,7 +64,7 @@ public sealed class Workflow(Store store)
         Delivery result;
         try
         {
-            var client = new TelegramClient(http, token, pending.Options!.TelegramTopicId, pngInDiscussion: pending.Options.TelegramPngInDiscussion);
+            var client = new TelegramClient(http, token, pending.Options!.TelegramTopicId, pngInDiscussion: pending.Options.TelegramPngInDiscussion, mt: mt);
             result = await client.ResendOriginalsAsync(pending.Delivery, files, ct, async confirmed =>
             {
                 var checkpoint = pending with { Delivery = confirmed };

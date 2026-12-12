@@ -25,6 +25,10 @@ public sealed partial class TelegramClient
         if (linked == 0)
             throw new InvalidOperationException("Пост опубликован. У канала нет связанной группы обсуждений. PNG не отправлены.");
 
+        var group = linked.ToString(CultureInfo.InvariantCulture);
+        if (mt is not null && await mt.DiscussionAsync(token, post.ChatId, post.MediaMessageId.Value, group, deadline.Token) is int discussionId)
+            return (group, discussionId);
+
         // An offset would acknowledge unrelated updates for every consumer of this bot.
         while (true)
         {

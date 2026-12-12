@@ -22,6 +22,26 @@ public static class Tagger
 
     public static async Task<string[]> SuggestAsync(TaggerSettings settings, string path, CancellationToken ct)
     {
+        var result = await PredictAsync(settings, [await PrepareAsync(path, ct)], ct);
+        return Ranked(result.Labels, result.Scores.Single());
+    }
+
+    public static async Task<string> SuggestHashtagsAsync(TaggerSettings settings, Draft draft, CancellationToken ct)
+    {
+        var tensors = new List<float[]>();
+        foreach (var file in draft.Images) tensors.Add(await PrepareAsync(file, ct));
+        var tags = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        if (tensors.Count > 0)
+        {
+            var output = await PredictAsync(settings, tensors.ToArray(), ct);
+            for (var i = 0; i < output.Labels.Length; i++)
+                tags[output.Labels[i].Replace(' ', '_')] = output.Scores.Max(row => row[i]);
+        }
+        return HashtagSuggestions.Build(draft, tags, HashtagSuggestions.Categories(settings.Data));
+    }
+
+    private static async Task<float[]> PrepareAsync(string path, CancellationToken ct)
+    {
         var folder = Path.Combine(Path.GetTempPath(), "crosspost-tagger-" + Guid.NewGuid().ToString("N"));
         try
         {
@@ -34,9 +54,7 @@ public static class Tagger
                     "-map", "0:v:0", "-frames:v", "1", "-update", "1", frame], ct);
                 path = frame;
             }
-            var input = await Task.Run(() => JtpImage.Prepare(path, ct), ct);
-            var result = await PredictAsync(settings, [input], ct);
-            return Ranked(result.Labels, result.Scores.Single());
+            return await Task.Run(() => JtpImage.Prepare(path, ct), ct);
         }
         finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }

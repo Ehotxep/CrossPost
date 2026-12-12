@@ -26,20 +26,20 @@ public partial class MainWindow
         public PublishTarget Resolve() => new(Options, Options.Demo ? "demo" : Credential());
     }
 
-    private IEnumerable<DestinationCandidate> SelectedDestinationCandidates()
+    private IEnumerable<DestinationCandidate> SelectedDestinationCandidates(bool all = false)
     {
-        if (TargetTelegram.IsChecked == true)
+        if (all || TargetTelegram.IsChecked == true)
             yield return new(_options, true, () => TelegramClient.BotId(SecretVault.Load()));
-        if (TargetDiscord.IsChecked == true)
+        if (all || TargetDiscord.IsChecked == true)
             yield return new(_discord.PublishOptions, true, () => DiscordEndpoint.Parse(SecretVault.Load("discord")).Id);
-        if (TargetBluesky.IsChecked == true)
+        if (all || TargetBluesky.IsChecked == true)
             yield return new(_bluesky.PublishOptions with { ContentLabel = SelectedBlueskyLabel }, true, () =>
             {
                 if (string.IsNullOrWhiteSpace(SecretVault.Load("bluesky")))
                     throw new InvalidOperationException("Укажите пароль приложения Bluesky.");
                 return _bluesky.Did;
             });
-        foreach (var profile in _destinations.Where(profile => _extraSelected.Contains(profile.Id)))
+        foreach (var profile in _destinations.Where(profile => all || _extraSelected.Contains(profile.Id)))
             yield return new(profile.Options with { DestinationId = profile.Id, DestinationName = profile.Name }, profile.Enabled,
                 () =>
                 {

@@ -106,6 +106,12 @@ public sealed partial class Store
     public Task SaveBlueskyMetricsAsync(IReadOnlyDictionary<Guid, MetricValues> samples, DateTimeOffset observed, CancellationToken ct) =>
         SaveMetricsAsync(samples, observed, "bluesky-public", ct);
 
+    public Task SaveVkMetricsAsync(IReadOnlyDictionary<Guid, MetricValues> samples, DateTimeOffset observed, CancellationToken ct) =>
+        SaveMetricsAsync(samples, observed, "vk-wall", ct);
+
+    public Task SaveTelegramMetricsAsync(IReadOnlyDictionary<Guid, MetricValues> samples, DateTimeOffset observed, CancellationToken ct) =>
+        SaveMetricsAsync(samples, observed, "telegram-mtproto", ct);
+
     public Task SaveDiscordMetricsAsync(IReadOnlyDictionary<Guid, MetricValues> samples, DateTimeOffset observed, CancellationToken ct) =>
         SaveMetricsAsync(samples, observed, "discord-webhook", ct);
 

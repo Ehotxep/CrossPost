@@ -2,6 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using CrossPost.Core;
 using Microsoft.Win32;
 
@@ -73,7 +74,7 @@ public partial class MainWindow
         MigrationItems.ItemsSource = _migration.Items;
         MigrationSummary.Text = _migration.Summary() + "\n" + string.Join("\n", _migration.Notes);
         MigrationTelegram.IsChecked = MigrationDiscord.IsChecked = MigrationBluesky.IsChecked = false;
-        MigrationSignatures.IsChecked = MigrationHashtags.IsChecked = MigrationTranslation.IsChecked = MigrationReplace.IsChecked = false;
+        MigrationMt.IsChecked = MigrationSignatures.IsChecked = MigrationHashtags.IsChecked = MigrationTranslation.IsChecked = MigrationReplace.IsChecked = false;
         MigrationChannels.ItemsSource = MigrationWebhooks.ItemsSource = null;
         MigrationSignatures.IsEnabled = MigrationHashtags.IsEnabled = false;
         try
@@ -102,11 +103,12 @@ public partial class MainWindow
     private async Task ApplyMigrationSettingsAsync(CancellationToken ct)
     {
         if (_migration is null) throw new InvalidOperationException("Сначала создайте копию Python-профиля.");
+        var mt = MigrationMt.IsChecked == true;
         var connections = MigrationTelegram.IsChecked == true || MigrationDiscord.IsChecked == true || MigrationBluesky.IsChecked == true;
         var translation = MigrationTranslation.IsChecked == true;
-        if (!connections && MigrationSignatures.IsChecked != true && MigrationHashtags.IsChecked != true && !translation)
+        if (!connections && !mt && MigrationSignatures.IsChecked != true && MigrationHashtags.IsChecked != true && !translation)
             throw new InvalidOperationException("Выберите настройки для переноса.");
-        if (connections && (WorkerProcess.IsRunning || (await _store.QueueAsync()).Any(j => j.State is QueueState.Pending or QueueState.Running or QueueState.Paused)))
+        if ((connections || mt) && (WorkerProcess.IsRunning || (await _store.QueueAsync()).Any(j => j.State is QueueState.Pending or QueueState.Running or QueueState.Paused)))
             throw new InvalidOperationException("Перед заменой подключений остановите нативную очередь и завершите или отмените её незавершённые задания.");
         using var archive = await EncryptedProfileArchive.OpenAsync(_migration.Archive, UnwrapMigrationKey, ct);
         var settings = await PythonProfile.SettingsAsync(archive, ct);
@@ -149,6 +151,13 @@ public partial class MainWindow
         if (MigrationHashtags.IsChecked == true && settings.Hashtags is { } hashtags)
             documents["publication-hashtags"] = hashtags;
 
+        if (mt)
+        {
+            if (!replace && SecretVault.Exists("mtproto"))
+                throw new InvalidOperationException("MTProto уже настроен. Замена потребует нового входа для статистики.");
+            var configuration = await PythonProfile.ReadMtSettingsAsync(archive, ct);
+            secrets["mtproto"] = System.Text.Json.JsonSerializer.Serialize(configuration);
+        }
         if (translation)
         {
             if (!replace && (SecretVault.Exists(TranslationSecret) || await _store.ReadDocumentAsync<TranslationOptions>(TranslationSettingsKey) is not null))
@@ -188,13 +197,39 @@ public partial class MainWindow
             ClearTranslationKey.IsChecked = false;
             await InitializeTranslationAsync();
         }
+        if (mt) LoadExtraSettings();
         ApplyMode(); UpdatePreview();
-        MigrationSignatures.IsChecked = MigrationHashtags.IsChecked = MigrationTranslation.IsChecked = false;
+        MigrationMt.IsChecked = MigrationSignatures.IsChecked = MigrationHashtags.IsChecked = MigrationTranslation.IsChecked = false;
         MigrationReplace.IsChecked = false;
-        StatusLabel.Text = connections
+        StatusLabel.Text = mt && !connections ? "Параметры MTProto перенесены. Для статистики войдите заново." : connections
             ? "Выбранные подключения перенесены в деморежиме. Проверьте их перед реальной отправкой."
             : "Настройки текста перенесены. Уже запланированные публикации сохраняют прежний текст.";
     }
+    private async void ImportMigrationJob(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (_migration is not { } record || MigrationItems.SelectedItem is not MigrationItem { ScheduledAt: { } due, Incomplete: false } item)
+            throw new InvalidOperationException("Выберите задание расписания с датой и всеми вложениями. Для старых копий повторите разбор архива.");
+        var choices = SelectedDestinationCandidates(all: true).Where(c => c.Matches(item.Draft)).ToArray();
+        if (choices.Length == 0) throw new InvalidOperationException("Нет подходящих назначений для этого рейтинга.");
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        var window = new Window { Title = "Расписание Python", Owner = this, Content = panel,
+            Width = 490, SizeToContent = SizeToContent.Height, WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        panel.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap,
+            Text = $"{item.Draft.Title} · {due.ToLocalTime():g}\n{string.Join("\n", item.Warnings)}\n"
+                + "Выберите одно назначение. Перед запуском отключите задание в Python и проверьте содержимое в очереди." });
+        var destinations = new ComboBox { ItemsSource = choices.Select(c =>
+            DestinationHeading(c.Options) + (c.Options.Demo ? " (демо)" : "")).ToArray(), Margin = new Thickness(0, 12, 0, 12) };
+        panel.Children.Add(destinations);
+        var confirm = new Button { Content = "Добавить на паузе", IsEnabled = false };
+        destinations.SelectionChanged += (_, _) => confirm.IsEnabled = destinations.SelectedIndex >= 0;
+        confirm.Click += (_, _) => window.DialogResult = true;
+        panel.Children.Add(confirm);
+        if (window.ShowDialog() != true) return;
+        await new QueuePlanner(_store).ImportPausedAsync(record, item, choices[destinations.SelectedIndex].Resolve(), ct);
+        await LoadQueueAsync();
+        StatusLabel.Text = "Задание на паузе. Исходное расписание Python не изменилось.";
+    });
+
     private async void OpenMigrationDraft(object sender, RoutedEventArgs e)
     {
         if (_busy || MigrationItems.SelectedItem is not MigrationItem item) return;

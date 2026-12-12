@@ -131,6 +131,7 @@ public partial class MainWindow
         using var credentialLock = SecretVault.LockDestination(id);
         var demo = DestinationDemo.IsChecked != false; var rating = RatingRule(DestinationRating);
         var chat = DestinationAddress.Text.Trim(); var credential = ""; var secret = DestinationSecret.Password.Trim();
+        DeviantArtAccess? paid = null;
         int? topicId = null;
         if (platform == "telegram")
         {
@@ -174,6 +175,7 @@ public partial class MainWindow
         else if (platform == "deviantart")
         {
             var session = await ReadDeviantArtDestinationAsync(id, demo, secret, ct);
+            paid = ReadPaidAccess(session?.Username ?? "");
             chat = session?.UserId ?? "demo-" + id;
             credential = session?.UserId ?? "";
             secret = session is null ? "" : System.Text.Json.JsonSerializer.Serialize(session);
@@ -194,12 +196,14 @@ public partial class MainWindow
         var options = new AppOptions(demo, chat, platform, spoiler, DestinationEmbeds.IsChecked != false, DestinationId: id, RatingRule: rating, TelegramTopicId: topicId,
             SendTelegramPngOriginals: platform == "telegram" && (DestinationPngOriginals.IsChecked == true || DestinationPngDiscussion.IsChecked == true),
             TelegramPngInDiscussion: platform == "telegram" && DestinationPngDiscussion.IsChecked == true,
+            DeviantArtAccess: paid,
             DeviantArtAiGenerated: DeviantArtAiGenerated.IsChecked == true, DeviantArtNoAi: DeviantArtNoAi.IsChecked == true,
             BooruTags: BooruClient.Supports(platform) ? string.Join(" ", BooruClient.Tags(DestinationBooruTags.Text, null)) : "", DeviantArtGalleryId: gallery,
             BooruUseLinkedSources: BooruClient.Supports(platform) && DestinationBooruSources.IsChecked == true,
             BrowserFlair: platform == "reddit" ? DestinationRedditFlair.Text.Trim() : "",
             BrowserTags: platform == "joyreactor" ? string.Join(", ", BrowserDestination.Tags(DestinationJoyTags.Text)) : "",
             BrowserMatureTags: platform == "joyreactor" ? string.Join(", ", BrowserDestination.Tags(DestinationJoyMatureTags.Text)) : "");
+        if (paid != null && gallery.Length > 0) throw new InvalidOperationException("Для платного доступа выберите основную галерею DeviantArt.");
         if (options.TelegramPngInDiscussion && options.TelegramTopicId is not null)
             throw new InvalidOperationException("Обсуждение PNG доступно для канала. Для темы форума выберите ответ на пост.");
         if (_destinations.Any(p => p.Id != id && p.Options.Platform == platform && p.Options.Chat == chat && p.Options.TelegramTopicId == topicId && p.Options.Demo == demo)) throw new InvalidOperationException("Такое назначение уже есть в списке.");

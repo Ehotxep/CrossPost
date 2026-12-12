@@ -12,6 +12,12 @@ public static class DestinationRouting
     public static void ValidateDraft(AppOptions options, Draft draft)
     {
         ValidateTopic(options);
+        if (options.DeviantArtAccess is { } access)
+        {
+            access.Validate();
+            if (options.Platform != "deviantart" || options.DeviantArtGalleryId.Length > 0)
+                throw new InvalidOperationException("Для платной работы выберите основную галерею DeviantArt.");
+        }
         draft.Validate(options.Platform);
         if (BooruClient.Supports(options.Platform))
             BooruClient.ValidateTags(options.Platform, options.BooruTags, draft);
@@ -57,6 +63,8 @@ public static class DestinationRouting
             || profile.Options.TelegramTopicId != job.Options.TelegramTopicId
             || profile.CredentialId != job.BotId && !job.Options.Demo)
             throw new QueuePausedException("Настройки назначения изменились. Сохранённое задание не перенаправляется автоматически.");
+        if (profile.Options.DeviantArtAccess != job.Options.DeviantArtAccess)
+            throw new QueuePausedException("Параметры платного доступа изменились. Проверьте задание DeviantArt.");
         if (!Accepts(profile.Options, job.Draft.ContentLabel)) throw new QueuePausedException("Рейтинг поста больше не подходит назначению.");
         if (!job.Options.Demo && profile.Options.Demo) throw new QueuePausedException("Для назначения включён деморежим.");
         return profile;

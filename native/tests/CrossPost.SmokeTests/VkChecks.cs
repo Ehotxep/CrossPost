@@ -24,6 +24,32 @@ internal static class VkChecks
 
     public static async Task RunAsync(Func<string, Func<Task>, Task> run)
     {
+        await run("VK checks wall text and attachments before editing and does not repeat uncertain edits", async () =>
+        {
+            var delivery = new Delivery(DeliveryState.Sent, "42", Kind: "vk", RemoteMessageId: "wall-42_9", AttachmentIds: ["photo-42_5"]);
+            var post = new Publication(Guid.NewGuid(), DateTimeOffset.UtcNow, new("", "old", "a.png"), false, "123", delivery, "old", Platform: "vk");
+            foreach (var mode in new[] { "ok", "changed", "missing", "timeout" })
+            {
+                var sent = false;
+                var handler = new ScriptedHandler(User, Group, (request, _) =>
+                {
+                    Check(request.RequestUri!.AbsolutePath == "/method/wall.getById", "Missing readback");
+                    return Task.FromResult(Json("""{"response":{"items":[{"owner_id":-42,"id":9,"text":"old","attachments":[{"type":"photo","photo":{"owner_id":-42,"id":5}}]}]}}"""
+                        .Replace("old", mode == "changed" ? "external" : "old").Replace(":5", mode == "missing" ? ":6" : ":5")));
+                }, async (request, ct) =>
+                {
+                    var form = HttpUtility.ParseQueryString(await request.Content!.ReadAsStringAsync(ct));
+                    sent = request.RequestUri!.AbsolutePath == "/method/wall.edit" && form["owner_id"] == "-42" &&
+                        form["post_id"] == "9" && form["message"] == "new" && form["attachments"] == "photo-42_5";
+                    if (mode == "timeout") throw new TaskCanceledException();
+                    return Json("""{"response":1}""");
+                });
+                using var http = new HttpClient(handler);
+                var result = await new VkClient(http, Token, "42", "123").EditAsync(post, "new", default);
+                Check(result.Confirmed == (mode == "ok") && result.Unknown == (mode == "timeout") &&
+                    sent == (mode is "ok" or "timeout") && handler.Calls == (sent ? 4 : 3), "VK edit outcome: " + mode);
+            }
+        });
         await run("VK attaches confirmed group video and skips wall.post when upload confirmation is missing", async () =>
         {
             var folder = Directory.CreateTempSubdirectory("crosspost-vk-video-");

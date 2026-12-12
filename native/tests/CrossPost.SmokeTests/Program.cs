@@ -1235,6 +1235,7 @@ await MediaEditChecks.RunAsync(Run);
 await ManagedTaggerChecks.RunAsync(Run);
 await BrowserChecks.RunAsync(Run);
 await BlueskyChecks.RunAsync(Run);
+await RemainingChecks.RunAsync(Run);
 await VkChecks.RunAsync(Run);
 await DeviantArtChecks.RunAsync(Run);
 await FloofgensChecks.RunAsync(Run);

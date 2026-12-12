@@ -89,6 +89,17 @@ jobs:
           Copy-Item artifacts/updater/CrossPost.Updater.exe artifacts/win-x64/CrossPost.Updater.exe
           Copy-Item README.md artifacts/win-x64/README.md
           ./tools/Package.ps1 -Version '${{ steps.version.outputs.version }}'
+      - name: Build, install, verify and uninstall offline setup on the disposable runner
+        shell: pwsh
+        run: ./tools/Test-Setup.ps1 -Version '${{ steps.version.outputs.version }}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CrossPost-Native-Setup-${{ steps.version.outputs.version }}-win-x64
+          path: |
+            native/artifacts/*-Setup.exe
+            native/artifacts/*-Setup.exe.sha256
+          if-no-files-found: error
+          retention-days: 30
       - name: Verify actual WPF layout and single-request close in an isolated test
         shell: pwsh
         run: |
@@ -167,7 +178,7 @@ jobs:
           name: CrossPost-Native-Prototype-${{ steps.version.outputs.version }}-win-x64
           path: |
             native/artifacts/*.zip
-            native/artifacts/*.sha256
+            native/artifacts/*.zip.sha256
           retention-days: 30
   jtp:
     if: inputs.jtp || contains(github.event.head_commit.message, '[jtp-smoke]')

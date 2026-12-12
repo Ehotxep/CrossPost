@@ -12,7 +12,7 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
     [JsonIgnore]
     public string[] Images => (ImagePath is null ? Array.Empty<string>() : new[] { ImagePath })
         .Concat(AdditionalImagePaths ?? []).ToArray();
-    internal static bool IsPng(string path) => Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase);
+    public static bool IsPng(string path) => Path.GetExtension(path).Equals(".png", StringComparison.OrdinalIgnoreCase);
     public static bool IsGif(string path) => Path.GetExtension(path).Equals(".gif", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsMp4(string path) => Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase);
@@ -161,7 +161,7 @@ public record Publication(Guid Id, DateTimeOffset Created, Draft Draft, bool Dem
     string BotId, Delivery Delivery, string EditText, int Revision = 1, string EditState = "", Guid? QueueId = null, string Platform = "telegram", AppOptions? Options = null, Guid? WorkId = null,
     string MediaEditState = "", string? PendingMediaPath = null, int? PendingMediaIndex = null);
 public record AppOptions(bool Demo = true, string Chat = "", string Platform = "telegram", bool Spoiler = false, bool SuppressEmbeds = true, string ContentLabel = "sfw", string TextLanguage = "ru", string DestinationId = "", string RatingRule = "all", string DestinationName = "", int? TelegramTopicId = null, bool SendTelegramPngOriginals = false, bool TelegramPngInDiscussion = false, string[]? BlueskyLanguages = null, bool DeviantArtAiGenerated = true, bool DeviantArtNoAi = true, [property: JsonPropertyName("FloofgensTags")] string BooruTags = "", string DeviantArtGalleryId = "", bool BooruUseLinkedSources = false,
-    string BrowserFlair = "", string BrowserTags = "", string BrowserMatureTags = "");
+    string BrowserFlair = "", string BrowserTags = "", string BrowserMatureTags = "", DeviantArtAccess? DeviantArtAccess = null);
 public record BlueskyOptions(bool Demo = true, string Handle = "", string Did = "", string Pds = "", string ContentLabel = "sfw", string[]? Languages = null)
 {
     public AppOptions PublishOptions => new(Demo, Did, "bluesky", ContentLabel: ContentLabel, BlueskyLanguages: Languages);
