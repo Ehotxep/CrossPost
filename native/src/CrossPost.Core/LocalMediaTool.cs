@@ -47,9 +47,23 @@ public static class LocalMediaTool
         return output.ToString();
     }
 
+    public static async Task CheckAsync(string executable, string[] arguments, string failure, CancellationToken ct)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromSeconds(20));
+        try { await RunAsync(executable, arguments, deadline.Token); }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        { throw new InvalidOperationException(failure + " Проверка заняла больше 20 секунд."); }
+        catch (InvalidOperationException) { throw new InvalidOperationException(failure); }
+    }
+
     private static string Resolve(string executable)
     {
-        if (Path.IsPathFullyQualified(executable)) return executable;
+        if (Path.IsPathFullyQualified(executable))
+        {
+            if (!File.Exists(executable)) throw new InvalidOperationException($"Файл {Path.GetFileName(executable)} не найден. Проверьте путь в настройках.");
+            return executable;
+        }
         var name = OperatingSystem.IsWindows() ? executable + ".exe" : executable;
         foreach (var entry in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator))
         {
@@ -63,6 +77,8 @@ public static class LocalMediaTool
 
     public static async Task<string> PrepareVideoAsync(string source, string folder, IReadOnlyCollection<string> destinations, CancellationToken ct)
     {
+        await CheckAsync("ffmpeg", ["-version"], "FFmpeg недоступен. Проверьте установку и PATH.", ct);
+        await CheckAsync("ffprobe", ["-version"], "FFprobe недоступен. Проверьте установку и PATH.", ct);
         var durationText = await RunAsync("ffprobe", ["-v", "error", "-protocol_whitelist", "file", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", source], ct);
         if (!double.TryParse(durationText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds) || !double.IsFinite(seconds) || seconds <= 0)
             throw new InvalidOperationException("FFprobe не смог определить длительность видео.");

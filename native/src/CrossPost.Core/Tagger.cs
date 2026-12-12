@@ -14,15 +14,33 @@ public static class Tagger
         print('CROSSPOST_TAGS=' + json.dumps(predict(sys.argv[2], min_prob=float(sys.argv[3]), top=40)))
         """;
 
+    public static async Task CheckAsync(TaggerSettings settings, CancellationToken ct)
+    {
+        if (!File.Exists(Path.Combine(settings.Source, "app", "tagger", "jtp.py")))
+            throw new InvalidOperationException("Проверьте папку исходников JTP.");
+        var model = Path.Combine(settings.Data, "models", "jtp_pilot2");
+        if (!File.Exists(Path.Combine(model, "tags.json")) ||
+            !File.Exists(Path.Combine(model, "JTP_PILOT2-e3-vit_so400m_patch14_siglip_384.safetensors")))
+            throw new InvalidOperationException("Отсутствуют веса или словарь JTP. Проверьте профиль или установите модель.");
+        const string probe = """
+            import importlib.util, sys
+            sys.exit(0 if all(importlib.util.find_spec(name) for name in ('torch','torchvision','timm','safetensors','PIL')) else 1)
+            """;
+        await LocalMediaTool.CheckAsync(settings.Python, settings.Isolated ? ["-I", "-c", probe] : ["-c", probe],
+            "Проверьте Python и зависимости JTP (PyTorch, torchvision, timm, safetensors, Pillow).", ct);
+    }
+
     public static Task<string[]> SuggestAsync(TaggerSettings settings, string path, CancellationToken ct) => SuggestAsync(settings, path, 0.2, ct);
 
     internal static async Task<string[]> SuggestAsync(TaggerSettings settings, string path, double threshold, CancellationToken ct)
     {
+        await CheckAsync(settings, ct);
         var folder = Path.Combine(Path.GetTempPath(), "crosspost-tagger-" + Guid.NewGuid().ToString("N"));
         try
         {
             if (Draft.IsVideo(path))
             {
+                await LocalMediaTool.CheckAsync("ffmpeg", ["-version"], "Для тегов видео нужен FFmpeg в PATH.", ct);
                 Directory.CreateDirectory(folder);
                 var frame = Path.Combine(folder, "frame.png");
                 await LocalMediaTool.RunAsync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-nostdin", "-protocol_whitelist", "file", "-i", path,

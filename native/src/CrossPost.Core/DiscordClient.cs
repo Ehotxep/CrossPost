@@ -149,6 +149,33 @@ public sealed partial class DiscordClient(HttpClient http, DiscordEndpoint endpo
         { return new(false, true, "Изменение Discord не подтверждено. Проверьте сообщение."); }
     }
 
+    internal async Task<string[]> ReadReplacementIdsAsync(Publication post, int index, CancellationToken ct)
+    {
+        if (post.BotId != endpoint.Id || post.Delivery.ChatId != expectedChannel ||
+            post.Delivery.RemoteMessageId is not { } message || !Regex.IsMatch(message, @"\A[1-9][0-9]{0,31}\z") ||
+            post.Delivery.AttachmentIds is not { } ids || ids.Length != post.Draft.Images.Length)
+            throw new InvalidOperationException("Для сверки требуется исходное сообщение и webhook Discord.");
+        try
+        {
+            var reply = await CallAsync(HttpMethod.Get, new Uri(endpoint.Uri + "/messages/" + message), null, false, ct);
+            return ReplacementIds(reply, message, ids, index);
+        }
+        catch (Exception error) when (error is DiscordFailure or JsonException or KeyNotFoundException or InvalidOperationException)
+        { throw new InvalidOperationException("Discord не подтвердил замену и порядок вложений. Сверка остаётся открытой."); }
+    }
+
+    private string[] ReplacementIds(JsonElement reply, string message, string[] ids, int index)
+    {
+        if (reply.TryGetProperty("webhook_id", out _) && ReadId(reply, "webhook_id") != endpoint.Id)
+            throw new JsonException();
+        var actual = reply.GetProperty("attachments").EnumerateArray().Select(item => Id(item, "id")).ToArray();
+        if (Id(reply, "id") != message || Id(reply, "channel_id") != expectedChannel || actual.Length != ids.Length ||
+            actual.Distinct().Count() != ids.Length || actual[index] == ids[index] ||
+            actual.Where((_, position) => position != index).SequenceEqual(ids.Where((_, position) => position != index)) == false)
+            throw new JsonException();
+        return actual;
+    }
+
     public async Task<EditResult> ReplaceMediaAsync(Publication publication, int index, string path, CancellationToken ct)
     {
         if (publication.BotId != endpoint.Id || publication.Delivery.RemoteMessageId is not { } message ||
@@ -169,11 +196,7 @@ public sealed partial class DiscordClient(HttpClient http, DiscordEndpoint endpo
         try
         {
             var reply = await CallAsync(HttpMethod.Patch, new Uri(endpoint.Uri + "/messages/" + message), body, true, ct);
-            var actual = reply.GetProperty("attachments").EnumerateArray().Select(item => Id(item, "id")).ToArray();
-            if (Id(reply, "id") != message || Id(reply, "channel_id") != expectedChannel || actual.Length != ids.Length ||
-                actual.Distinct().Count() != ids.Length || actual[index] == ids[index] ||
-                actual.Where((_, position) => position != index).SequenceEqual(ids.Where((_, position) => position != index)) == false)
-                throw new JsonException();
+            var actual = ReplacementIds(reply, message, ids, index);
             return new(true, AttachmentIds: actual);
         }
         catch (DiscordFailure error) { return new(false, error.Unknown, error.Message); }

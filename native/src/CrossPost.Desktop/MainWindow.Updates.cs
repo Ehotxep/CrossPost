@@ -20,6 +20,8 @@ public partial class MainWindow
         _updateOptions = await _store.ReadDocumentAsync<UpdateOptions>("update-options") ?? new();
         UpdateVersionLabel.Text = "Установлена версия " + NativeAppVersion;
         UpdateChannel.SelectedIndex = _updateOptions.Preview ? 0 : 1; AutoCheckUpdates.IsChecked = _updateOptions.CheckAtStartup;
+        if (!App.UpdateLaunch && !App.SmokeTest)
+            _ = Task.Run(() => UpdateCleanup.RunAsync(AppContext.BaseDirectory, App.DataFolder, DateTime.UtcNow));
         if (App.UpdateLaunch) await CompleteUpdateLaunchAsync();
         else if (!App.SmokeTest && _updateOptions.CheckAtStartup) _ = CheckUpdatesBackgroundAsync();
     }
@@ -93,6 +95,20 @@ public partial class MainWindow
         if (!File.Exists(exe)) throw new InvalidOperationException("Обновлятор отсутствует. Распакуйте полный архив новой нативной сборки.");
         MainContent.IsEnabled = false;
         var resume = WorkerProcess.IsRunning;
+        if (resume) await WorkerProcess.RequireCompatibleIfRunningAsync("Перед обновлением остановите прежнюю очередь вручную.");
+        try
+        {
+            await HandOffUpdateAsync(package, sum, version, exe, resume, ct);
+        }
+        catch
+        {
+            if (resume) await WorkerProcess.ResumeAfterFailedUpdateAsync();
+            throw;
+        }
+    }
+
+    private async Task HandOffUpdateAsync(string package, string sum, string version, string exe, bool resume, CancellationToken ct)
+    {
         UpdateStatus.Text = "Ожидаю завершения текущей отправки и остановки очереди…";
         if (resume)
         {

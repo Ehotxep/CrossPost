@@ -1067,6 +1067,29 @@ await Run("interruption after claim without a publication is never silently retr
     }
     finally { Directory.Delete(folder, true); }
 });
+await Run("A slow destination does not expire siblings in the same active batch", async () =>
+{
+    var folder = TemporaryFolder();
+    try
+    {
+        var store = new Store(folder);
+        await store.InitializeAsync();
+        var now = DateTimeOffset.UtcNow;
+        var planner = new QueuePlanner(store);
+        await planner.AddBatchAsync(new("Batch"), [new(new(Chat: "a"), "demo"), new(new(Chat: "b"), "demo")], now);
+        var runner = new QueueRunner(store);
+        Task<IPublisher> Client(ScheduledPost job) => Task.FromResult<IPublisher>(new DemoTelegram());
+        await runner.RunNextAsync(now, Client, default);
+        await runner.RunNextAsync(now.AddMinutes(16), Client, default);
+        Check((await store.QueueAsync()).All(job => job.State == QueueState.Completed), "Sibling expired");
+        var later = now.AddHours(1);
+        await planner.AddBatchAsync(new("Restart"), [new(new(Chat: "a"), "demo"), new(new(Chat: "b"), "demo")], later);
+        await runner.RunNextAsync(later, Client, default);
+        await new QueueRunner(store).RunNextAsync(later.AddMinutes(16), Client, default);
+        Check((await store.QueueAsync()).Count(job => job.State == QueueState.Paused) == 1, "Restart bypassed overdue protection");
+    }
+    finally { Directory.Delete(folder, true); }
+});
 await Run("long overdue jobs pause before any client/network creation", async () =>
 {
     var folder = TemporaryFolder();
@@ -1075,7 +1098,12 @@ await Run("long overdue jobs pause before any client/network creation", async ()
         var store = new Store(folder); await store.InitializeAsync(); var now = DateTimeOffset.UtcNow;
         await new QueuePlanner(store).AddAsync(new("Missed"), new(), "demo", now.AddHours(-1));
         await new QueueRunner(store).RunNextAsync(now, _ => throw new Exception("Client must not be created"), CancellationToken.None);
-        Check((await store.QueueAsync()).Single().State == QueueState.Paused && (await store.HistoryAsync()).Count == 0, "Overdue job did not pause");
+        var paused = (await store.QueueAsync()).Single();
+        Check(paused.State == QueueState.Paused && (await store.HistoryAsync()).Count == 0, "Overdue job did not pause");
+        var row = (await store.PublicationJournalAsync(true)).Items.Single();
+        Check(row.Id == paused.Id && row.Delivery.Kind == "queue-Paused" && row.Delivery.Error == paused.Error, "Missing pause reason");
+        await store.RequestQueueSendNowAsync(paused.Id, now);
+        Check((await store.PublicationJournalAsync(true)).Items.Length == 0, "Stale queue problem remained after resume");
     }
     finally { Directory.Delete(folder, true); }
 });

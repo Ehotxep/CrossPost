@@ -21,6 +21,42 @@ internal static class UpdateChecks
     }
     public static async Task RunAsync(Func<string, Func<Task>, Task> run)
     {
+        await run("cleanup keeps recent updates, unknown files and the last two backups", async () =>
+        {
+            var root = Directory.CreateTempSubdirectory();
+            try
+            {
+                var install = Path.Combine(root.FullName, "install");
+                var data = Path.Combine(root.FullName, "data");
+                var now = DateTime.UtcNow;
+                var package = await Package(root.FullName);
+                var download = Directory.CreateDirectory(Path.Combine(data, "updates", "downloads", Guid.NewGuid().ToString("N")));
+                var zip = Path.Combine(download.FullName, "package.zip");
+                File.Copy(package.Path, zip);
+                File.SetLastWriteTimeUtc(zip, now.AddDays(-10));
+                download.LastWriteTimeUtc = now.AddDays(-10);
+                var backups = new List<string>();
+                for (var i = 0; i < 4; i++)
+                {
+                    var token = Guid.NewGuid().ToString("N");
+                    var folder = Directory.CreateDirectory(Path.Combine(data, "updates", "transactions", token)).FullName;
+                    var backup = Path.Combine(root.FullName, ".crosspost-previous-" + token);
+                    backups.Add(backup);
+                    await UpdatePackage.VerifyAsync(package.Path, package.Sum, "0.0.8-dev", backup);
+                    var request = new UpdateRequest(install, data, zip, package.Sum, "0.0.8-dev", 1, 0, false, token);
+                    await File.WriteAllTextAsync(Path.Combine(folder, "request.json"), JsonSerializer.Serialize(request));
+                    await UpdateTransaction.WriteResultAsync(folder, new("committed", "", backup));
+                    var commit = Path.Combine(folder, "commit");
+                    await File.WriteAllTextAsync(commit, token);
+                    File.SetLastWriteTimeUtc(commit, now.AddDays(-40 - i));
+                }
+                await File.WriteAllTextAsync(Path.Combine(backups[3], "extra.txt"), "user");
+                await UpdateCleanup.RunAsync(install, data, now);
+                Check(!File.Exists(zip) && Directory.Exists(backups[0]) && Directory.Exists(backups[1]) &&
+                    !Directory.Exists(backups[2]) && File.Exists(Path.Combine(backups[3], "extra.txt")), "Incorrect retention");
+            }
+            finally { root.Delete(true); }
+        });
         await run("native version ordering separates stable and prerelease channels", () =>
         {
             Check(NativeVersion.Parse("0.0.8").CompareTo(NativeVersion.Parse("0.0.8-dev")) > 0

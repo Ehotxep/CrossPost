@@ -25,7 +25,7 @@ public partial class MainWindow
         StatusLabel.Text = result.Device == "GPU" ? "Теггер JTP установлен и проверен на видеокарте." : "Теггер JTP установлен и проверен на процессоре.";
     });
 
-    private async void ConfigureTagger(object sender, RoutedEventArgs e) => await RunOperation(async _ =>
+    private async void ConfigureTagger(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
         var source = new OpenFolderDialog { Title = "Выберите папку программы CrossPost на Python" };
         if (source.ShowDialog(this) != true) return;
@@ -35,10 +35,9 @@ public partial class MainWindow
         if (python.ShowDialog(this) != true) return;
         var data = new OpenFolderDialog { Title = "Выберите папку данных Python-версии с models/jtp_pilot2" };
         if (data.ShowDialog(this) != true) return;
-        var model = Path.Combine(data.FolderName, "models", "jtp_pilot2");
-        if (!File.Exists(Path.Combine(model, "tags.json")) || !File.Exists(Path.Combine(model, "JTP_PILOT2-e3-vit_so400m_patch14_siglip_384.safetensors")))
-            throw new InvalidOperationException("Модель JTP ещё не установлена в выбранном профиле.");
-        await _store.SaveDocumentAsync(TaggerSettingsKey, new TaggerSettings(python.FileName, source.FolderName, data.FolderName));
+        var settings = new TaggerSettings(python.FileName, source.FolderName, data.FolderName);
+        await Tagger.CheckAsync(settings, ct);
+        await _store.SaveDocumentAsync(TaggerSettingsKey, settings);
         StatusLabel.Text = "Теггер JTP подключён.";
     });
 

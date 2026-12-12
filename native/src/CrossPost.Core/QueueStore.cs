@@ -53,14 +53,27 @@ public sealed partial class Store
         using var connection = await OpenAsync(); using var transaction = connection.BeginTransaction(deferred: false);
         using var select = connection.CreateCommand(); select.Transaction = transaction;
         select.CommandText = """
-            SELECT json FROM queue WHERE state=$pending AND due<=$now
+            SELECT q.json FROM queue q WHERE q.state=$pending AND q.due<=$now
+            AND NOT EXISTS (
+                SELECT 1 FROM queue busy WHERE busy.state=$running AND
+                    replace(json_extract(busy.json,'$.Options.Platform'),'vk-browser','vk') =
+                    replace(json_extract(q.json,'$.Options.Platform'),'vk-browser','vk')
+            )
+            AND (coalesce(json_extract(q.json,'$.Options.BooruUseLinkedSources'),0)=0 OR NOT EXISTS (
+                SELECT 1 FROM queue peer
+                WHERE peer.state IN ($running,$pending) AND peer.due<=$now
+                AND json_extract(peer.json,'$.WorkId')=json_extract(q.json,'$.WorkId')
+                AND (peer.state=$running OR coalesce(json_extract(peer.json,'$.Options.BooruUseLinkedSources'),0)=0)
+            ))
             ORDER BY COALESCE(json_extract(json, '$.SendNow'), 0) DESC,due,
                      COALESCE(json_extract(json, '$.Options.BooruUseLinkedSources'),0),id LIMIT 1
             """;
         select.Parameters.AddWithValue("$pending", (int)QueueState.Pending);
+        select.Parameters.AddWithValue("$running", (int)QueueState.Running);
         select.Parameters.AddWithValue("$now", now.ToUnixTimeMilliseconds());
         if (await select.ExecuteScalarAsync() is not string json) { transaction.Commit(); return null; }
-        var job = JsonSerializer.Deserialize<ScheduledPost>(json)! with { State = QueueState.Running, Error = "", SendNow = false, EditToken = null };
+        var job = JsonSerializer.Deserialize<ScheduledPost>(json)! with { State = QueueState.Running, Error = "", SendNow = false,
+            EditToken = null, StartedAt = now, FinishedAt = null, RequestStartedAt = null, NetworkResult = null };
         using var update = connection.CreateCommand(); update.Transaction = transaction;
         update.CommandText = "UPDATE queue SET state=$state,due=$due,json=$json WHERE id=$id AND state=$pending";
         QueueParameters(update, job); update.Parameters.AddWithValue("$pending", (int)QueueState.Pending);
@@ -70,8 +83,12 @@ public sealed partial class Store
     public async Task FinishQueueAsync(ScheduledPost job)
     {
         using var connection = await OpenAsync(); using var command = connection.CreateCommand();
-        command.CommandText = "UPDATE queue SET state=$state,due=$due,json=$json WHERE id=$id AND state=$running";
-        QueueParameters(command, job); command.Parameters.AddWithValue("$running", (int)QueueState.Running);
+        command.CommandText = """
+            UPDATE queue SET state=$state,due=$due,
+                json=json_set($json,'$.NetworkResult',json_extract(json,'$.NetworkResult'))
+            WHERE id=$id AND state=$running
+            """;
+        QueueParameters(command, job with { FinishedAt = DateTimeOffset.UtcNow, RequestStartedAt = null }); command.Parameters.AddWithValue("$running", (int)QueueState.Running);
         if (await command.ExecuteNonQueryAsync() != 1) throw new InvalidOperationException("Задание больше не выполняется.");
     }
     public Task<bool> ChangeQueueAsync(Guid id, QueueState state, DateTimeOffset? due = null) =>
@@ -88,11 +105,12 @@ public sealed partial class Store
         var job = await ReadQueueRowAsync(connection, transaction, id);
         if (job is null || job.State is not (QueueState.Pending or QueueState.Paused) || (sendNow && job.SendNow))
         { transaction.Commit(); return false; }
-        job = job with { State = state, Due = due ?? job.Due, Error = "", SendNow = sendNow, EditToken = null };
+        job = job with { State = state, Due = due ?? job.Due, Error = "", SendNow = sendNow, EditToken = null,
+            StartedAt = null, FinishedAt = null, NetworkResult = null, RequestStartedAt = null };
         await UpdateQueueRowAsync(connection, transaction, job);
         transaction.Commit(); return true;
     }
-    private static async Task<ScheduledPost?> ReadQueueRowAsync(SqliteConnection connection, SqliteTransaction transaction, Guid id)
+    private static async Task<ScheduledPost?> ReadQueueRowAsync(SqliteConnection connection, SqliteTransaction? transaction, Guid id)
     {
         using var command = connection.CreateCommand(); command.Transaction = transaction;
         command.CommandText = "SELECT json FROM queue WHERE id=$id";
@@ -124,14 +142,23 @@ public sealed partial class Store
     {
         foreach (var job in (await QueueAsync()).Where(job => job.State == QueueState.Running))
         {
-            var publication = await PublicationAsync(job.Id);
+            using var connection = await OpenAsync();
+            using var transaction = connection.BeginTransaction(deferred: false);
+            var current = await ReadQueueRowAsync(connection, transaction, job.Id);
+            if (current?.State != QueueState.Running) continue;
+            var publication = await ReadPublicationAsync(connection, transaction, job.Id);
             if (publication?.Delivery.State == DeliveryState.Sending)
             {
-                publication = publication with { Delivery = publication.Delivery.Interrupted("Фоновый процесс прервался во время отправки. Проверьте канал.") };
-                await SavePublicationAsync(publication);
+                publication = publication with { Delivery = publication.Delivery.Interrupted("Фоновый процесс прервался во время отправки. Проверьте площадку.") };
+                await WritePublicationAsync(connection, transaction, publication);
             }
-            await FinishQueueAsync(job with { State = publication is null ? QueueState.Unknown : QueueRunner.StateFor(publication.Delivery.State),
-                Error = publication?.Delivery.Error ?? "Процесс прервался после начала задания. Проверьте канал перед повтором." });
+            await UpdateQueueRowAsync(connection, transaction, current with
+            {
+                State = publication is null ? QueueState.Unknown : QueueRunner.StateFor(publication.Delivery.State),
+                Error = publication?.Delivery.Error ?? "Процесс прервался после начала задания. Проверьте площадку перед повтором.",
+                RequestStartedAt = null, FinishedAt = DateTimeOffset.UtcNow
+            });
+            transaction.Commit();
         }
     }
 }

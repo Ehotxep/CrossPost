@@ -159,7 +159,7 @@ public record Delivery(DeliveryState State, string ChatId, long? EditMessageId =
 }
 public record Publication(Guid Id, DateTimeOffset Created, Draft Draft, bool Demo,
     string BotId, Delivery Delivery, string EditText, int Revision = 1, string EditState = "", Guid? QueueId = null, string Platform = "telegram", AppOptions? Options = null, Guid? WorkId = null,
-    string MediaEditState = "", string? PendingMediaPath = null);
+    string MediaEditState = "", string? PendingMediaPath = null, int? PendingMediaIndex = null);
 public record AppOptions(bool Demo = true, string Chat = "", string Platform = "telegram", bool Spoiler = false, bool SuppressEmbeds = true, string ContentLabel = "sfw", string TextLanguage = "ru", string DestinationId = "", string RatingRule = "all", string DestinationName = "", int? TelegramTopicId = null, bool SendTelegramPngOriginals = false, bool TelegramPngInDiscussion = false, string[]? BlueskyLanguages = null, bool DeviantArtAiGenerated = true, bool DeviantArtNoAi = true, [property: JsonPropertyName("FloofgensTags")] string BooruTags = "", string DeviantArtGalleryId = "", bool BooruUseLinkedSources = false,
     string BrowserFlair = "", string BrowserTags = "", string BrowserMatureTags = "");
 public record BlueskyOptions(bool Demo = true, string Handle = "", string Did = "", string Pds = "", string ContentLabel = "sfw", string[]? Languages = null)

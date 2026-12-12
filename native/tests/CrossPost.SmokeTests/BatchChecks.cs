@@ -4,6 +4,60 @@ internal static class BatchChecks
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
     public static async Task RunAsync(Func<string, Func<Task>, Task> run)
     {
+        await run("parallel claims serialize one platform and wait for linked sources", async () =>
+        {
+            var folder = Directory.CreateTempSubdirectory();
+            try
+            {
+                var store = new Store(folder.FullName);
+                await store.InitializeAsync();
+                var now = DateTimeOffset.UtcNow;
+                var work = Guid.NewGuid();
+                ScheduledPost Job(string platform, bool linked = false) => new(Guid.NewGuid(), now, now, new("Work"),
+                    new(Platform: platform, BooruUseLinkedSources: linked), "demo", WorkId: work);
+                await store.InsertQueueBatchAsync([Job("vk"), Job("vk-browser"), Job("discord"), Job("floofgens", true)]);
+                var claims = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => store.ClaimDueAsync(now))));
+                var active = claims.OfType<ScheduledPost>().ToArray();
+                Check(active.Length == 2 && active.Any(job => job.Options.Platform == "discord") &&
+                    active.Any(job => job.Options.Platform is "vk" or "vk-browser"), "Platform collision or premature linked upload");
+                foreach (var job in active) await store.FinishQueueAsync(job with { State = QueueState.Completed });
+                var vk = await store.ClaimDueAsync(now);
+                Check(vk?.Options.Platform is "vk" or "vk-browser" && await store.ClaimDueAsync(now) is null,
+                    "Dependent upload started before its source finished");
+                await store.FinishQueueAsync(vk! with { State = QueueState.Refused });
+                Check((await store.ClaimDueAsync(now))?.Options.Platform == "floofgens", "A failed source blocked the dependent upload");
+            }
+            finally { folder.Delete(true); }
+        });
+        await run("queue diagnostics time a request and export only anonymous results", async () =>
+        {
+            var folder = Directory.CreateTempSubdirectory();
+            try
+            {
+                var store = new Store(folder.FullName);
+                await store.InitializeAsync();
+                var now = DateTimeOffset.UtcNow;
+                await new QueuePlanner(store).AddAsync(new("privateTitle"), new(Chat: "privateChannel"), "privateCredential", now);
+                var job = (await store.ClaimDueAsync(now))!;
+                var handler = new ScriptedHandler(async (_, _) =>
+                {
+                    var current = (await store.QueueAsync()).Single();
+                    Check(current.RequestStartedAt.HasValue &&
+                        (await store.QueueProgressAsync(current, current.RequestStartedAt.Value.AddSeconds(12))).Contains("00:00:12"),
+                        "In-flight request duration missing");
+                    return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.TooManyRequests);
+                });
+                using var http = new HttpClient(new QueueRequestHandler(store, job.Id, handler));
+                using var reply = await http.GetAsync("https://example.invalid/privateToken");
+                await store.FinishQueueAsync(job with { State = QueueState.Refused, Error = "privateError" });
+                var export = await store.ExportDiagnosticsAsync("test");
+                Check(export.Contains("HTTP 429") && export.Contains("Refused") &&
+                    !export.Contains("private") && !export.Contains(job.Id.ToString()), "Export leaked private fields or lost the response");
+                var finished = (await store.QueueAsync()).Single();
+                Check(finished.RequestStartedAt is null && finished.FinishedAt.HasValue, "Request ended with a stale clock");
+            }
+            finally { folder.Delete(true); }
+        });
         await run("batch queues immutable destinations and projects deliveries into one work", async () =>
         {
             var folder = Path.Combine(Path.GetTempPath(), "crosspost-batch-" + Guid.NewGuid());

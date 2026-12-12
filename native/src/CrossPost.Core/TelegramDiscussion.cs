@@ -25,12 +25,11 @@ public sealed partial class TelegramClient
         if (linked == 0)
             throw new InvalidOperationException("Пост опубликован. У канала нет связанной группы обсуждений. PNG не отправлены.");
 
-        long offset = 0;
+        // An offset would acknowledge unrelated updates for every consumer of this bot.
         while (true)
         {
             deadline.Token.ThrowIfCancellationRequested();
-            using var query = offset == 0 ? Form(("timeout", "5"), ("allowed_updates", "[\"message\"]")) :
-                Form(("timeout", "5"), ("allowed_updates", "[\"message\"]"), ("offset", offset.ToString(CultureInfo.InvariantCulture)));
+            using var query = Form(("timeout", "5"), ("limit", "100"));
             var updates = await CallAsync("getUpdates", query, deadline.Token);
             if (updates.ValueKind != JsonValueKind.Array) throw new JsonException();
             foreach (var update in updates.EnumerateArray())
@@ -44,9 +43,10 @@ public sealed partial class TelegramClient
                     Number(Object(message, "chat"), "id") == linked && Number(sourceChat, "id") == channel &&
                     sourceId == post.MediaMessageId && Number(message, "message_id") is > 0 and var copy)
                     return (linked.ToString(CultureInfo.InvariantCulture), copy);
-                var updateId = Number(update, "update_id");
-                if (updateId is > 0 and < long.MaxValue) offset = Math.Max(offset, updateId + 1);
             }
+            if (updates.GetArrayLength() >= 100)
+                throw new InvalidOperationException("Пост опубликован. Очередь обновлений бота заполнена. После обработки событий дослать PNG можно из истории.");
+            if (updates.GetArrayLength() > 0) await Task.Delay(1000, deadline.Token);
         }
     }
 }

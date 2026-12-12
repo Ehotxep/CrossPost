@@ -33,7 +33,7 @@ internal static class TelegramTopicChecks
                     async (request, ct) =>
                     {
                         Check(request.RequestUri!.AbsolutePath.EndsWith("/getUpdates", StringComparison.Ordinal) &&
-                            (await request.Content!.ReadAsStringAsync(ct)).Contains("offset=2"), "Discussion poll did not advance");
+                            (await request.Content!.ReadAsStringAsync(ct)) == "timeout=5&limit=100", "Discussion lookup must preserve unrelated updates and subscriptions");
                         return Telegram("""
                             [{"update_id":2,"message":{"message_id":81,"chat":{"id":-100888},"is_automatic_forward":true,
                                "forward_origin":{"chat":{"id":-100777},"message_id":61}}}]
@@ -67,6 +67,30 @@ internal static class TelegramTopicChecks
                     result.Delivery.TelegramOriginals?.MessageIds.SequenceEqual([82L]) == true, "Retry did not reuse the discussion root");
             }
             finally { folder.Delete(true); }
+        });
+        await run("A full Telegram update page preserves unrelated events and the original post", async () =>
+        {
+            var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid() + ".png");
+            try
+            {
+                await File.WriteAllTextAsync(path, "image");
+                var updates = System.Text.Json.JsonSerializer.Serialize(Enumerable.Range(1, 100).Select(id => new { update_id = id }));
+                var handler = new ScriptedHandler(
+                    (_, _) => Task.FromResult(Telegram("""{"message_id":61,"chat":{"id":-100777}}""")),
+                    (_, _) => Task.FromResult(Telegram("""{"linked_chat_id":-100888}""")),
+                    async (request, ct) =>
+                    {
+                        Check(await request.Content!.ReadAsStringAsync(ct) == "timeout=5&limit=100", "Unexpected Telegram update cursor or filter");
+                        return Telegram(updates);
+                    });
+                using var http = new HttpClient(handler);
+                var post = await new TelegramClient(http, Token, sendPngOriginals: true, pngInDiscussion: true)
+                    .SendAsync("-100777", new("Post", ImagePath: path), CancellationToken.None);
+                Check(handler.Calls == 3 && post is { State: DeliveryState.Partial, MediaMessageId: 61,
+                    TelegramOriginals.State: TelegramOriginalsState.Refused } && post.Error.Contains("заполнена"),
+                    "Full page discarded events or lost the confirmed post");
+            }
+            finally { File.Delete(path); }
         });
         await run("Telegram PNG with no linked discussion preserves the post and never sends documents elsewhere", async () =>
         {

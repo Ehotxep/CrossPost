@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 23;
+    private const int ProtocolVersion = 25;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -66,6 +66,19 @@ internal static class WorkerProcess
             throw new InvalidOperationException(incompatibleMessage);
     }
 
+    public static async Task ResumeAfterFailedUpdateAsync()
+    {
+        // The worker may already have committed to exiting when the UI cancels.
+        for (var attempt = 0; attempt < 50 && IsRunning; attempt++)
+        {
+            if (await CommandAsync("resume", 500)) return;
+            await Task.Delay(100);
+        }
+        if (IsRunning || CrossPost.Update.UpdateGate.IsHeld(App.DataFolder))
+            throw new InvalidOperationException("Проверьте состояние фоновой очереди после прерванного обновления.");
+        await EnsureStartedAsync();
+    }
+
     public static async Task<bool> CommandAsync(string command, int timeoutMilliseconds = 2000) =>
         await RequestAsync(command, timeoutMilliseconds) == "ok";
     private static async Task<string?> RequestAsync(string command, int timeoutMilliseconds)
@@ -109,20 +122,20 @@ internal static class WorkerProcess
         if (owner is null) return 0;
         using (owner)
         using (var stopping = new CancellationTokenSource())
-        using (var booruHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = Timeout.InfiniteTimeSpan })
-        using (var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(90) })
         {
             var gate = new object();
             var draining = false;
-            Guid? activeId = null; CancellationTokenSource? active = null;
+            var exiting = false;
+            var active = new Dictionary<Guid, CancellationTokenSource>();
             var server = ServeAsync(stopping.Token, command =>
             {
                 if (command == "stop") { stopping.Cancel(); return true; }
                 lock (gate)
                 {
+                    if (command == "resume" && !exiting) { draining = false; return true; }
                     if (command == "drain") { draining = true; return true; }
-                    if (command.StartsWith("cancel|", StringComparison.Ordinal) && Guid.TryParse(command[7..], out var id) && id == activeId)
-                    { active?.Cancel(); return true; }
+                    if (command.StartsWith("cancel|", StringComparison.Ordinal) && Guid.TryParse(command[7..], out var id) && active.TryGetValue(id, out var operation))
+                    { operation.Cancel(); return true; }
                 }
                 return command == "ping" || command == ProtocolCommand;
             });
@@ -132,121 +145,164 @@ internal static class WorkerProcess
                 await store.RecoverQueueAsync();
                 await store.SaveDocumentAsync("worker-info", new WorkerInfo(Environment.ProcessId, DateTimeOffset.UtcNow, ProtocolVersion));
                 var runner = new QueueRunner(store);
-                while (!stopping.IsCancellationRequested && !Volatile.Read(ref draining))
+                async Task<IPublisher> CreatePublisherAsync(ScheduledPost job, HttpClient http, CancellationToken ct)
                 {
-                    using var operation = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
-                    lock (gate) { active = operation; }
+                    if (job.Options.DestinationId.Length > 0)
+                    {
+                        var profiles = await store.ReadDocumentAsync<DestinationProfile[]>("destinations") ?? [];
+                        DestinationRouting.RequireForJob(job, profiles);
+                        if (BrowserDestination.Supports(job.Options.Platform))
+                        {
+                            if (job.Options.Demo) return new BrowserPublisher(job.Options);
+                            var browser = await store.ReadDocumentAsync<BrowserRuntime>(BrowserRuntime.SettingsKey);
+                            if (browser is not { Available: true } || !Guid.TryParseExact(job.BotId, "N", out _) ||
+                                !Directory.Exists(BrowserPublisher.Profile(App.DataFolder, job.BotId)))
+                                throw new QueuePausedException("Подключите Python и войдите в браузер для этого назначения.");
+                            return new BrowserPublisher(job.Options, browser, App.DataFolder, job.BotId);
+                        }
+                        if (BooruClient.Supports(job.Options.Platform))
+                        {
+                            if (job.Options.Demo) return new DemoBooru(job.Options.Platform);
+                            var key = SecretVault.LoadDestination(job.Options.DestinationId);
+                            if (string.IsNullOrWhiteSpace(key) || job.BotId != job.Options.Chat)
+                                throw new QueuePausedException($"Проверьте сохранённое подключение {PublishLimits.Name(job.Options.Platform)}.");
+                            var sources = job.Options.BooruUseLinkedSources && job.WorkId is { } workId
+                                ? await store.ReadBooruSourcesAsync(workId, job.Options.Platform) : [];
+                            return new BooruClient(http, job.Options.Platform, job.Options.Chat, key, job.Options.BooruTags, sources);
+                        }
+                        if (job.Options.Platform == "deviantart")
+                        {
+                            if (job.Options.Demo) return new DemoDeviantArt();
+                            try
+                            {
+                                using var credentialLock = SecretVault.LockDestination(job.Options.DestinationId);
+                                var session = ReadDeviantArtSession(job.Options.DestinationId);
+                                if (session is null || session.UserId != job.BotId || session.UserId != job.Options.Chat)
+                                    throw new InvalidOperationException("Подключение DeviantArt изменилось. Проверьте назначение.");
+                                var client = new DeviantArtClient(http, session, job.Options.DeviantArtAiGenerated, job.Options.DeviantArtNoAi, job.Options.DeviantArtGalleryId);
+                                var renewed = await client.RefreshAsync(ct);
+                                if (renewed == session) return client;
+                                SecretVault.Save(JsonSerializer.Serialize(renewed), "destination:" + job.Options.DestinationId);
+                                return new DeviantArtClient(http, renewed, job.Options.DeviantArtAiGenerated, job.Options.DeviantArtNoAi, job.Options.DeviantArtGalleryId);
+                            }
+                            catch (InvalidOperationException error) { throw new QueuePausedException(error.Message); }
+                        }
+                        if (job.Options.Platform == "vk")
+                        {
+                            if (job.Options.Demo) return new DemoVk();
+                            try
+                            {
+                                using var credentialLock = SecretVault.LockDestination(job.Options.DestinationId);
+                                var vkToken = SecretVault.LoadDestination(job.Options.DestinationId);
+                                if (string.IsNullOrWhiteSpace(vkToken))
+                                    throw new InvalidOperationException("Укажите токен ВКонтакте для этого назначения.");
+                                var session = ParseVkIdSession(vkToken);
+                                if (session is null) return new VkClient(http, vkToken, job.Options.Chat, job.BotId);
+                                if (session.UserId != job.BotId)
+                                    throw new InvalidOperationException("Подключение VK ID принадлежит другому аккаунту.");
+                                var renewed = await session.RefreshAsync(http, ct);
+                                if (renewed != session)
+                                    SecretVault.Save(JsonSerializer.Serialize(renewed), "destination:" + job.Options.DestinationId);
+                                return new VkClient(http, renewed.AccessToken, job.Options.Chat, job.BotId);
+                            }
+                            catch (InvalidOperationException error) { throw new QueuePausedException(error.Message); }
+                        }
+                        if (job.Options.Platform == "discord")
+                        {
+                            if (job.Options.Demo) return (IPublisher)new DemoDiscord();
+                            var endpoint = DiscordEndpoint.Parse(SecretVault.LoadDestination(job.Options.DestinationId));
+                            if (endpoint.Id != job.BotId) throw new QueuePausedException("Webhook назначения изменился.");
+                            return new DiscordClient(http, endpoint, job.Options.Chat, job.Options.Spoiler, job.Options.SuppressEmbeds);
+                        }
+                        if (job.Options.Platform != "telegram") throw new QueuePausedException("Неизвестный тип назначения.");
+                        if (job.Options.Demo) return new DemoTelegram(job.Options.SendTelegramPngOriginals);
+                        var secret = SecretVault.Load();
+                        if (TelegramClient.BotId(secret) != job.BotId) throw new QueuePausedException("Изменился бот Telegram. Проверьте назначение.");
+                        return new TelegramClient(http, secret, job.Options.TelegramTopicId, job.Options.SendTelegramPngOriginals, job.Options.Spoiler, job.Options.TelegramPngInDiscussion);
+                    }
+                    if (job.Options.Platform == "bluesky")
+                    {
+                        if (job.Options.Demo) return (IPublisher)new DemoBluesky();
+                        var bluesky = await store.ReadDocumentAsync<BlueskyOptions>("bluesky-options") ?? new();
+                        if (bluesky.Demo) throw new QueuePausedException("Включён деморежим Bluesky. Задание приостановлено.");
+                        if (bluesky.Did != job.BotId || bluesky.Did != job.Options.Chat) throw new QueuePausedException("Выбран другой аккаунт Bluesky. Проверьте задание вручную.");
+                        return new BlueskyClient(http, bluesky.Handle, SecretVault.Load("bluesky"), job.Options.Chat, job.Options.ContentLabel, job.Options.BlueskyLanguages, BlueskyMedia.ImageSize);
+                    }
+                    if (job.Options.Platform == "discord")
+                    {
+                        var discord = await store.ReadDocumentAsync<DiscordOptions>("discord-options") ?? new();
+                        if (!DestinationRouting.Accepts(discord.RatingRule, job.Draft.ContentLabel)) throw new QueuePausedException("Рейтинг не подходит Discord.");
+                        if (job.Options.Demo) return (IPublisher)new DemoDiscord();
+                        if (discord.Demo) throw new QueuePausedException("Включён деморежим Discord. Задание приостановлено.");
+                        var endpoint = DiscordEndpoint.Parse(SecretVault.Load("discord"));
+                        if (endpoint.Id != job.BotId) throw new QueuePausedException("Выбран другой webhook Discord. Проверьте задание вручную.");
+                        return new DiscordClient(http, endpoint, job.Options.Chat, job.Options.Spoiler, job.Options.SuppressEmbeds);
+                    }
+                    if (job.Options.Platform != "telegram") throw new QueuePausedException("Площадка задания не поддерживается этой версией.");
+                    var options = await store.ReadDocumentAsync<AppOptions>("options") ?? new();
+                    if (!DestinationRouting.Accepts(options.RatingRule, job.Draft.ContentLabel)) throw new QueuePausedException("Рейтинг не подходит каналу Telegram.");
+                    if (job.Options.Demo) return new DemoTelegram(job.Options.SendTelegramPngOriginals);
+                    if (options.Demo) throw new QueuePausedException("Включён деморежим. Реальное задание приостановлено.");
+                    var token = SecretVault.Load();
+                    if (TelegramClient.BotId(token) != job.BotId)
+                        throw new QueuePausedException("Выбран другой бот. Верните нужного бота и включите задание вручную.");
+                    return (IPublisher)new TelegramClient(http, token, job.Options.TelegramTopicId, job.Options.SendTelegramPngOriginals, job.Options.Spoiler, job.Options.TelegramPngInDiscussion);
+                }
+
+                async Task DeliverAsync(ScheduledPost job, CancellationTokenSource operation)
+                {
                     try
                     {
-                        var ran = await runner.RunNextAsync(DateTimeOffset.UtcNow, async job =>
+                        using var http = new HttpClient(new QueueRequestHandler(store, job.Id,
+                            new HttpClientHandler { AllowAutoRedirect = false }))
                         {
-                            if (job.Options.DestinationId.Length > 0)
-                            {
-                                var profiles = await store.ReadDocumentAsync<DestinationProfile[]>("destinations") ?? [];
-                                DestinationRouting.RequireForJob(job, profiles);
-                                if (BrowserDestination.Supports(job.Options.Platform))
-                                {
-                                    if (job.Options.Demo) return new BrowserPublisher(job.Options);
-                                    var browser = await store.ReadDocumentAsync<BrowserRuntime>(BrowserRuntime.SettingsKey);
-                                    if (browser is not { Available: true } || !Guid.TryParseExact(job.BotId, "N", out _) ||
-                                        !Directory.Exists(BrowserPublisher.Profile(App.DataFolder, job.BotId)))
-                                        throw new QueuePausedException("Подключите Python и войдите в браузер для этого назначения.");
-                                    return new BrowserPublisher(job.Options, browser, App.DataFolder, job.BotId);
-                                }
-                                if (BooruClient.Supports(job.Options.Platform))
-                                {
-                                    if (job.Options.Demo) return new DemoBooru(job.Options.Platform);
-                                    var key = SecretVault.LoadDestination(job.Options.DestinationId);
-                                    if (string.IsNullOrWhiteSpace(key) || job.BotId != job.Options.Chat)
-                                        throw new QueuePausedException($"Проверьте сохранённое подключение {PublishLimits.Name(job.Options.Platform)}.");
-                                    var sources = job.Options.BooruUseLinkedSources && job.WorkId is { } workId
-                                        ? await store.ReadBooruSourcesAsync(workId, job.Options.Platform) : [];
-                                    return new BooruClient(booruHttp, job.Options.Platform, job.Options.Chat, key, job.Options.BooruTags, sources);
-                                }
-                                if (job.Options.Platform == "deviantart")
-                                {
-                                    if (job.Options.Demo) return new DemoDeviantArt();
-                                    try
-                                    {
-                                        using var credentialLock = SecretVault.LockDestination(job.Options.DestinationId);
-                                        var session = ReadDeviantArtSession(job.Options.DestinationId);
-                                        if (session is null || session.UserId != job.BotId || session.UserId != job.Options.Chat)
-                                            throw new InvalidOperationException("Подключение DeviantArt изменилось. Проверьте назначение.");
-                                        var client = new DeviantArtClient(http, session, job.Options.DeviantArtAiGenerated, job.Options.DeviantArtNoAi, job.Options.DeviantArtGalleryId);
-                                        var renewed = await client.RefreshAsync(operation.Token);
-                                        if (renewed == session) return client;
-                                        SecretVault.Save(JsonSerializer.Serialize(renewed), "destination:" + job.Options.DestinationId);
-                                        return new DeviantArtClient(http, renewed, job.Options.DeviantArtAiGenerated, job.Options.DeviantArtNoAi, job.Options.DeviantArtGalleryId);
-                                    }
-                                    catch (InvalidOperationException error) { throw new QueuePausedException(error.Message); }
-                                }
-                                if (job.Options.Platform == "vk")
-                                {
-                                    if (job.Options.Demo) return new DemoVk();
-                                    try
-                                    {
-                                        using var credentialLock = SecretVault.LockDestination(job.Options.DestinationId);
-                                        var vkToken = SecretVault.LoadDestination(job.Options.DestinationId);
-                                        if (string.IsNullOrWhiteSpace(vkToken))
-                                            throw new InvalidOperationException("Укажите токен ВКонтакте для этого назначения.");
-                                        var session = ParseVkIdSession(vkToken);
-                                        if (session is null) return new VkClient(http, vkToken, job.Options.Chat, job.BotId);
-                                        if (session.UserId != job.BotId)
-                                            throw new InvalidOperationException("Подключение VK ID принадлежит другому аккаунту.");
-                                        var renewed = await session.RefreshAsync(http, operation.Token);
-                                        if (renewed != session)
-                                            SecretVault.Save(JsonSerializer.Serialize(renewed), "destination:" + job.Options.DestinationId);
-                                        return new VkClient(http, renewed.AccessToken, job.Options.Chat, job.BotId);
-                                    }
-                                    catch (InvalidOperationException error) { throw new QueuePausedException(error.Message); }
-                                }
-                                if (job.Options.Platform == "discord")
-                                {
-                                    if (job.Options.Demo) return (IPublisher)new DemoDiscord();
-                                    var endpoint = DiscordEndpoint.Parse(SecretVault.LoadDestination(job.Options.DestinationId));
-                                    if (endpoint.Id != job.BotId) throw new QueuePausedException("Webhook назначения изменился.");
-                                    return new DiscordClient(http, endpoint, job.Options.Chat, job.Options.Spoiler, job.Options.SuppressEmbeds);
-                                }
-                                if (job.Options.Platform != "telegram") throw new QueuePausedException("Неизвестный тип назначения.");
-                                if (job.Options.Demo) return new DemoTelegram(job.Options.SendTelegramPngOriginals);
-                                var secret = SecretVault.Load();
-                                if (TelegramClient.BotId(secret) != job.BotId) throw new QueuePausedException("Изменился бот Telegram. Проверьте назначение.");
-                                return new TelegramClient(http, secret, job.Options.TelegramTopicId, job.Options.SendTelegramPngOriginals, job.Options.Spoiler, job.Options.TelegramPngInDiscussion);
-                            }
-                            if (job.Options.Platform == "bluesky")
-                            {
-                                if (job.Options.Demo) return (IPublisher)new DemoBluesky();
-                                var bluesky = await store.ReadDocumentAsync<BlueskyOptions>("bluesky-options") ?? new();
-                                if (bluesky.Demo) throw new QueuePausedException("Включён деморежим Bluesky. Задание приостановлено.");
-                                if (bluesky.Did != job.BotId || bluesky.Did != job.Options.Chat) throw new QueuePausedException("Выбран другой аккаунт Bluesky. Проверьте задание вручную.");
-                                return new BlueskyClient(http, bluesky.Handle, SecretVault.Load("bluesky"), job.Options.Chat, job.Options.ContentLabel, job.Options.BlueskyLanguages, BlueskyMedia.ImageSize);
-                            }
-                            if (job.Options.Platform == "discord")
-                            {
-                                var discord = await store.ReadDocumentAsync<DiscordOptions>("discord-options") ?? new();
-                                if (!DestinationRouting.Accepts(discord.RatingRule, job.Draft.ContentLabel)) throw new QueuePausedException("Рейтинг не подходит Discord.");
-                                if (job.Options.Demo) return (IPublisher)new DemoDiscord();
-                                if (discord.Demo) throw new QueuePausedException("Включён деморежим Discord. Задание приостановлено.");
-                                var endpoint = DiscordEndpoint.Parse(SecretVault.Load("discord"));
-                                if (endpoint.Id != job.BotId) throw new QueuePausedException("Выбран другой webhook Discord. Проверьте задание вручную.");
-                                return new DiscordClient(http, endpoint, job.Options.Chat, job.Options.Spoiler, job.Options.SuppressEmbeds);
-                            }
-                            if (job.Options.Platform != "telegram") throw new QueuePausedException("Площадка задания не поддерживается этой версией.");
-                            var options = await store.ReadDocumentAsync<AppOptions>("options") ?? new();
-                            if (!DestinationRouting.Accepts(options.RatingRule, job.Draft.ContentLabel)) throw new QueuePausedException("Рейтинг не подходит каналу Telegram.");
-                            if (job.Options.Demo) return new DemoTelegram(job.Options.SendTelegramPngOriginals);
-                            if (options.Demo) throw new QueuePausedException("Включён деморежим. Реальное задание приостановлено.");
-                            var token = SecretVault.Load();
-                            if (TelegramClient.BotId(token) != job.BotId)
-                                throw new QueuePausedException("Выбран другой бот. Верните нужного бота и включите задание вручную.");
-                            return (IPublisher)new TelegramClient(http, token, job.Options.TelegramTopicId, job.Options.SendTelegramPngOriginals, job.Options.Spoiler, job.Options.TelegramPngInDiscussion);
-                        }, operation.Token, id => { lock (gate) { activeId = id; } });
-                        if (!ran)
-                        {
-                            await Task.Delay(1000, stopping.Token);
-                        }
+                            Timeout = BooruClient.Supports(job.Options.Platform) ? Timeout.InfiniteTimeSpan : TimeSpan.FromSeconds(90)
+                        };
+                        await runner.RunClaimedAsync(job, row => CreatePublisherAsync(row, http, operation.Token), operation.Token);
                     }
-                    finally { lock (gate) { active = null; activeId = null; } }
+                    finally
+                    {
+                        lock (gate) active.Remove(job.Id);
+                        operation.Dispose();
+                    }
+                }
+
+                const int parallelism = 4;
+                var running = new List<Task>();
+                try
+                {
+                    while (!stopping.IsCancellationRequested)
+                    {
+                        foreach (var finished in running.Where(task => task.IsCompleted).ToArray())
+                        {
+                            running.Remove(finished);
+                            await finished;
+                        }
+                        bool accept;
+                        lock (gate)
+                        {
+                            if (draining && running.Count == 0) { exiting = true; break; }
+                            accept = !draining && running.Count < parallelism;
+                        }
+                        if (accept)
+                        {
+                            var job = await runner.ClaimAsync(DateTimeOffset.UtcNow);
+                            if (job is not null)
+                            {
+                                var operation = CancellationTokenSource.CreateLinkedTokenSource(stopping.Token);
+                                lock (gate) active.Add(job.Id, operation);
+                                running.Add(Task.Run(() => DeliverAsync(job, operation)));
+                                continue;
+                            }
+                            if (running.Count == 0) runner.EndBusyPeriod();
+                        }
+                        await Task.WhenAny(running.Append(Task.Delay(1000, stopping.Token)));
+                    }
+                }
+                finally
+                {
+                    stopping.Cancel();
+                    await Task.WhenAll(running);
                 }
                 return 0;
             }
@@ -417,6 +473,10 @@ internal static class WorkerProcess
             var info = await store.ReadDocumentAsync<WorkerInfo>("worker-info");
             if (info?.ProcessId == Environment.ProcessId || !await CommandAsync("ping"))
                 throw new InvalidOperationException("Independent worker IPC failed");
+            if (!await CommandAsync("drain")) throw new InvalidOperationException("Worker did not accept update preparation");
+            await ResumeAfterFailedUpdateAsync();
+            var resumed = await new QueuePlanner(store).AddAsync(new("Cancelled update"), new(), "demo", DateTimeOffset.UtcNow);
+            await WaitFor(resumed.Id);
             var pending = await new QueuePlanner(store).AddAsync(new("Restart demo"), new(), "demo", DateTimeOffset.UtcNow.AddHours(1));
             async Task Stop()
             {
@@ -439,7 +499,9 @@ internal static class WorkerProcess
                 new(DeliveryState.Sending, "demo"), interrupted.Draft.PlainText, QueueId: interrupted.Id));
 
             await store.ChangeQueueAsync(pending.Id, QueueState.Pending, DateTimeOffset.UtcNow);
-            Start(); await WaitFor(pending.Id); await Stop();
+            await ResumeAfterFailedUpdateAsync();
+            await WaitFor(pending.Id);
+            await Stop();
             var recovered = (await store.QueueAsync()).Single(value => value.Id == interrupted.Id);
             var problem = (await store.PublicationJournalAsync(problemsOnly: true)).Items.Single(value => value.Id == interrupted.Id);
             var steps = await store.PublicationEventsAsync(interrupted.Id);

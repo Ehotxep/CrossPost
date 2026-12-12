@@ -43,6 +43,8 @@ public static class ManagedTagger
         var ready = Path.Combine(environment, "crosspost-venv-ready");
         if (!File.Exists(python) || !File.Exists(ready))
         {
+            await LocalMediaTool.CheckAsync(basePython, ["-I", "-c", "import venv"],
+                "Для установки JTP выберите Python с модулем venv.", ct);
             progress?.Report("Создаю окружение Python для JTP…");
             await LocalMediaTool.RunAsync(basePython, ["-I", "-m", "venv", environment], ct);
             await LocalMediaTool.RunAsync(python, ["-I", "-m", "pip", "--disable-pip-version-check", "install", "requests"], ct);

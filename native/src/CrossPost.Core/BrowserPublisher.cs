@@ -9,6 +9,13 @@ public sealed record BrowserRuntime(string Python, string Source)
 {
     public const string SettingsKey = "browser-runtime";
 
+    public async Task CheckAsync(CancellationToken ct)
+    {
+        if (!Available) throw new InvalidOperationException("Проверьте путь к Python и исходникам браузерных адаптеров CrossPost.");
+        await LocalMediaTool.CheckAsync(Python, ["-B", "-c", "from playwright.sync_api import sync_playwright; from PIL import Image, ImageOps"],
+            "Выбранный Python не смог загрузить Playwright и Pillow. Проверьте окружение.", ct);
+    }
+
     public bool Available => Path.IsPathFullyQualified(Python) && File.Exists(Python) && Path.IsPathFullyQualified(Source) &&
         File.Exists(Path.Combine(Source, "app", "publish", "social_web.py")) && File.Exists(Path.Combine(Source, "app", "publish", "vk_web.py"));
 }
@@ -76,7 +83,9 @@ public sealed class BrowserPublisher : IPublisher
 
     private static async Task<BrowserReply> RunAsync(BrowserRuntime runtime, string data, BrowserRequest request, Func<Task> beforePublish, CancellationToken ct)
     {
-        if (!runtime.Available) return new("refused", Message: "Укажите исходники CrossPost и Python с Playwright.");
+        try { await runtime.CheckAsync(ct); }
+        catch (InvalidOperationException error) { return new("refused", Message: error.Message); }
+        catch (OperationCanceledException) { return new("refused", Message: "Проверка браузера отменена до отправки."); }
         ct.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(runtime.Python)
         {

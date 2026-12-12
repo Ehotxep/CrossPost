@@ -16,9 +16,14 @@ public sealed partial class Store
         using var connection = await OpenAsync();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT json FROM publications
+            SELECT json, 0 AS queued, created, id FROM publications
             WHERE $problems = 0 OR json_extract(json, '$.Delivery.State') IN ($refused, $partial, $unknown)
                 OR json_extract(json, '$.PendingMediaPath') IS NOT NULL
+            UNION ALL
+            SELECT q.json, 1, json_extract(q.json, '$.Created'), q.id FROM queue q
+            WHERE q.state IN ($paused, $failed, $uncertain, $cancelled)
+                AND length(json_extract(q.json, '$.Error')) > 0
+                AND NOT EXISTS (SELECT 1 FROM publications p WHERE p.id=q.id)
             ORDER BY created DESC, id DESC
             LIMIT $limit OFFSET $offset
             """;
@@ -26,12 +31,28 @@ public sealed partial class Store
         command.Parameters.AddWithValue("$refused", (int)DeliveryState.Refused);
         command.Parameters.AddWithValue("$partial", (int)DeliveryState.Partial);
         command.Parameters.AddWithValue("$unknown", (int)DeliveryState.Unknown);
+        command.Parameters.AddWithValue("$paused", (int)QueueState.Paused);
+        command.Parameters.AddWithValue("$failed", (int)QueueState.Refused);
+        command.Parameters.AddWithValue("$uncertain", (int)QueueState.Unknown);
+        command.Parameters.AddWithValue("$cancelled", (int)QueueState.Cancelled);
         command.Parameters.AddWithValue("$limit", PublicationJournalPageSize + 1);
         command.Parameters.AddWithValue("$offset", Math.Max(0, offset));
         using var reader = await command.ExecuteReaderAsync();
         var items = new List<Publication>();
         while (await reader.ReadAsync())
-            if (JsonSerializer.Deserialize<Publication>(reader.GetString(0)) is { } publication) items.Add(publication);
+        {
+            var json = reader.GetString(0);
+            if (!reader.GetBoolean(1))
+            {
+                items.Add(JsonSerializer.Deserialize<Publication>(json)!);
+                continue;
+            }
+            var job = JsonSerializer.Deserialize<ScheduledPost>(json)!;
+            var state = job.State == QueueState.Unknown ? DeliveryState.Unknown : DeliveryState.Refused;
+            var delivery = new Delivery(state, job.Options.Chat, Kind: "queue-" + job.State, Error: job.Error);
+            items.Add(new(job.Id, job.Created, job.Draft, job.Options.Demo, job.BotId, delivery,
+                job.Draft.PlainText, QueueId: job.Id, Platform: job.Options.Platform, Options: job.Options, WorkId: job.WorkId));
+        }
         return new(items.Take(PublicationJournalPageSize).ToArray(), items.Count > PublicationJournalPageSize);
     }
 

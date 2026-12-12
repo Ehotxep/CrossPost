@@ -44,14 +44,14 @@ public partial class MainWindow
 
     private void DestinationBrowserTargetChanged(object sender, TextChangedEventArgs e) => UpdateBrowserDestination();
 
-    private async void ConfigureBrowserRuntime(object sender, RoutedEventArgs e) => await RunOperation(async _ =>
+    private async void ConfigureBrowserRuntime(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
         var source = new OpenFolderDialog { Title = "Выберите папку исходников CrossPost на Python" };
         if (source.ShowDialog(this) != true) return;
         var python = new OpenFileDialog { Title = "Выберите python.exe с Playwright и Pillow", Filter = "Python|python.exe" };
         if (python.ShowDialog(this) != true) return;
         var runtime = new BrowserRuntime(python.FileName, source.FolderName);
-        if (!runtime.Available) throw new InvalidOperationException("В выбранной папке не найдены браузерные адаптеры CrossPost.");
+        await runtime.CheckAsync(ct);
         await _store.SaveDocumentAsync(BrowserRuntime.SettingsKey, runtime);
         StatusLabel.Text = "Python для браузерной отправки настроен.";
     });

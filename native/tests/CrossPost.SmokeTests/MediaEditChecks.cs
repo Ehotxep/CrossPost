@@ -82,6 +82,20 @@ internal static class MediaEditChecks
                             "Unconfirmed replacement changed the known file or became eligible for another attempt");
                         Check((await reopened.PublicationJournalAsync(problemsOnly: true)).Items.Any(item => item.Id == saved.Id) &&
                             (await reopened.PublicationEventsAsync(saved.Id)).Any(item => item.Message == saved.MediaEditState), "Attempt was missing from the journal");
+                        Check(saved.PendingMediaIndex == 0, "Missing replacement position");
+                        var copy = saved with { Id = Guid.NewGuid(), PendingMediaIndex = null };
+                        await reopened.SavePublicationAsync(copy);
+                        using var lookup = new HttpClient(new ScriptedHandler((request, _) =>
+                        {
+                            Check(request.Method == HttpMethod.Get, "Verification attempted another upload");
+                            return Task.FromResult(Json("""{"id":"9001","channel_id":"456","attachments":[{"id":"20"},{"id":"12"}]}"""));
+                        }));
+                        var discord = telegram ? null : new DiscordClient(lookup, DiscordEndpoint.Parse("https://discord.com/api/webhooks/123/abcdefghijklmnopqrstuvwxyzAB"), "456");
+                        await new Workflow(reopened).ConfirmMediaReplacedAsync(copy, 0, discord, CancellationToken.None);
+                        var verified = (await reopened.PublicationAsync(copy.Id))!;
+                        Check(verified.Draft.Images[0] == saved.PendingMediaPath && verified.Draft.Images[1] == second &&
+                            Workflow.CanReplaceMedia(verified) && (telegram || verified.Delivery.AttachmentIds!.SequenceEqual(["20", "12"])),
+                            "Verification lost replacement or remote IDs");
                         await new Workflow(reopened).ConfirmMediaUnchangedAsync(saved);
                         Check(Workflow.CanReplaceMedia(await reopened.PublicationAsync(saved.Id)), "Manual verification did not restore replacement");
                     }

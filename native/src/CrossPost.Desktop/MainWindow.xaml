@@ -407,6 +407,7 @@
        <WrapPanel>
         <Button x:Name="EditButton" Content="Сохранить изменение" Click="EditPost" IsEnabled="False" />
         <Button x:Name="ReplacePublishedButton" Content="Заменить вложение…" Click="ReplacePublishedMedia" Visibility="Collapsed" />
+        <Button x:Name="ConfirmReplacedMediaButton" Content="Вложение заменено…" Click="ConfirmReplacedMedia" Visibility="Collapsed" />
         <Button x:Name="ConfirmUnchangedMediaButton" Content="Вложение осталось прежним…" Click="ConfirmUnchangedMedia" Visibility="Collapsed" />
         <Button Content="Открыть сообщение" Click="OpenPost" />
         <Button x:Name="ResendPngButton" Content="Дослать PNG" Click="ResendTelegramPng" Visibility="Collapsed" />
@@ -654,6 +655,7 @@
          <TextBlock Text="Журнал публикаций" Style="{StaticResource SectionTitleStyle}" />
          <WrapPanel Margin="0,12,0,8">
           <Button Content="Обновить журнал" Click="RefreshPublicationJournal" />
+          <Button Content="Экспорт диагностики…" Click="ExportDiagnostics" />
           <CheckBox x:Name="JournalProblemsOnly" Content="Только с проблемами" Click="FilterPublicationJournal"
                     VerticalAlignment="Center" Margin="12,0,0,0" />
          </WrapPanel>

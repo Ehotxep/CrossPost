@@ -52,7 +52,8 @@ public sealed partial class Store
         var attempt = source with
         {
             Id = Guid.NewGuid(), Created = now.ToUniversalTime(), Due = now.ToUniversalTime(),
-            State = QueueState.Pending, Error = "", WorkId = publication?.WorkId ?? source.WorkId ?? source.Id, SendNow = false, EditToken = null
+            State = QueueState.Pending, Error = "", WorkId = publication?.WorkId ?? source.WorkId ?? source.Id, SendNow = false, EditToken = null,
+            StartedAt = null, FinishedAt = null, RequestStartedAt = null, NetworkResult = null
         };
         await InsertQueueRowAsync(connection, transaction, attempt, ct);
         using var insert = connection.CreateCommand(); insert.Transaction = transaction;

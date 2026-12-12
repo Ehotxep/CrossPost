@@ -5,7 +5,8 @@ namespace CrossPost.Core;
 public enum QueueState { Pending, Paused, Running, Completed, Refused, Partial, Unknown, Cancelled }
 public record ScheduledPost(Guid Id, DateTimeOffset Created, DateTimeOffset Due, Draft Draft,
     AppOptions Options, string BotId, QueueState State = QueueState.Pending, string Error = "", Guid? WorkId = null, bool SendNow = false,
-    Guid? EditToken = null);
+    Guid? EditToken = null, DateTimeOffset? StartedAt = null, DateTimeOffset? FinishedAt = null,
+    DateTimeOffset? RequestStartedAt = null, string? NetworkResult = null);
 public sealed class QueuePausedException(string message) : Exception(message);
 
 public static class ScheduleTime
@@ -77,7 +78,10 @@ public sealed class QueuePlanner(Store store)
                     Directory.CreateDirectory(Path.GetDirectoryName(copy)!);
                     await using (var input = File.OpenRead(path))
                     await using (var output = new FileStream(copy, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, true))
+                    {
                         await input.CopyToAsync(output, ct);
+                        output.Flush(flushToDisk: true);
+                    }
                     copies.Add(copy);
                 }
                 var snapshot = draft.ForPlatform(target.Options.Platform) with { ImagePath = copies.FirstOrDefault(), AdditionalImagePaths = copies.Skip(1).ToArray() };
@@ -97,21 +101,47 @@ public sealed class QueuePlanner(Store store)
 
 public sealed class QueueRunner(Store store)
 {
+    // Only batches admitted by this uninterrupted worker run may finish late.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(Guid Work, DateTimeOffset Due), byte> _startedBatches = new();
     public static readonly TimeSpan OverdueGrace = TimeSpan.FromMinutes(15);
     public async Task<bool> RunNextAsync(DateTimeOffset now, Func<ScheduledPost, Task<IPublisher>> client,
         CancellationToken ct, Action<Guid?>? active = null)
     {
         ct.ThrowIfCancellationRequested();
-        var job = await store.ClaimDueAsync(now);
-        if (job is null) return false;
+        var job = await ClaimAsync(now);
+        if (job is null)
+        {
+            EndBusyPeriod();
+            return false;
+        }
         active?.Invoke(job.Id);
+        try { await RunClaimedAsync(job, client, ct); }
+        finally { active?.Invoke(null); }
+        return true;
+    }
+
+    // Claims are serialized by the dispatcher. Only delivery runs concurrently.
+    public async Task<ScheduledPost?> ClaimAsync(DateTimeOffset now)
+    {
+        var job = await store.ClaimDueAsync(now);
+        if (job?.WorkId is { } work && now - job.Due <= OverdueGrace)
+            _startedBatches.TryAdd((work, job.Due), 0);
+        return job;
+    }
+
+    public void EndBusyPeriod() => _startedBatches.Clear();
+
+    public async Task RunClaimedAsync(ScheduledPost job, Func<ScheduledPost, Task<IPublisher>> client, CancellationToken ct)
+    {
         try
         {
-            if (now - job.Due > OverdueGrace)
+            if (job.StartedAt - job.Due > OverdueGrace &&
+                (job.WorkId is not { } work || !_startedBatches.ContainsKey((work, job.Due))))
             {
                 await store.FinishQueueAsync(job with { State = QueueState.Paused, Error = "Время пропущено более чем на 15 минут. Перенесите задание и включите его вручную." });
-                return true;
+                return;
             }
+            ct.ThrowIfCancellationRequested();
             DestinationRouting.ValidateDraft(job.Options, job.Draft);
             var publisher = await client(job);
             ct.ThrowIfCancellationRequested();
@@ -126,11 +156,17 @@ public sealed class QueueRunner(Store store)
         {
             // If a publication exists, a request may have left this process. Never retry automatically.
             var sent = await store.PublicationAsync(job.Id);
-            await store.FinishQueueAsync(job with { State = sent is null ? QueueState.Refused : QueueState.Unknown,
-                Error = sent is null ? "Задание не отправлено: проверьте файлы, канал и токен бота." : "Результат не подтверждён. Проверьте канал перед повторной публикацией." });
+            if (sent?.Delivery.State == DeliveryState.Sending)
+            {
+                sent = sent with { Delivery = sent.Delivery.Interrupted("Результат не подтверждён. Проверьте площадку перед повтором.") };
+                await store.SavePublicationAsync(sent);
+            }
+            await store.FinishQueueAsync(job with
+            {
+                State = sent is null ? QueueState.Refused : StateFor(sent.Delivery.State),
+                Error = sent?.Delivery.Error ?? "Задание не отправлено. Проверьте файлы и подключение площадки."
+            });
         }
-        finally { active?.Invoke(null); }
-        return true;
     }
     public static QueueState StateFor(DeliveryState state) => state switch
     {

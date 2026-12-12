@@ -19,7 +19,14 @@ public record HistoryRow(Publication Record)
     public string Mode => (Record.Demo ? "ДЕМО • " : "") + PublishLimits.Name(Record.Platform)
         + (Record.Options?.DestinationName is { Length: > 0 } name ? " • " + name : "")
         + (Record.Options?.TelegramTopicId is { } topic ? $" • тема {topic}" : "");
-    public string Status => Record.Delivery.State switch
+    public bool QueueOnly => Record.Delivery.Kind.StartsWith("queue-", StringComparison.Ordinal);
+    public string Status => Record.Delivery.Kind switch
+    {
+        "queue-Paused" => "Приостановлено",
+        "queue-Cancelled" => "Отменено",
+        _ => DeliveryStatus
+    };
+    private string DeliveryStatus => Record.Delivery.State switch
     {
         DeliveryState.Sent => "Отправлено", DeliveryState.Refused => "Не отправлено",
         DeliveryState.Partial => "Отправлено частично", DeliveryState.Unknown => "Результат неизвестен", _ => "Отправляется"
@@ -51,7 +58,18 @@ public partial class MainWindow : Window
         InitializeQueueUi();
         InitializePythonLayout();
         var queueTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        queueTimer.Tick += async (_, _) => { if (_loaded) await Guard(async () => { RefreshWorkerBadge(); if (QueueView.Visibility == Visibility.Visible) await LoadQueueAsync(); }); };
+        queueTimer.Tick += async (_, _) =>
+        {
+            if (!_loaded) return;
+            await Guard(async () =>
+            {
+                RefreshWorkerBadge();
+                if (QueueView.IsVisible) await LoadQueueAsync();
+                if (SettingsJournalPanel.IsVisible && JournalList.Items.OfType<HistoryRow>()
+                    .Any(row => row.Record.Delivery.State == DeliveryState.Sending))
+                    await LoadPublicationJournalAsync(_journalOffset);
+            });
+        };
         queueTimer.Start();
         Closed += (_, _) => { queueTimer.Stop(); _http.Dispose(); };
         _draftTimer.Tick += async (_, _) => { _draftTimer.Stop(); await Guard(SaveDraftAsync); };

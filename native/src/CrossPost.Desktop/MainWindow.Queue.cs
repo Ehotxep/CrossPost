@@ -7,7 +7,7 @@ using CrossPost.Core;
 
 namespace CrossPost.Desktop;
 
-public record QueueRow(ScheduledPost Record, bool Retried = false)
+public record QueueRow(ScheduledPost Record, bool Retried = false, string Progress = "")
 {
     public bool CanRetry => (Record.State is QueueState.Refused or QueueState.Unknown) && !Retried;
     public bool CanSendNow => (Record.State is QueueState.Pending or QueueState.Paused) && !Record.SendNow;
@@ -17,7 +17,7 @@ public record QueueRow(ScheduledPost Record, bool Retried = false)
     public string Status => Record.State switch
     {
         QueueState.Pending => Record.SendNow ? "Приоритетная отправка" : "Ожидает",
-        QueueState.Paused => "Приостановлено", QueueState.Running => "Отправляется",
+        QueueState.Paused => "Приостановлено", QueueState.Running => "Отправляется " + (Record.StartedAt is { } start ? Store.Elapsed(start, DateTimeOffset.UtcNow) : ""),
         QueueState.Completed => "Отправлено", QueueState.Refused => "Не отправлено", QueueState.Partial => "Частично отправлено",
         QueueState.Cancelled => "Отменено", _ => "Проверьте канал"
     };
@@ -43,9 +43,33 @@ public partial class MainWindow
             RefreshWorkerBadge();
             var selected = SelectedJob?.Id;
             var retried = await _store.RetriedQueueIdsAsync();
-            Queue.Clear(); foreach (var job in await _store.QueueAsync()) Queue.Add(new(job, retried.Contains(job.Id)));
+            var jobs = await _store.QueueAsync();
+            var rows = new List<QueueRow>();
+            var running = WorkerProcess.IsRunning;
+            var busyPlatforms = jobs.Where(job => job.State == QueueState.Running)
+                .Select(job => DestinationRouting.Key(job.Options).Platform).ToHashSet();
+            var now = DateTimeOffset.UtcNow;
+            foreach (var job in jobs)
+            {
+                var progress = await _store.QueueProgressAsync(job, now);
+                if (job.State == QueueState.Pending && job.Due <= now)
+                {
+                    if (!running) progress = "Очередь остановлена";
+                    else if (busyPlatforms.Contains(DestinationRouting.Key(job.Options).Platform))
+                        progress = "Ожидание предыдущей отправки на эту площадку";
+                    else if (job.Options.BooruUseLinkedSources && job.WorkId != null && jobs.Any(other =>
+                        other.WorkId == job.WorkId && (other.State == QueueState.Running ||
+                            other.State == QueueState.Pending && !other.Options.BooruUseLinkedSources && other.Due <= now)))
+                        progress = "Ожидание ссылок на публикации этой работы";
+                    else progress = "Ожидание свободного места в очереди";
+                    progress += " · " + Store.Elapsed(job.Due, now);
+                }
+                rows.Add(new(job, retried.Contains(job.Id), progress));
+            }
+            Queue.Clear();
+            foreach (var row in rows) Queue.Add(row);
             if (selected is not null) QueueList.SelectedItem = Queue.FirstOrDefault(row => row.Record.Id == selected);
-            WorkerLabel.Text = WorkerProcess.IsRunning ? "Очередь работает в отдельном процессе и продолжит работу после закрытия окна."
+            WorkerLabel.Text = running ? "Очередь работает в отдельном процессе и продолжит работу после закрытия окна."
                 : "Фоновая очередь остановлена. Задания сохраняются; для выполнения нажмите «Запустить очередь».";
         }
         finally { _refreshingQueue = false; }
@@ -84,7 +108,7 @@ public partial class MainWindow
         RetryJobButton.Content = job?.State == QueueState.Unknown ? "Повторить после проверки…" : "Повторить отправку";
         JobHistoryButton.IsEnabled = job?.State is QueueState.Completed or QueueState.Refused or QueueState.Partial or QueueState.Unknown;
         QueueDetails.Text = SelectedQueueRow is { } row
-            ? $"{row.Title} • {row.Destination} • {Draft.LanguageName(row.Record.Options.TextLanguage)}\n{row.Record.Error}"
+            ? $"{row.Title} • {row.Destination} • {Draft.LanguageName(row.Record.Options.TextLanguage)}\n{row.Progress}{row.Record.Error}"
                 + (row.Retried ? "\nДля этой записи уже создана новая попытка." : "")
             : "Выберите задание.";
         if (job is not null && !_refreshingQueue)

@@ -138,7 +138,7 @@ public sealed class Workflow(Store store)
             await publication.Draft.CheckReplacementContentAsync(index, media, ct);
             updatedDraft = publication.Draft.ReplaceImage(index, media);
             ct.ThrowIfCancellationRequested();
-            pending = publication with { Revision = publication.Revision + 1, PendingMediaPath = media, MediaEditState = "Подтверждение замены не получено. Проверьте сообщение на площадке." };
+            pending = publication with { Revision = publication.Revision + 1, PendingMediaPath = media, PendingMediaIndex = index, MediaEditState = "Подтверждение замены не получено. Проверьте сообщение на площадке." };
             if (!await store.UpdatePublicationAsync(pending, publication.Revision))
                 throw new InvalidOperationException("Запись изменилась. Обновите историю и повторите действие.");
         }
@@ -158,7 +158,7 @@ public sealed class Workflow(Store store)
             Draft = result.Confirmed ? updatedDraft : publication.Draft,
             Delivery = result.Confirmed && result.AttachmentIds is not null ? publication.Delivery with { AttachmentIds = result.AttachmentIds } : publication.Delivery,
             MediaEditState = result.Confirmed ? "Вложение заменено." : result.Error,
-            PendingMediaPath = result.Unknown ? media : null
+            PendingMediaPath = result.Unknown ? media : null, PendingMediaIndex = result.Unknown ? index : null
         };
         if (!await store.UpdatePublicationAsync(updated, pending.Revision))
             throw new InvalidOperationException("История изменилась во время замены. Проверьте сообщение на площадке.");
@@ -166,11 +166,34 @@ public sealed class Workflow(Store store)
         return result;
     }
 
+    public async Task ConfirmMediaReplacedAsync(Publication post, int index, DiscordClient? discord, CancellationToken ct)
+    {
+        if (post.PendingMediaPath is not { } path || !File.Exists(path) ||
+            post.PendingMediaIndex is { } saved && saved != index ||
+            index < 0 || index >= post.Draft.Images.Length || post.Platform is not ("telegram" or "discord"))
+            throw new InvalidOperationException("Проверьте файл и номер заменённого вложения.");
+        var delivery = post.Delivery;
+        if (post.Platform == "discord")
+        {
+            if (discord is null) throw new InvalidOperationException("Подключите исходный webhook Discord.");
+            delivery = delivery with { AttachmentIds = await discord.ReadReplacementIdsAsync(post, index, ct) };
+        }
+        ct.ThrowIfCancellationRequested();
+        var updated = post with
+        {
+            Revision = post.Revision + 1, Draft = post.Draft.ReplaceImage(index, path), Delivery = delivery,
+            PendingMediaPath = null, PendingMediaIndex = null,
+            MediaEditState = $"Пользователь подтвердил замену вложения {index + 1} на площадке."
+        };
+        if (!await store.UpdatePublicationAsync(updated, post.Revision))
+            throw new InvalidOperationException("Запись изменилась. Обновите историю.");
+    }
+
     public async Task ConfirmMediaUnchangedAsync(Publication publication)
     {
         if (publication.PendingMediaPath is null || !await store.UpdatePublicationAsync(publication with
         {
-            Revision = publication.Revision + 1, PendingMediaPath = null,
+            Revision = publication.Revision + 1, PendingMediaPath = null, PendingMediaIndex = null,
             MediaEditState = "Пользователь подтвердил, что вложение на площадке осталось прежним."
         }, publication.Revision))
             throw new InvalidOperationException("Запись изменилась. Обновите историю.");

@@ -14,6 +14,8 @@ public partial class MainWindow
         ReplacePublishedButton.Visibility = canReplace ? Visibility.Visible : Visibility.Collapsed;
         ReplacePublishedButton.IsEnabled = canReplace && !_busy;
         var pending = _selected?.PendingMediaPath is not null;
+        ConfirmReplacedMediaButton.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
+        ConfirmReplacedMediaButton.IsEnabled = pending && !_busy;
         ConfirmUnchangedMediaButton.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
         ConfirmUnchangedMediaButton.IsEnabled = pending && !_busy;
     }
@@ -28,25 +30,45 @@ public partial class MainWindow
         StatusLabel.Text = "Вложение сверено. Замена снова доступна.";
     });
 
-    private async void ReplacePublishedMedia(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    private int PickAttachment(string[] paths, string title)
     {
-        if (_selected is not { } post || !Workflow.CanReplaceMedia(post)) return;
-        var paths = post.Draft.Images;
         var index = 0;
         if (paths.Length > 1)
         {
             var list = new ListBox { ItemsSource = paths.Select((path, order) => $"{order + 1}. {Path.GetFileName(path)}").ToArray(),
                 SelectedIndex = 0, Margin = new Thickness(12) };
-            var picker = new Window { Owner = this, Title = "Какое вложение заменить?", Width = 380, Height = 310,
+            var picker = new Window { Owner = this, Title = title, Width = 380, Height = 310,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner };
             var panel = new DockPanel();
-            var next = new Button { Content = "Выбрать файл…", IsDefault = true, Margin = new Thickness(12) };
+            var next = new Button { Content = "Выбрать", IsDefault = true, Margin = new Thickness(12) };
             next.Click += (_, _) => picker.DialogResult = true;
             DockPanel.SetDock(next, Dock.Bottom);
             panel.Children.Add(next); panel.Children.Add(list); picker.Content = panel;
-            if (picker.ShowDialog() != true || list.SelectedIndex < 0) return;
+            if (picker.ShowDialog() != true || list.SelectedIndex < 0) return -1;
             index = list.SelectedIndex;
         }
+        return index;
+    }
+
+    private async void ConfirmReplacedMedia(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (_selected is not { PendingMediaPath: { } path } post) return;
+        var index = post.PendingMediaIndex ?? PickAttachment(post.Draft.Images, "Какое вложение изменилось на площадке?");
+        if (index < 0) return;
+        if (MessageBox.Show(this, $"Вы проверили сообщение на площадке и видите файл «{Path.GetFileName(path)}» на позиции {index + 1}?",
+                "Подтверждение замены", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        var discord = post.Platform == "discord"
+            ? Client(false, post.Platform, post.Delivery.ChatId, destinationId: post.Options?.DestinationId ?? "") as DiscordClient : null;
+        await new Workflow(_store).ConfirmMediaReplacedAsync(post, index, discord, ct);
+        await LoadHistoryAsync();
+        StatusLabel.Text = "Замена подтверждена. История обновлена.";
+    });
+
+    private async void ReplacePublishedMedia(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (_selected is not { } post || !Workflow.CanReplaceMedia(post)) return;
+        var index = PickAttachment(post.Draft.Images, "Какое вложение заменить?");
+        if (index < 0) return;
         var file = new OpenFileDialog { Title = "Новый файл для опубликованного сообщения", Filter = EditorMediaFilter };
         if (file.ShowDialog(this) != true) return;
         ValidateImages(new Draft(ImagePath: file.FileName));
