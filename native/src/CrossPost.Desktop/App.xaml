@@ -90,6 +90,18 @@
   <Style x:Key="MutedTextStyle" TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource MutedBrush}"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
   <Style x:Key="FieldLabelStyle" TargetType="TextBlock"><Setter Property="Height" Value="18"/><Setter Property="Foreground" Value="#B4B9C6"/><Setter Property="FontSize" Value="12.5"/></Style>
   <Style x:Key="EyebrowStyle" TargetType="TextBlock" BasedOn="{StaticResource MutedTextStyle}"><Setter Property="FontSize" Value="10"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+  <DataTemplate x:Key="SettingsPlatformTemplate">
+   <StackPanel Orientation="Horizontal">
+    <Ellipse x:Name="Lamp" Fill="{StaticResource LineBrush}" Width="8" Height="8" Margin="0,0,12,0"/>
+    <StackPanel>
+     <TextBlock Text="{Binding Name}"/>
+     <TextBlock Text="{Binding Status}" FontSize="12" Foreground="{StaticResource MutedBrush}" Margin="0,2,0,0"/>
+    </StackPanel>
+   </StackPanel>
+   <DataTemplate.Triggers>
+    <DataTrigger Binding="{Binding Configured}" Value="True"><Setter TargetName="Lamp" Property="Fill" Value="{StaticResource GoodBrush}"/></DataTrigger>
+   </DataTemplate.Triggers>
+  </DataTemplate>
   <Style x:Key="SettingsNavigationStyle" TargetType="Button" BasedOn="{StaticResource NavigationStyle}"><Setter Property="HorizontalContentAlignment" Value="Left"/><Setter Property="Margin" Value="0,2,0,2"/><Setter Property="Padding" Value="10,9"/><Setter Property="FontSize" Value="13"/></Style>
   <Style x:Key="SettingsSelectedNavigationStyle" TargetType="Button" BasedOn="{StaticResource SettingsNavigationStyle}"><Setter Property="Foreground" Value="{StaticResource AccentInkBrush}"/><Setter Property="Background" Value="#21252E"/></Style>
   <Style x:Key="LinkButtonStyle" TargetType="Button" BasedOn="{StaticResource NavigationStyle}"><Setter Property="Foreground" Value="{StaticResource AccentInkBrush}"/><Setter Property="Padding" Value="0"/><Setter Property="MinHeight" Value="22"/><Setter Property="FontSize" Value="12"/></Style>

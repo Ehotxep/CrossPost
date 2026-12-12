@@ -839,7 +839,19 @@
         <Button Content="Новое назначение" Click="NewDestination" HorizontalAlignment="Left" />
         <TextBlock x:Name="DestinationEditorHeading" Text="Новое назначение" Style="{StaticResource SectionTitleStyle}" Margin="0,15,0,8" />
         <TextBlock Text="Название" /><TextBox x:Name="DestinationName" />
-        <ComboBox x:Name="DestinationPlatform" SelectionChanged="DestinationPlatformChanged"><ComboBoxItem Content="Telegram" /><ComboBoxItem Content="Discord" /><ComboBoxItem Content="ВКонтакте" /><ComboBoxItem Content="DeviantArt" /><ComboBoxItem Content="floofgens.net" /><ComboBoxItem Content="blep.art" /><ComboBoxItem Content="e621" /><ComboBoxItem Content="ВКонтакте (браузер)" /><ComboBoxItem Content="Reddit" /><ComboBoxItem Content="JoyReactor" /><ComboBoxItem Content="X" /></ComboBox>
+        <ComboBox x:Name="DestinationPlatform" SelectedValuePath="Tag" SelectionChanged="DestinationPlatformChanged">
+         <ComboBoxItem Tag="telegram" Content="Telegram" />
+         <ComboBoxItem Tag="discord" Content="Discord" />
+         <ComboBoxItem Tag="vk" Content="ВКонтакте" />
+         <ComboBoxItem Tag="deviantart" Content="DeviantArt" />
+         <ComboBoxItem Tag="floofgens" Content="floofgens.net" />
+         <ComboBoxItem Tag="blep.art" Content="blep.art" />
+         <ComboBoxItem Tag="e621" Content="e621" />
+         <ComboBoxItem Tag="vk-browser" Content="ВКонтакте (браузер)" />
+         <ComboBoxItem Tag="reddit" Content="Reddit" />
+         <ComboBoxItem Tag="joyreactor" Content="JoyReactor" />
+         <ComboBoxItem Tag="x" Content="X" />
+        </ComboBox>
         <StackPanel x:Name="DestinationBrowserPanel" Visibility="Collapsed" Margin="0,8,0,0">
           <StackPanel x:Name="DestinationBrowserTargetPanel">
            <TextBlock x:Name="DestinationBrowserTargetLabel" Text="Адрес назначения" />

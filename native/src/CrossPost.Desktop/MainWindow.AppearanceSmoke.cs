@@ -102,6 +102,25 @@ public partial class MainWindow
         SettingsVkNav.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (!SettingsDestinationsPanel.IsVisible || DestinationPlatformKey != "vk")
             throw new InvalidOperationException("VK shortcut did not open the platform editor");
+        NewDestination(this, new RoutedEventArgs());
+        if (DestinationPlatformKey != "vk") throw new InvalidOperationException("New VK destination reset to another platform");
+        var previous = _destinations;
+        try
+        {
+            SelectSettingsCategory("reddit");
+            _destinations = [new("browser-test", "VK demo", new(Platform: "vk-browser", Chat: "42"), "demo")];
+            RefreshDestinations();
+            SelectSettingsCategory("vk");
+            if (DestinationPlatformKey != "vk-browser" || _editingDestination != "browser-test" ||
+                SettingsVkNav.Content is not SettingsPlatform { Configured: false, Status: "Режим демо" })
+                throw new InvalidOperationException("VK navigation lost the browser profile or mislabelled a demonstration");
+        }
+        finally
+        {
+            _destinations = previous;
+            SelectSettingsCategory("general");
+            RefreshDestinations();
+        }
         SettingsSearch.Text = "несуществующая настройка";
         if (!NoSettingsFound.IsVisible) throw new InvalidOperationException("Missing no-results notice");
         SettingsSearch.Clear(); ResetDestinationEditor();
@@ -120,6 +139,17 @@ public partial class MainWindow
         if (Grid.GetRow(EnglishEditor)!=1) throw new InvalidOperationException("Bilingual editor did not stack in a narrow window");
         ComposeView.ScrollToTop(); Width=1400; Height=900; await CaptureWindowAsync("06-compose-wide-1400x900");
         Width=1100;Height=800;SwitchView(ComposeView);
+        // Exercise the image paste path without reading or overwriting the OS clipboard.
+        var beforePaste = CurrentDraft;
+        var bitmap = BitmapSource.Create(64, 64, 96, 96, PixelFormats.Bgr32, null, new byte[64*64*4], 64*4);
+        await AddPastedImageAsync(bitmap, CancellationToken.None);
+        var pasted = CurrentDraft.Images.Single();
+        await AddPastedImageAsync(bitmap, CancellationToken.None);
+        if (CurrentDraft.Images.Single() != pasted ||
+            Directory.GetFiles(Path.Combine(App.DataFolder, "pasted-media")).Single() != pasted)
+            throw new InvalidOperationException("Pasting a duplicate leaked a PNG or changed the draft");
+        await CommitImageDraftAsync(CurrentDraft, beforePaste with { AltTexts = [] }, -1);
+        File.Delete(pasted);
     }
     private async Task CapturePopulatedViewsAsync()
     {

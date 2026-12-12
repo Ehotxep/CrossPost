@@ -10,16 +10,44 @@ public partial class MainWindow
 {
     private IEnumerable<Button> SettingsButtons => SettingsLinks.Children.OfType<Button>();
 
-    // Destination shortcuts reuse the editor and its existing connection checks.
-    private static readonly Dictionary<string, int> DestinationShortcuts = new()
+    private string? _destinationShortcut;
+    private static bool MatchesPlatform(string platform, string category) =>
+        platform == category || (category == "vk" && platform == "vk-browser");
+
+    private sealed record SettingsPlatform(string Name, string Status, bool Configured)
     {
-        ["vk"] = 2, ["deviantart"] = 3, ["floofgens"] = 4, ["blep.art"] = 5,
-        ["e621"] = 6, ["reddit"] = 8, ["joyreactor"] = 9, ["x"] = 10
-    };
+        public override string ToString() => Name;
+    }
+
+    private void RefreshSettingsConnections()
+    {
+        if (SettingsLinks == null) return;
+        var primary = new[] { _options, _discord.PublishOptions, _bluesky.PublishOptions };
+        foreach (var button in SettingsButtons)
+        {
+            var key = (string)button.Tag;
+            var main = primary.FirstOrDefault(o => o.Platform == key);
+            if (main == null && !IsDestinationShortcut(key)) continue;
+            var saved = _destinations.Where(p => MatchesPlatform(p.Options.Platform, key)).ToArray();
+            var configured = saved.Count(p => p.Enabled && !p.Options.Demo) + (main is { Demo: false } ? 1 : 0);
+            var status = configured > 0 ? $"Настроено: {configured}" :
+                saved.Any(p => !p.Options.Demo) ? "Отключено" :
+                main != null || saved.Length > 0 ? "Режим демо" : "Не настроено";
+            var label = new SettingsPlatform(button.Content.ToString()!, status, configured > 0);
+            if (label.Equals(button.Content)) continue;
+            button.Content = label;
+            button.ContentTemplate = (DataTemplate)FindResource("SettingsPlatformTemplate");
+            button.ToolTip = "Состояние по сохранённым настройкам. Доступность площадки не проверялась.";
+        }
+    }
+
+    private bool IsDestinationShortcut(string key) => key is not ("telegram" or "discord") &&
+        DestinationPlatform.Items.OfType<ComboBoxItem>().Any(item => (string)item.Tag == key);
 
     private void SelectSettingsCategory(string category)
     {
-        var shortcut = DestinationShortcuts.TryGetValue(category, out var index);
+        var shortcut = IsDestinationShortcut(category);
+        _destinationShortcut = shortcut ? category : null;
         var page = (shortcut ? "destinations" : category) switch
         {
             "general" => SettingsGeneralPanel, "start" => SettingsStartPanel, "worker" => SettingsWorkerPanel,
@@ -38,15 +66,11 @@ public partial class MainWindow
             button.Style = (Style)FindResource(active ? "SettingsSelectedNavigationStyle" : "SettingsNavigationStyle");
             if (active && button.IsVisible) button.BringIntoView();
         }
-        if (shortcut && DestinationPlatformKey != category)
+        if (shortcut && !MatchesPlatform(DestinationPlatformKey, category))
         {
-            var saved = _destinations.FirstOrDefault(p => p.Options.Platform == category);
+            var saved = _destinations.FirstOrDefault(p => MatchesPlatform(p.Options.Platform, category));
             if (saved != null) DestinationSettingsList.SelectedItem = saved;
-            else
-            {
-                ResetDestinationEditor();
-                DestinationPlatform.SelectedIndex = index;
-            }
+            else ResetDestinationEditor();
         }
         SettingsContentScroll.ScrollToTop();
     }

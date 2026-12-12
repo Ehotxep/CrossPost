@@ -34,7 +34,7 @@ public partial class MainWindow
         Grid.SetColumnSpan(EnglishEditor,narrow ? 3 : 1); EnglishEditor.Margin = new(0,narrow ? 14 : 0,0,0);
     }
     private void ShowTextSettings(object sender,RoutedEventArgs e)
-    { SelectSettingsCategory("texts"); SwitchView(SettingsView); }
+    => OpenSettingsSection(SettingsTextsNav, e);
     private void RefreshWorkerBadge()
     {
         if (WorkerTopText is null) return;

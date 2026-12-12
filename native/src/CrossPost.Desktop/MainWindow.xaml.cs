@@ -288,6 +288,7 @@ public partial class MainWindow : Window
     }
     private void ApplyMode()
     {
+        RefreshSettingsConnections();
         var options = CurrentOptions;
         RenderTargetSummary();
 

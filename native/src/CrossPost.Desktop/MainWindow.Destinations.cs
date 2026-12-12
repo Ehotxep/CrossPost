@@ -37,6 +37,7 @@ public partial class MainWindow
             ExtraDestinationHeading.Visibility = _destinations.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         finally { _refreshingDestinations = false; }
+        RefreshSettingsConnections();
     }
     private void ExtraDestinationChanged(object sender, RoutedEventArgs e)
     {
@@ -47,9 +48,9 @@ public partial class MainWindow
         PlatformPicker.SelectedIndex = choice.Profile.Options.Platform == "discord" ? 1 : 0;
         RenderTargetSummary(); _draftTimer.Stop(); _draftTimer.Start();
     }
-    private void ShowDestinations(object sender, RoutedEventArgs e) { SelectSettingsCategory("destinations"); SwitchView(SettingsView); }
+    private void ShowDestinations(object sender, RoutedEventArgs e) => OpenSettingsSection(SettingsDestinationsNav, e);
     private void NewDestination(object sender, RoutedEventArgs e) { if (!_busy) ResetDestinationEditor(); }
-    private string DestinationPlatformKey => DestinationPlatform.SelectedIndex switch { 1 => "discord", 2 => "vk", 3 => "deviantart", 4 => "floofgens", 5 => "blep.art", 6 => "e621", 7 => "vk-browser", 8 => "reddit", 9 => "joyreactor", 10 => "x", _ => "telegram" };
+    private string DestinationPlatformKey => DestinationPlatform.SelectedValue as string ?? "telegram";
     private void ResetDestinationEditor()
     {
         _editingDestination = null; DestinationSettingsList.SelectedItem = null; DestinationName.Clear(); DestinationAddress.Clear(); DestinationTopic.Clear(); DestinationVkGroup.Clear(); DestinationSecret.Clear();
@@ -57,7 +58,7 @@ public partial class MainWindow
         LoadVkIdDestination(null);
         LoadBrowserDestination(null);
         DestinationBooruUser.Clear(); DestinationBooruTags.Clear(); DestinationBooruSources.IsChecked = false;
-        DestinationPlatform.SelectedIndex = 0; DestinationDemo.IsChecked = DestinationEnabled.IsChecked = true;
+        DestinationPlatform.SelectedValue = _destinationShortcut ?? "telegram"; DestinationDemo.IsChecked = DestinationEnabled.IsChecked = true;
         DestinationPngOriginals.IsChecked = DestinationPngDiscussion.IsChecked = DestinationTelegramSpoiler.IsChecked = false;
         DestinationSpoiler.IsChecked = false; DestinationEmbeds.IsChecked = true; DestinationRating.SelectedIndex = 0;
         DestinationEditorHeading.Text = "Новое назначение"; UpdateDestinationEditorVisibility();
@@ -84,7 +85,7 @@ public partial class MainWindow
     {
         if (_busy || DestinationSettingsList.SelectedItem is not DestinationProfile profile) return;
         _editingDestination = profile.Id; DestinationEditorHeading.Text = "Изменить назначение";
-        DestinationName.Text = profile.Name; DestinationPlatform.SelectedIndex = profile.Options.Platform switch { "discord" => 1, "vk" => 2, "deviantart" => 3, "floofgens" => 4, "blep.art" => 5, "e621" => 6, "vk-browser" => 7, "reddit" => 8, "joyreactor" => 9, "x" => 10, _ => 0 };
+        DestinationName.Text = profile.Name; DestinationPlatform.SelectedValue = profile.Options.Platform;
         LoadBrowserDestination(profile);
         DestinationBooruUser.Text = BooruClient.Supports(profile.Options.Platform) ? profile.Options.Chat : "";
         DestinationBooruTags.Text = profile.Options.BooruTags;
