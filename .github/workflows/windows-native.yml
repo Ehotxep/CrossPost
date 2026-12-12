@@ -225,6 +225,10 @@ jobs:
           path: native-release
       - uses: actions/download-artifact@v4
         with:
+          name: CrossPost-Native-Setup-${{ needs.build.outputs.version }}-win-x64
+          path: native-setup
+      - uses: actions/download-artifact@v4
+        with:
           name: CrossPost-Native-UI-${{ needs.build.outputs.version }}-win-x64
           path: native-ui
       - name: Publish tagged native version
@@ -233,6 +237,12 @@ jobs:
         run: |
           version='${{ needs.build.outputs.version }}'
           test "$GITHUB_REF_NAME" = "native-v$version"
+          archive="native-release/CrossPost-Native-Prototype-$version-win-x64.zip"
+          setup="native-setup/CrossPost-Native-$version-win-x64-Setup.exe"
+          for asset in "$archive" "$setup"; do
+            test -s "$asset"
+            printf '%s  %s\n' "$(cat "$asset.sha256")" "$asset" | sha256sum --check -
+          done
           flags=()
           if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" native-release/*.zip native-release/*.sha256 native-ui/11-compose-python-design.png native-ui/12-publications-python-design.png --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" --latest=false --title "CrossPost Native $version" --notes-file native/RELEASE-NOTES.md
+          gh release create "$GITHUB_REF_NAME" "$archive" "$archive.sha256" "$setup" "$setup.sha256" native-ui/11-compose-python-design.png native-ui/12-publications-python-design.png --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" --latest=false --title "CrossPost Native $version" --notes-file native/RELEASE-NOTES.md
