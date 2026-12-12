@@ -16,6 +16,8 @@ public partial class MainWindow
         TextCard.SizeChanged += (_,_) => UpdateResponsiveLayout();
         SelectSettingsCategory("general"); UpdateResponsiveLayout(); RefreshWorkerBadge();
     }
+    // Two 272 px fields, a 24 px gap and 42 px of card borders and padding.
+    private const double BilingualMinWidth = 610;
     private void UpdateResponsiveLayout()
     {
         if (MainContent is null || TextCard is null) return;
@@ -24,7 +26,7 @@ public partial class MainWindow
         SettingsRail.Width = width < 950 ? 192 : 230;
         TaggerBadge.Visibility = width < 890 ? Visibility.Collapsed : Visibility.Visible;
         PublicationColumn.Width = new(sidebar); HistoryDetailsColumn.Width = new(sidebar);
-        var narrow = TextCard.ActualWidth > 0 && TextCard.ActualWidth < 660;
+        var narrow = TextCard.ActualWidth > 0 && TextCard.ActualWidth < BilingualMinWidth;
         var bilingual = SelectedTextLanguage != "ru" || _platformTexts.Values.Any(t => !t.Enabled && t.Language is "en" or "both")
             || EnglishTitleInput.Text.Length > 0 || EnglishBodyInput.Text.Length > 0;
         EnglishEditor.Visibility = RussianHeading.Visibility = bilingual ? Visibility.Visible : Visibility.Collapsed;
@@ -53,7 +55,8 @@ public partial class MainWindow
         foreach (var (_,label,options) in rows)
         {
             var destination = options.Demo ? "ДЕМО" : options.Chat.Length>0 ? options.Chat : "Не настроено";
-            label.Text = destination+" · "+Draft.LanguageName(CurrentDraft.LanguageFor(options.Platform))
+            var language = CurrentDraft.LanguageFor(options.Platform);
+            label.Text = destination+" · "+(language == "both" ? "RU + EN" : Draft.LanguageName(language))
                 + (DestinationRouting.Accepts(options.RatingRule, SelectedBlueskyLabel) ? "" : " · не подходит рейтингу");
             label.ToolTip = label.Text;
         }

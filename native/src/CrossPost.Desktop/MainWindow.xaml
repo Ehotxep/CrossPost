@@ -78,7 +78,7 @@
          <Button x:Name="FileDropButton" Style="{StaticResource DropAreaStyle}" Click="PickImage">
           <StackPanel HorizontalAlignment="Center">
            <TextBlock Text="Перетащите картинки, GIF или видео" Foreground="#B4B9C6" FontWeight="SemiBold" HorizontalAlignment="Center" />
-           <TextBlock Text="или нажмите, чтобы выбрать. Ctrl+V вставит из буфера. До 10 файлов." TextAlignment="Center" MaxWidth="350" Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center" />
+           <TextBlock Text="или нажмите, чтобы выбрать. Ctrl+V вставит из буфера. До 10 файлов." TextAlignment="Center" MaxWidth="450" Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center" />
           </StackPanel>
          </Button>
          <ListBox x:Name="ImageList" MaxHeight="220" Background="Transparent" BorderThickness="0" SelectionChanged="ImageSelected" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled" AllowDrop="True"
@@ -285,8 +285,8 @@
        <StackPanel x:Name="ComposeActions" Grid.Row="1">
         <Grid Height="46">
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="46"/></Grid.ColumnDefinitions>
-         <Button x:Name="SendButton" Style="{StaticResource PrimaryButtonStyle}" Content="Опубликовать сейчас" Click="SendPost" Margin="0" Padding="3"/>
-         <Button x:Name="ScheduleToggle" Grid.Column="1" Background="#394284" BorderBrush="#394284" Margin="2,0,0,0" ToolTip="Запланировать" AutomationProperties.Name="Запланировать" Click="ToggleSchedule">
+         <Button x:Name="SendButton" Border.CornerRadius="10,0,0,10" Style="{StaticResource PrimaryButtonStyle}" Content="Опубликовать сейчас" Click="SendPost" Margin="0" Padding="3"/>
+         <Button x:Name="ScheduleToggle" Border.CornerRadius="0,10,10,0" Grid.Column="1" Background="#394284" BorderBrush="#394284" Margin="2,0,0,0" ToolTip="Запланировать" AutomationProperties.Name="Запланировать" Click="ToggleSchedule">
           <Grid Width="16" Height="16"><Ellipse Stroke="White" StrokeThickness="1.4"/><Path Data="M8,3 L8,8 L11,10" Stroke="White" StrokeThickness="1.4"/></Grid>
          </Button>
         </Grid>
