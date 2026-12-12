@@ -34,7 +34,7 @@ public partial class MainWindow
         var nativeRoot = Path.GetFullPath(App.DataFolder);
         bool Contains(string a, string b) => a.Equals(b, StringComparison.OrdinalIgnoreCase) || a.StartsWith(Path.TrimEndingDirectorySeparator(b) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
         if (Contains(source, nativeRoot) || Contains(nativeRoot, source)) throw new InvalidOperationException("Выберите отдельную папку Python-версии.");
-        if (!new[] { "publish.json", "ui.json", "posts.db" }.Any(name => File.Exists(Path.Combine(source, name))))
+        if (!new[] { "publish.json", "ui.json", "templates.json", "posts.db" }.Any(name => File.Exists(Path.Combine(source, name))))
             throw new InvalidOperationException("Не найдены данные CrossPost. Нужна папка данных, а не папка исходного кода.");
         await SaveDraftAsync(); _draftTimer.Stop();
         MainContent.IsEnabled = false;
@@ -71,7 +71,11 @@ public partial class MainWindow
     {
         if (_migration is null) return;
         MigrationItems.ItemsSource = _migration.Items;
-        MigrationSummary.Text = $"Записей для проверки: {_migration.Items.Length}.\n" + string.Join("\n", _migration.Notes);
+        MigrationSummary.Text = _migration.Summary() + "\n" + string.Join("\n", _migration.Notes);
+        MigrationTelegram.IsChecked = MigrationDiscord.IsChecked = MigrationBluesky.IsChecked = false;
+        MigrationSignatures.IsChecked = MigrationHashtags.IsChecked = MigrationTranslation.IsChecked = MigrationReplace.IsChecked = false;
+        MigrationChannels.ItemsSource = MigrationWebhooks.ItemsSource = null;
+        MigrationSignatures.IsEnabled = MigrationHashtags.IsEnabled = false;
         try
         {
             using var archive = await EncryptedProfileArchive.OpenAsync(_migration.Archive, UnwrapMigrationKey);
@@ -88,9 +92,10 @@ public partial class MainWindow
             MigrationHashtags.IsEnabled = settings.Hashtags is not null;
             if (settings.UnsupportedDiscordWebhooks > 0)
                 MigrationSummary.Text += $"\nСсылок Discord, которые не удалось распознать: {settings.UnsupportedDiscordWebhooks}. Они сохранены в защищённой копии.";
-            MigrationTelegram.IsChecked = MigrationDiscord.IsChecked = MigrationBluesky.IsChecked = MigrationSignatures.IsChecked = MigrationHashtags.IsChecked = false;
         }
-        catch (Exception error) when (error is IOException or CryptographicException or System.Text.Json.JsonException)
+        catch (System.Text.Json.JsonException)
+        { MigrationSummary.Text += "\nНастройки подключений не удалось прочитать. Остальные разделы доступны отдельно."; }
+        catch (Exception error) when (error is IOException or CryptographicException)
         { MigrationSummary.Text += "\nКопия недоступна для чтения. Настройки не изменены; выберите исходную папку и повторите перенос."; }
     }
     private async void ApplyMigrationSettings(object sender, RoutedEventArgs e) => await RunOperation(ApplyMigrationSettingsAsync);
@@ -250,18 +255,11 @@ public partial class MainWindow
         var report = await Task.Run(async () =>
         {
             using var archive = await EncryptedProfileArchive.OpenAsync(migration.Archive, UnwrapMigrationKey, ct);
-            var temporary = Path.Combine(archive.Folder, "history-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(temporary);
-            try
-            {
-                foreach (var name in new[] { "posts.db", "posts.db-wal" })
-                    if (archive.Files.Any(f => f.Path == name)) await archive.CopyAsync(name, Path.Combine(temporary, name), ct);
-                return await new LegacyImporter(_store).ImportAsync(Path.Combine(temporary, "posts.db"), ct, progress,
-                    sourceIdentity: Path.Combine(migration.Source, "posts.db"), retainSource: false);
-            }
-            finally { Directory.Delete(temporary, true); }
+            return await PythonProfile.ImportHistoryAsync(archive, _store, ct, progress);
         }, ct);
         await LoadLibraryAsync();
-        MigrationSummary.Text += $"\nИстория: добавлено публикаций {report.Publications}, замеров {report.Measurements}. Повторный импорт не создаёт дубликатов.";
+        MigrationSummary.Text += $"\nИстория: добавлено публикаций {report.Publications}, замеров {report.Measurements}. Повторный импорт не создаёт дубликатов.\n"
+            + string.Join("\n", report.Notes);
         StatusLabel.Text = "История и статистика перенесены. Исходная база остаётся в защищённой копии.";
     });
     private async void OpenMigrationArchive(object sender, RoutedEventArgs e)
@@ -282,6 +280,16 @@ public partial class MainWindow
             await ShowMigrationAsync(); StatusLabel.Text = "Защищённая копия открыта.";
         });
     }
+    private async void VerifyMigrationArchive(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        if (_migration is not { } migration) throw new InvalidOperationException("Сначала создайте или откройте защищённую копию.");
+        MainContent.IsEnabled = false;
+        var progress = new Progress<string>(text => StatusLabel.Text = text);
+        using var archive = await EncryptedProfileArchive.OpenAsync(migration.Archive, UnwrapMigrationKey, ct);
+        await Task.Run(() => archive.VerifyAsync(ct, progress), ct);
+        StatusLabel.Text = $"Целостность защищённой копии подтверждена. Проверено файлов — {archive.Files.Length}.";
+    });
+
     private async void RestoreMigrationArchive(object sender, RoutedEventArgs e)
     {
         if (_busy || _migration is null) return;

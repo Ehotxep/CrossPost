@@ -10,14 +10,21 @@ public record ProfileFile(string Path, string Id, long Length);
 // File names and contents are encrypted. Only the platform-specific wrapper sees the archive key.
 public sealed class EncryptedProfileArchive : IDisposable
 {
+    private const int ManifestLimit = 32 * 1024 * 1024;
     private const int ChunkSize = 1024 * 1024;
     private readonly byte[] _key;
+    private readonly Dictionary<string, ProfileFile> _paths;
     public string Folder { get; }
     public ProfileFile[] Files { get; }
     public string Source { get; }
     private record Manifest(string Source, ProfileFile[] Files);
     private EncryptedProfileArchive(string folder, byte[] key, ProfileFile[] files, string source)
-    { Folder = folder; _key = key; Files = files; Source = source; }
+    {
+        Folder = folder; _key = key; Files = files; Source = source;
+        _paths = files.ToDictionary(file => file.Path, StringComparer.Ordinal);
+    }
+    private ProfileFile Lookup(string relative) => _paths.TryGetValue(relative, out var file)
+        ? file : throw new FileNotFoundException("Файл отсутствует в копии профиля.");
 
     public static async Task<EncryptedProfileArchive> CreateAsync(string source, string folder,
         Func<byte[], byte[]> wrapKey, CancellationToken ct = default, IProgress<string>? progress = null)
@@ -47,6 +54,8 @@ public sealed class EncryptedProfileArchive : IDisposable
             if (!inventory.SequenceEqual(Inventory(source, ct)))
                 throw new IOException("Данные Python изменились во время копирования. Закройте Python-версию и её браузеры, затем повторите.");
             using var manifest = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(new Manifest(source, files.ToArray())));
+            if (manifest.Length > ManifestLimit)
+                throw new IOException("Список файлов превышает допустимый размер защищённой копии.");
             using (var output = File.Create(Path.Combine(folder, "manifest.bin")))
                 await TransformAsync(manifest, output, key, "manifest", true, ct);
             return new(folder, key, files.ToArray(), source);
@@ -81,7 +90,7 @@ public sealed class EncryptedProfileArchive : IDisposable
         {
             using var input = File.OpenRead(Path.Combine(folder, "manifest.bin"));
             using var output = new MemoryStream();
-            await TransformAsync(input, output, key, "manifest", false, ct, 32 * 1024 * 1024);
+            await TransformAsync(input, output, key, "manifest", false, ct, ManifestLimit);
             var manifest = JsonSerializer.Deserialize<Manifest>(output.ToArray()) ?? throw new IOException("Нет списка файлов архива.");
             var files = manifest.Files;
             if (files.Any(f => !SafePath(f.Path) || f.Id.Length != 8 || !f.Id.All(char.IsAsciiDigit) || f.Length < 0)
@@ -96,7 +105,7 @@ public sealed class EncryptedProfileArchive : IDisposable
 
     public async Task<byte[]> ReadAsync(string relative, int limit = 8 * 1024 * 1024, CancellationToken ct = default)
     {
-        var file = Files.SingleOrDefault(f => f.Path == relative) ?? throw new FileNotFoundException("Файл отсутствует в копии профиля.");
+        var file = Lookup(relative);
         using var input = File.OpenRead(Path.Combine(Folder, file.Id + ".bin"));
         using var output = new MemoryStream();
         await TransformAsync(input, output, _key, file.Id, false, ct, limit);
@@ -105,7 +114,7 @@ public sealed class EncryptedProfileArchive : IDisposable
     }
     public async Task CopyAsync(string relative, string destination, CancellationToken ct = default)
     {
-        var file = Files.Single(f => f.Path == relative);
+        var file = Lookup(relative);
         var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destination))!);
         try
@@ -120,9 +129,25 @@ public sealed class EncryptedProfileArchive : IDisposable
         }
         finally { File.Delete(temporary); }
     }
+    public async Task VerifyAsync(CancellationToken ct = default, IProgress<string>? progress = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        for (var index = 0; index < Files.Length; index++)
+        {
+            var file = Files[index];
+            progress?.Report($"Проверяю защищённую копию… {index + 1} / {Files.Length}");
+            using var input = File.OpenRead(Path.Combine(Folder, file.Id + ".bin"));
+            // Authenticate every block, including files that are not used by the native editor.
+            if (await TransformAsync(input, Stream.Null, _key, file.Id, false, ct, file.Length) != file.Length)
+                throw new IOException("Размер файла не совпадает со списком архива.");
+        }
+    }
+
     public async Task RestoreAsync(string destination, CancellationToken ct = default)
     {
         destination = Path.GetFullPath(destination);
+        if (IsInside(destination, Source) || IsInside(destination, Folder))
+            throw new InvalidOperationException("Восстановите файлы за пределами исходного профиля и защищённой копии.");
         if (Directory.Exists(destination) || File.Exists(destination)) throw new IOException("Для восстановления нужна новая папка.");
         Directory.CreateDirectory(destination);
         try
@@ -136,7 +161,7 @@ public sealed class EncryptedProfileArchive : IDisposable
         }
         catch { Directory.Delete(destination, true); throw; }
     }
-    private static async Task TransformAsync(Stream input, Stream output, byte[] key, string id, bool encrypt,
+    private static async Task<long> TransformAsync(Stream input, Stream output, byte[] key, string id, bool encrypt,
         CancellationToken ct, long limit = long.MaxValue)
     {
         var header = new byte[8];
@@ -145,7 +170,8 @@ public sealed class EncryptedProfileArchive : IDisposable
         var length = BinaryPrimitives.ReadInt64LittleEndian(header);
         if (length < 0 || length > limit) throw new IOException("Файл превышает допустимый размер.");
         using var aes = new AesGcm(key, 16);
-        var plain = new byte[ChunkSize]; var cipher = new byte[ChunkSize];
+        var bufferSize = (int)Math.Min(ChunkSize, length);
+        var plain = new byte[bufferSize]; var cipher = new byte[bufferSize];
         var nonce = new byte[12]; var tag = new byte[16];
         try
         {
@@ -173,6 +199,7 @@ public sealed class EncryptedProfileArchive : IDisposable
             if (input.ReadByte() != -1) throw new IOException("Лишние данные после конца файла.");
         }
         finally { CryptographicOperations.ZeroMemory(plain); }
+        return length;
     }
     public void Dispose() => CryptographicOperations.ZeroMemory(_key);
 }

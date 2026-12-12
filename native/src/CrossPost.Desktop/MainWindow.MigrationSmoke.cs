@@ -22,10 +22,10 @@ public partial class MainWindow
         {
             File.Copy(Path.Combine(App.DataFolder, "first.png"), Path.Combine(source, "uploads", "0123456789abcdef", "original.png"));
             await File.WriteAllTextAsync(Path.Combine(source, "publish.json"), """
-                {"telegram":{"bot_token":"123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","channels":[{"id":"-100123","title":"Imported demo","originals":"reply"},{"id":"-100124","title":"Second demo","rating":"nsfw"}],"group":{"id":"-100777","title":"Forum","sfw_topic":17}},"discord":{"webhooks":[{"name":"Imported art","url":"https://discord.com/api/webhooks/123456789/abcdefghijklmnopqrstuvwxyz123456789"},{"name":"Imported second","url":"https://discord.com/api/webhooks/987654321/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","rating":"nsfw"}]},"bluesky":{"handle":"imported.bsky.social"},"hashtags":{"constant":["Лиса"],"position":"end","use":{"discord":false}},"signatures":{"platforms":{"telegram":{"sfw":"Импортированная подпись"}}},"unknown_key":"archive-secret"}
+                {"telegram":{"bot_token":"123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","channels":[{"id":"-100123","title":"Imported demo","originals":"reply"},{"id":"-100124","title":"Second demo","rating":"nsfw"}],"group":{"id":"-100777","title":"Forum","sfw_topic":17}},"discord":{"webhooks":[{"name":"Imported art","url":"https://discord.com/api/webhooks/123456789/abcdefghijklmnopqrstuvwxyz123456789"},{"name":"Imported second","url":"https://discord.com/api/webhooks/987654321/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","rating":"nsfw"}]},"bluesky":{"handle":"imported.bsky.social"},"hashtags":{"constant":["Лиса"],"position":"end","use":{"discord":false}},"signatures":{"platforms":{"telegram":{"sfw":"Импортированная подпись"}}},"platform_texts_enabled":{"vk":true},"unknown_key":"archive-secret"}
                 """);
             await File.WriteAllTextAsync(Path.Combine(source, "ui.json"), """
-                {"draft":{"title":"Из Python","text":"Проверка переноса","files":["0123456789abcdef"],"variants":{"en":{"title":"Imported","text":"English body"}}}}
+                {"draft":{"title":"Из Python","text":"Проверка переноса","files":["0123456789abcdef"],"platform_texts":{"vk":{"enabled":true,"text":"VK override"}},"variants":{"en":{"title":"Imported","text":"English body"}}}}
                 """);
             SelectSettingsCategory("migration"); SwitchView(SettingsView);
             if (!SettingsMigrationPanel.IsVisible || SettingsGeneralPanel.IsVisible) throw new InvalidOperationException("Migration settings navigation failed");
@@ -35,6 +35,7 @@ public partial class MainWindow
                 throw new InvalidOperationException("Migration inventory or account selection failed");
             using (var archive = await EncryptedProfileArchive.OpenAsync(_migration.Archive, UnwrapMigrationKey))
             {
+                await archive.VerifyAsync();
                 var settings = await PythonProfile.SettingsAsync(archive);
                 if (settings.TelegramToken != "123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") throw new InvalidOperationException("DPAPI archive did not recover API token");
                 var refused = false;
@@ -42,6 +43,19 @@ public partial class MainWindow
                 catch (CryptographicException) { refused = true; }
                 if (!refused) throw new InvalidOperationException("Wrong DPAPI archive context accepted");
             }
+            var originalText = CurrentDraft;
+            var configured = await ConfiguredTextPlatformsAsync();
+            try
+            {
+                LoadDraftTexts(_migration.Items.Single().Draft, configured);
+                ImportedTextPicker.SelectedValue = "vk";
+                if (_variantPlatform != "vk" || CustomBodyInput.Text != "VK override" || !PreviewText.Text.Contains("VK override"))
+                    throw new InvalidOperationException("Imported VK text unavailable for review");
+                CustomBodyInput.Text = "Edited VK text";
+                if (CurrentDraft.ForPlatform("vk").Text != "Edited VK text" || CurrentDraft.ForPlatform("vk-browser").Text != "VK override")
+                    throw new InvalidOperationException("Editing an imported text changed another platform");
+            }
+            finally { LoadDraftTexts(originalText, configured); UpdatePreview(); }
             await CaptureWindowAsync("09-python-migration");
             MigrationReplace.IsChecked = true; MigrationTelegram.IsChecked = MigrationDiscord.IsChecked = MigrationBluesky.IsChecked = MigrationSignatures.IsChecked = MigrationHashtags.IsChecked = true;
             MigrationChannels.SelectedIndex = MigrationWebhooks.SelectedIndex = 0;

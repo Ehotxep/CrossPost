@@ -16,6 +16,60 @@ internal static class MigrationChecks
     }
     // Test wrapper only. Production uses current-user Windows DPAPI, exercised by the WPF smoke test.
     private static byte[] Wrap(byte[] key) => key.ToArray();
+    public static async Task CheckPythonProfileAsync(string source)
+    {
+        var root = Root();
+        try
+        {
+            var store = new Store(Path.Combine(root, "native"));
+            await store.InitializeAsync();
+            for (var pass = 0; pass < 2; pass++)
+            {
+                var folder = Path.Combine(root, $"archive-{pass}");
+                using (await EncryptedProfileArchive.CreateAsync(source, folder, Wrap)) { }
+                using var archive = await EncryptedProfileArchive.OpenAsync(folder, Wrap);
+                await archive.VerifyAsync();
+                var record = await PythonProfile.PrepareAsync(archive, archive.Source, Path.Combine(root, $"media-{pass}"));
+                Check(record.Items.Length == 9 && record.SkippedItems == 0 && record.SkippedAttachments == 0, "Inventory mismatch");
+                Check(record.Items.Count(i => i.Kind == "Архив расписания") == 4 && record.Items.Count(i => i.Kind == "Расписание") == 2,
+                    "Unexpected schedule classification");
+                Check(!JsonSerializer.Serialize(record).Contains("fixture-private-field"), "Unknown private settings escaped the archive");
+                Check(await store.ImportPythonDraftsAsync(record) == (1 - pass, pass), "Draft reimport mismatch");
+                Check(await store.ImportPythonTemplatesAsync(record) == (1 - pass, pass), "Template reimport mismatch");
+                var saved = (await store.SavedDraftsAsync()).Single();
+                var draft = saved.Editor.Draft;
+                Check(saved.Ready && saved.Editor.Platforms.Length == 0 && saved.Editor.Destinations.Length == 0
+                    && draft.Images.Length == 2 && draft.AltFor(0) == "Первый" && draft.AltFor(1) == "Второй", "Lost order, ALT or status");
+                foreach (var path in draft.Images)
+                {
+                    var uid = Path.GetFileNameWithoutExtension(path);
+                    Check(File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(Directory.GetFiles(Path.Combine(source, "uploads", uid)).Single())),
+                        "Copied attachment does not match its source");
+                }
+                Check(draft.ForPlatform("vk").Title == "VK title" && draft.ForPlatform("vk-browser").Text == "English"
+                    && draft.ForPlatform("reddit").Text == "Combined", "Platform override lost or repeated");
+                var template = (await store.PublicationTemplatesAsync()).Single();
+                Check(template.ImportWarnings!.Any(w => w.Contains("Исключений")) && template.Platforms.Length == 0
+                    && template.Destinations.Length == 0 && template.Content.Images.Length == 0, "Unsafe template migration");
+                var report = await PythonProfile.ImportHistoryAsync(archive, store);
+                var library = await store.LibraryAsync();
+                var album = library.Posts.Single();
+                Check(report.Publications == 1 - pass && report.Measurements == 2 * (1 - pass) && report.ArchivedSchedules == 6
+                    && album.ExternalIds.SequenceEqual(["42", "43"]) && album.Target == "-100777"
+                    && album.Published == DateTimeOffset.Parse("2026-01-02T03:04:05Z")
+                    && library.Metrics.Count == 2 && library.LatestMetrics[album.Id].Values.Views == 100, "History/album/measurement mismatch");
+                Check((await store.QueueAsync()).Count == 0 && (await store.HistoryAsync()).Count == 0, "Import started a job");
+                Check(!Directory.EnumerateDirectories(folder).Any(), "Unencrypted database staging retained");
+                var restored = Path.Combine(root, $"restored-{pass}");
+                await archive.RestoreAsync(restored);
+                foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+                    Check(File.ReadAllBytes(file).SequenceEqual(File.ReadAllBytes(Path.Combine(restored, Path.GetRelativePath(source, file)))),
+                        "Restored file differs from Python original");
+            }
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     public static async Task RunAsync(Func<string, Func<Task>, Task> run)
     {
         await run("profile archive streams large/empty files; encrypted names and data round-trip without touching source", async () =>
@@ -34,6 +88,9 @@ internal static class MigrationChecks
                 foreach (var file in Directory.GetFiles(archivePath)) Check(!Encoding.UTF8.GetString(await File.ReadAllBytesAsync(file)).Contains(Encoding.UTF8.GetString(secret)), "Plaintext secret leaked");
                 Check(!Encoding.UTF8.GetString(await File.ReadAllBytesAsync(Path.Combine(archivePath, "manifest.bin"))).Contains("publish.json"), "Manifest paths leaked");
                 using var reopened = await EncryptedProfileArchive.OpenAsync(archivePath, Wrap);
+                await reopened.VerifyAsync();
+                await Fails(() => reopened.RestoreAsync(Path.Combine(source, "nested")));
+                await Fails(() => reopened.RestoreAsync(Path.Combine(archivePath, "nested")));
                 Check(reopened.Source == source, "Stable source identity missing");
                 var restored = Path.Combine(root, "recovered"); await reopened.RestoreAsync(restored);
                 foreach (var (file, hash) in before)
@@ -59,6 +116,7 @@ internal static class MigrationChecks
                 {
                     await File.WriteAllBytesAsync(path, modified);
                     await Fails(async () => { await archive.ReadAsync("a"); });
+                    await Fails(() => archive.VerifyAsync());
                     var destination = Path.Combine(root, "failed");
                     await Fails(() => archive.RestoreAsync(destination)); Check(!Directory.Exists(destination), "Partial plaintext restore left behind");
                 }
@@ -189,6 +247,72 @@ internal static class MigrationChecks
                 Check(await store.ImportPythonTemplatesAsync(record with { Items = reordered }) == (0, 1)
                     && (await store.PublicationTemplatesAsync()).Single().Name == "Template", "Template import depended on order or overwrote an existing template");
                 Check(!Directory.GetDirectories(archive.Folder, "reading-*").Any(), "Plaintext database staging retained");
+            }
+            finally { Directory.Delete(root, true); }
+        });
+        await run("migration isolates corrupt sections, detects changed media and preserves ALT and shared tags", async () =>
+        {
+            var root = Root();
+            try
+            {
+                var source = Path.Combine(root, "source");
+                foreach (var uid in new[] { "1111111111111111", "2222222222222222" })
+                {
+                    var dir = Directory.CreateDirectory(Path.Combine(source, "uploads", uid));
+                    await File.WriteAllTextAsync(Path.Combine(dir.FullName, "file.png"), uid);
+                }
+                await File.WriteAllTextAsync(Path.Combine(source, "uploads", "1111111111111111.sha256"), new string('0', 64));
+                await File.WriteAllTextAsync(Path.Combine(source, "ui.json"), """
+                    {"draft":{"title":"Valid","files":["1111111111111111","2222222222222222"],"alts":{"2222222222222222":"Keep ALT"},
+                    "booru_posts":{"e6ai":{"tags":{"2222222222222222":["common","only_here"]}},
+                    "e621":{"tags":{"2222222222222222":["common"]}},"floofgens":{"tags":{"2222222222222222":["common"]}}}}}
+                    """);
+                await File.WriteAllTextAsync(Path.Combine(source, "templates.json"), "{");
+                await File.WriteAllTextAsync(Path.Combine(source, "posts.db"), "not SQLite");
+                using var archive = await EncryptedProfileArchive.CreateAsync(source, Path.Combine(root, "archive"), Wrap);
+                var media = Path.Combine(root, "media");
+                var profile = await PythonProfile.PrepareAsync(archive, source, media);
+                var item = profile.Items.Single();
+                Check(item.Draft.Title == "Valid" && item.Draft.Images.Length == 1 && item.Draft.AltFor(0) == "Keep ALT"
+                    && item.Draft.BooruTagsFor(0) == "common" && Directory.GetFiles(media).Length == 1, "Corrupt attachment displaced ALT or tags");
+                Check(profile.SkippedAttachments == 1 && item.Warnings.Any(w => w.Contains("Контрольная сумма"))
+                    && profile.Notes.Any(n => n.Contains("templates.json")) && profile.Notes.Any(n => n.Contains("posts.db")),
+                    "Incomplete migration was not reported");
+                Check(!Directory.EnumerateDirectories(archive.Folder).Any(), "Database retained after failure");
+                await archive.VerifyAsync();
+            }
+            finally { Directory.Delete(root, true); }
+        });
+        await run("draft profiles override global languages without enabling targets or exposing excluded credentials", async () =>
+        {
+            var root = Root();
+            try
+            {
+                var source = Directory.CreateDirectory(Path.Combine(root, "source")).FullName;
+                await File.WriteAllTextAsync(Path.Combine(source, "publish.json"), """
+                    {"modules":{"translation":true},"text_lang":{"vk":"main","x":"en"},"platform_texts_enabled":{"e621":true},
+                    "legacy_booru_site":"e621"}
+                    """);
+                await File.WriteAllTextAsync(Path.Combine(source, "ui.json"), """
+                    {"draft":{"title":"Название","text":"Основной","variants":{"en":{"title":"Title","text":"Body"}},
+                    "profile":{"platforms":["vk","bad-private-value"],"vk":{"include_title":false},"text_lang":{"vk":"en"},
+                    "deviantart":{"subscriber_only":true}},"exclude":["hidden-secret"],
+                    "platform_texts":{"e6ai":{"enabled":true,"text":"Site text"}}}}
+                    """);
+                await File.WriteAllTextAsync(Path.Combine(source, "templates.json"), """
+                    {"items":[{"id":"same","draft":{"text":"first"}},{"id":"same","draft":{"text":"second"}},null]}
+                    """);
+                using var archive = await EncryptedProfileArchive.CreateAsync(source, Path.Combine(root, "archive"), Wrap);
+                var profile = await PythonProfile.PrepareAsync(archive, source, Path.Combine(root, "media"));
+                var item = profile.Items.Single(i => i.Key == "current");
+                Check(item.Draft.ForPlatform("vk").PlainText == "Body" && item.Draft.ForPlatform("x").Title == "Title"
+                    && item.Draft.ForPlatform("e621").Text == "Site text" && item.Draft.ForPlatform("blep.art").Text == "Основной",
+                    "Title settings, language or legacy Booru alias lost");
+                Check(item.Warnings.Any(w => w.Contains("DeviantArt")) && item.Warnings.Any(w => w.Contains("ВКонтакте"))
+                    && !string.Join(" ", item.Warnings).Contains("bad-private-value") && !JsonSerializer.Serialize(profile).Contains("hidden-secret"),
+                    "Unsafe profile review hints");
+                Check(profile.SkippedItems == 2 && profile.Items.Single(i => i.Kind == "Шаблон").Draft.Text == "first",
+                    "Duplicate template silently replaced its original");
             }
             finally { Directory.Delete(root, true); }
         });

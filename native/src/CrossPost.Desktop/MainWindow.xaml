@@ -199,6 +199,8 @@
          </WrapPanel>
          <Expander Header="Язык и отдельный текст площадки" Margin="0,10,0,0"><Border Margin="0,8,0,0" Style="{StaticResource InsetPanelStyle}">
           <StackPanel>
+           <ComboBox x:Name="ImportedTextPicker" Visibility="Collapsed" AutomationProperties.Name="Варианты текста из Python"
+                     SelectionChanged="ImportedTextChanged" DisplayMemberPath="Value" SelectedValuePath="Key" Margin="0,0,0,8" />
            <TextBlock x:Name="PlatformTextHeading" Text="Текст для Telegram" FontWeight="SemiBold" />
            <WrapPanel Margin="0,6,0,6">
             <TextBlock Text="Язык площадки" VerticalAlignment="Center" Margin="0,0,12,0" />
@@ -713,6 +715,7 @@
          <Button Content="Открыть выбранное в редакторе…" Click="OpenMigrationDraft" HorizontalAlignment="Left" />
          <Button Content="Импортировать историю и статистику из копии" Click="ImportMigrationHistory" HorizontalAlignment="Left" />
          <Button Content="Открыть существующую защищённую копию…" Click="OpenMigrationArchive" HorizontalAlignment="Left" />
+         <Button Content="Проверить целостность копии" Click="VerifyMigrationArchive" HorizontalAlignment="Left" />
          <Button Content="Восстановить исходные файлы из копии…" Click="RestoreMigrationArchive" HorizontalAlignment="Left" />
          <TextBlock Text="Защищённая копия открывается только текущим пользователем Windows на этом ПК. При восстановлении исходные файлы, включая API-ключи, будут записаны в выбранную новую папку в исходном виде. Внешние папки моделей/экспортов не включены." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,12,0,0" />
         </StackPanel>

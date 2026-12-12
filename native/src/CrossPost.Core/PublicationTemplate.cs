@@ -1,7 +1,7 @@
 namespace CrossPost.Core;
 
 public sealed record PublicationTemplate(Guid Id, string Name, DateTimeOffset Updated,
-    Draft Content, string[] Platforms, string[] Destinations, bool ImportedFromPython = false)
+    Draft Content, string[] Platforms, string[] Destinations, bool ImportedFromPython = false, string[]? ImportWarnings = null)
 {
     public const int NameLimit = 80;
 
@@ -10,6 +10,7 @@ public sealed record PublicationTemplate(Guid Id, string Name, DateTimeOffset Up
         ImagePath = null,
         AdditionalImagePaths = null,
         AltTexts = null,
+        BooruImageTags = null,
         PlatformTexts = draft.PlatformTexts is null ? null : new(draft.PlatformTexts),
         Signatures = null,
         HashtagSettings = null
@@ -21,7 +22,8 @@ public sealed record PublicationTemplate(Guid Id, string Name, DateTimeOffset Up
         {
             ImagePath = editor.Draft.ImagePath,
             AdditionalImagePaths = editor.Draft.AdditionalImagePaths,
-            AltTexts = editor.Draft.AltTexts
+            AltTexts = editor.Draft.AltTexts,
+            BooruImageTags = editor.Draft.BooruImageTags
         },
         Platforms = [.. Platforms],
         Destinations = [.. Destinations]

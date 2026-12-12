@@ -76,6 +76,10 @@ jobs:
           python -m playwright install chromium
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B tests/browser/test_bridge.py -v
+      - name: Verify migration from a disposable Python profile with SQLite WAL
+        env:
+          CROSSPOST_PYTHON_SOURCE: ${{ github.workspace }}/python-reference
+        run: python -B tests/migration/test_python_profile.py
       - name: Publish standalone Windows application
         run: dotnet publish src/CrossPost.Desktop -c Release -r win-x64 --self-contained true --no-restore -o artifacts/win-x64
       - name: Publish independent updater and package files

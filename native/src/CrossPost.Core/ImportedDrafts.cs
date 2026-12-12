@@ -15,7 +15,7 @@ public sealed partial class Store
     public Task<(int Added, int Existing)> ImportPythonTemplatesAsync(MigrationRecord profile, CancellationToken ct = default) =>
         ImportPythonItemsAsync(profile, "template:", "python-template", PublicationTemplatePrefix, (item, id, updated) =>
             new PublicationTemplate(id, MigrationName(item, PublicationTemplate.NameLimit), updated,
-                PublicationTemplate.TemplateContent(item.Draft), [], [], ImportedFromPython: true), ct);
+                PublicationTemplate.TemplateContent(item.Draft), [], [], ImportedFromPython: true, ImportWarnings: item.Warnings), ct);
 
     private static string MigrationName(MigrationItem item, int limit) => string.IsNullOrWhiteSpace(item.Name)
         ? SavedDraft.DefaultName(item.Draft, limit) : SavedDraft.LimitName(item.Name, limit);

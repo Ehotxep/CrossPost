@@ -283,21 +283,21 @@ public partial class MainWindow : Window
 
         SendButton.Content = "Опубликовать сейчас";
         DestinationLabel.Text = options.Demo ? "Основное подключение: демонстрационный канал" : "Основное подключение: " + options.Chat;
-        PreviewHeading.Text = "Предпросмотр текста " + CurrentPlatformLabel;
     }
     private void UpdatePreview()
     {
+        PreviewHeading.Text = "Предпросмотр текста " + PublishLimits.Name(_variantPlatform);
         var source = CurrentDraft;
         try
         {
-            var draft = source.ForPlatform(CurrentOptions.Platform);
-            var content = CurrentOptions.Platform == "bluesky" ? BlueskyText.Build(draft.PlainText).Text : draft.PlainText;
+            var draft = source.ForPlatform(_variantPlatform);
+            var content = _variantPlatform == "bluesky" ? BlueskyText.Build(draft.PlainText).Text : draft.PlainText;
             PreviewText.Text = content.Length > 0 ? content : "Без текста";
-            var overLimit = PublishLimits.Count(content, CurrentOptions.Platform) > PublishLimits.Text(CurrentOptions.Platform)
-                || (CurrentOptions.Platform == "bluesky" && System.Text.Encoding.UTF8.GetByteCount(content) > 3000);
+            var overLimit = PublishLimits.Count(content, _variantPlatform) > PublishLimits.Text(_variantPlatform)
+                || (_variantPlatform == "bluesky" && System.Text.Encoding.UTF8.GetByteCount(content) > 3000);
             CountLabel.Foreground = overLimit ? System.Windows.Media.Brushes.Salmon : System.Windows.Media.Brushes.LightSlateGray;
-            CountLabel.Text = $"{PublishLimits.Count(content, CurrentOptions.Platform)} / {PublishLimits.Text(CurrentOptions.Platform)} символов • {Draft.LanguageName(source.LanguageFor(CurrentOptions.Platform))}" + (overLimit ? " • Превышен лимит текста" : "") +
-                (CurrentOptions.Platform == "telegram" && _images.Count > 0 && draft.PlainText.Length > 1024
+            CountLabel.Text = $"{PublishLimits.Count(content, _variantPlatform)} / {PublishLimits.Text(_variantPlatform)} символов • {Draft.LanguageName(source.LanguageFor(_variantPlatform))}" + (overLimit ? " • Превышен лимит текста" : "") +
+                (_variantPlatform == "telegram" && _images.Count > 0 && draft.PlainText.Length > 1024
                     ? $" • Текст уйдёт отдельным сообщением перед {(_images.Any(Draft.IsVideo) ? "видео" : "фото")}" : "");
         }
         catch (InvalidOperationException error) { CountLabel.Foreground = System.Windows.Media.Brushes.Salmon; PreviewText.Text = "Текст для этой площадки ещё не готов."; CountLabel.Text = error.Message; }

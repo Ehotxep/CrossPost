@@ -46,7 +46,8 @@ public partial class PublicationTemplatesWindow : Window
     {
         if (SelectedTemplate is not { } template) return;
         Confirm(PublicationTemplateAction.Apply, "Применение шаблона",
-            $"Заменить текст, параметры и назначения текущего черновика шаблоном «{template.Name}»? Файлы и ALT сохранятся.");
+            $"Заменить текст, параметры и назначения текущего черновика шаблоном «{template.Name}»? Файлы, ALT и теги вложений сохранятся."
+            + (template.ImportWarnings is { Length: > 0 } warnings ? "\n\n" + string.Join("\n", warnings) : ""));
     }
 
     private void DeleteTemplate(object sender, RoutedEventArgs e)

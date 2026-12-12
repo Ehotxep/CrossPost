@@ -3,6 +3,12 @@ using System.Text;
 using System.Text.Json;
 using CrossPost.Core;
 
+if (args is ["--python-profile", var profilePath])
+{
+    await MigrationChecks.CheckPythonProfileAsync(profilePath);
+    return 0;
+}
+
 if (args is ["--managed-jtp", var python])
 {
     await ManagedTaggerChecks.RunModelAsync(python);

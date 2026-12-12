@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
@@ -17,12 +19,22 @@ public record MigrationItem(string Key, string Kind, string Name, Draft Draft, s
     public override string ToString() => $"{Kind}: {Name}";
 }
 public record MigrationRecord(string Archive, string Source, MigrationItem[] Items, string[] Notes, bool HasSavedDraftMetadata = false,
-    bool HasStableTemplateKeys = false);
+    bool HasStableTemplateKeys = false, int SkippedAttachments = 0, int SkippedItems = 0)
+{
+    public string Summary()
+    {
+        int Count(string prefix) => Items.Count(i => i.Key.StartsWith(prefix, StringComparison.Ordinal));
+        var attachments = Items.SelectMany(item => item.Draft.Images).Distinct().Count();
+        return $"Текущих черновиков — {Count("current")}, сохранённых — {Count("saved_drafts:")}, шаблонов — {Count("template:")}.\n"
+            + $"Заданий для проверки — {Count("scheduled:")}. В очередь ничего не добавлено.\n"
+            + $"Скопировано уникальных вложений — {attachments}. Пропущено вложений — {SkippedAttachments}, записей — {SkippedItems}.";
+    }
+}
 public record MigrationSettings(AppOptions Telegram, string TelegramToken, MigrationDestination[] Channels,
     DiscordOptions Discord, string[] Webhooks, MigrationDestination[] DiscordDestinations, BlueskyOptions Bluesky,
     MigrationDestination[] TelegramTopics, string[] TelegramNotes, int UnsupportedDiscordWebhooks, Dictionary<string, PublicationSignature> Signatures, PublicationHashtags? Hashtags);
 
-public static class PythonProfile
+public static partial class PythonProfile
 {
     private static JsonElement Property(JsonElement value, string key) => value.ValueKind == JsonValueKind.Object && value.TryGetProperty(key, out var item) ? item : default;
     private static string Text(JsonElement value, string key) => Property(value, key) is var item && item.ValueKind == JsonValueKind.String ? item.GetString() ?? "" : item.ValueKind == JsonValueKind.Number ? item.GetRawText() : "";
@@ -248,57 +260,97 @@ public static class PythonProfile
     public static async Task<MigrationRecord> PrepareAsync(EncryptedProfileArchive archive, string source, string mediaFolder, CancellationToken ct = default)
     {
         var items = new List<MigrationItem>(); var notes = new List<string>();
-        var publish = await JsonAsync(archive, "publish.json", ct);
-        var ui = await JsonAsync(archive, "ui.json", ct);
-        var media = new Dictionary<string, string>(StringComparer.Ordinal);
-        async Task Add(string key, string kind, string name, JsonElement raw, bool ready = false, DateTimeOffset? updated = null)
+        var skippedAttachments = 0;
+        var skippedItems = 0;
+        async Task<JsonElement> Section(string path)
         {
-            if (raw.ValueKind != JsonValueKind.Object) { notes.Add("Не удалось разобрать один из черновиков; исходник сохранён в защищённой копии."); return; }
+            try
+            {
+                var section = await JsonAsync(archive, path, ct);
+                if (section.ValueKind is JsonValueKind.Object or JsonValueKind.Undefined) return section;
+            }
+            catch (JsonException) { }
+            notes.Add($"Не удалось прочитать {path}. Этот раздел остался в защищённой копии.");
+            return default;
+        }
+        var publish = await Section("publish.json");
+        var ui = await Section("ui.json");
+        var uploads = archive.Files.Where(file => file.Path.StartsWith("uploads/", StringComparison.Ordinal))
+            .Select(file => file.Path.Split('/')).Where(parts => parts.Length == 3).ToLookup(parts => parts[1], parts => parts[2]);
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        var media = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var digests = archive.Files.Where(f => f.Path.EndsWith(".sha256", StringComparison.Ordinal)).ToDictionary(f => f.Path);
+        async Task<bool> MatchesDigest(string uid, string target)
+        {
+            if (!digests.TryGetValue($"uploads/{uid}.sha256", out var digest)) return true;
+            if (digest.Length > 128) return false;
+            var expected = Encoding.ASCII.GetString(await archive.ReadAsync(digest.Path, 128, ct)).Trim();
+            using var input = File.OpenRead(target);
+            var actual = Convert.ToHexString(await SHA256.HashDataAsync(input, ct));
+            return actual.Equals(expected, StringComparison.OrdinalIgnoreCase);
+        }
+        async Task Add(string key, string kind, string name, JsonElement raw, bool ready = false, DateTimeOffset? updated = null, int excludedTargets = 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (raw.ValueKind != JsonValueKind.Object || !keys.Add(key)) { skippedItems++; return; }
             var warnings = new List<string>(); var images = new List<string>(); var alts = new List<string>();
-            foreach (var file in Array(Property(raw, "files")))
+            var tags = new List<string>();
+            var files = Property(raw, "files");
+            if (files.ValueKind is not (JsonValueKind.Array or JsonValueKind.Undefined or JsonValueKind.Null))
+            {
+                warnings.Add("Список вложений не распознан.");
+                skippedAttachments++;
+            }
+            foreach (var file in Array(files))
             {
                 var uid = file.ValueKind == JsonValueKind.String ? file.GetString() ?? "" : Text(file, "id");
-                if (uid.Length != 16 || !uid.All(char.IsAsciiHexDigit)) { warnings.Add("Не распознан идентификатор вложения."); continue; }
-                var candidates = archive.Files.Where(f => f.Path.StartsWith("uploads/" + uid + "/", StringComparison.Ordinal)
-                    && !f.Path[("uploads/" + uid + "/").Length..].Contains('/')).ToArray();
-                if (candidates.Length != 1) { warnings.Add("Исходное вложение отсутствует или неоднозначно: " + uid); continue; }
-                var relative = candidates[0].Path; var extension = Path.GetExtension(relative).ToLowerInvariant();
-                if (!Draft.IsEditorMedia(relative)) { warnings.Add("Формат сохранён в копии; редактор принимает JPEG, PNG, GIF, MP4 и WebM."); continue; }
+                if (uid.Length != 16 || !uid.All(char.IsAsciiHexDigit)) { skippedAttachments++; warnings.Add("Не распознан идентификатор вложения."); continue; }
+                var candidates = uploads[uid].Take(2).ToArray();
+                if (candidates.Length != 1) { skippedAttachments++; warnings.Add("Исходное вложение отсутствует или неоднозначно: " + uid); continue; }
+                var relative = $"uploads/{uid}/{candidates[0]}";
+                var extension = Path.GetExtension(relative).ToLowerInvariant();
+                if (!Draft.IsEditorMedia(relative)) { skippedAttachments++; warnings.Add("Формат сохранён в копии. Редактор принимает JPEG, PNG, GIF, MP4 и WebM."); continue; }
                 if (!media.TryGetValue(uid, out var target))
                 {
                     target = Path.Combine(mediaFolder, uid + extension);
-                    await archive.CopyAsync(relative, target, ct); media[uid] = target;
+                    await archive.CopyAsync(relative, target, ct);
+                    bool matches;
+                    try { matches = await MatchesDigest(uid, target); }
+                    catch { File.Delete(target); throw; }
+                    if (!matches) { File.Delete(target); target = null; }
+                    media[uid] = target;
                 }
-                if (!images.Contains(target)) { images.Add(target); alts.Add(Text(Property(raw, "alts"), uid)); }
+                if (target is null)
+                {
+                    skippedAttachments++;
+                    warnings.Add("Контрольная сумма вложения не совпала с данными Python. Файл оставлен в копии — " + uid);
+                    continue;
+                }
+                if (images.Contains(target)) continue;
+                images.Add(target);
+                alts.Add(Text(Property(raw, "alts"), uid));
+                tags.Add(ReadSharedTags(raw, uid, warnings));
             }
             var english = Property(Property(raw, "variants"), "en");
-            var platformTexts = new Dictionary<string, PlatformText>();
-            foreach (var platform in new[] { "telegram", "discord", "bluesky" })
-            {
-                var custom = Property(Property(raw, "platform_texts"), platform);
-                var templateLanguage = kind == "Шаблон" ? Text(Property(Property(raw, "profile"), "text_lang"), platform) : "";
-                var configuredLanguage = templateLanguage.Length > 0 ? templateLanguage
-                    : Flag(Property(publish, "modules"), "translation") ? Text(Property(publish, "text_lang"), platform) : "";
-                var language = configuredLanguage switch { "en" => "en", "both" => "both", _ => "ru" };
-                var enabled = Flag(custom, "enabled") && Flag(Property(publish, "platform_texts_enabled"), platform);
-                var fallback = language == "en" ? english : raw;
-                var customTitle = Property(custom, "title").ValueKind == JsonValueKind.String ? Text(custom, "title") : Text(fallback, "title");
-                var text = Property(custom, "text").ValueKind == JsonValueKind.String ? Text(custom, "text") : Text(fallback, "text");
-                platformTexts[platform] = language == "en"
-                    ? new(enabled, EnglishTitle: customTitle, EnglishText: text, Language: language, Initialized: custom.ValueKind == JsonValueKind.Object)
-                    : new(enabled, customTitle, text, Language: language, Initialized: custom.ValueKind == JsonValueKind.Object);
-            }
+            var platformTexts = ReadPlatformTexts(publish, raw, english, warnings,
+                Math.Max(excludedTargets, Array(Property(raw, "exclude")).Length));
             var label = Text(raw, "rating") switch { "erotic" or "q" or "questionable" => "erotic", "explicit" or "e" or "nsfw" => "explicit", _ => "sfw" };
-            warnings.Add("Перед отправкой проверьте подпись, ссылки, хештеги, язык и площадки: профили и правила Python пока автоматически не применяются.");
-            if (kind == "Расписание" || kind == "Архив расписания") warnings.Add(kind == "Архив расписания" ? "Это архивное задание: оно уже могло быть отправлено. Проверьте историю и площадку перед повтором; в рабочую очередь оно не добавлено." : "Задание на паузе для проверки. В рабочую очередь не добавлено; назначьте время заново после проверки.");
+            warnings.Add("Перед отправкой проверьте подпись, ссылки, теги, язык и площадки. Правила отправки Python не включаются автоматически.");
+            if (kind == "Архив расписания")
+                warnings.Add("Задание уже могло быть отправлено. Проверьте историю и площадку перед повтором. В рабочую очередь оно не добавлено.");
+            if (kind == "Расписание")
+                warnings.Add("Задание на паузе для проверки. В рабочую очередь не добавлено. Назначьте время заново после проверки.");
             var draft = new Draft(Text(raw, "title"), Text(raw, "text"), images.FirstOrDefault(), images.Skip(1).ToArray(), alts.ToArray(), label,
                 Text(english, "title"), Text(english, "text"), PlatformTexts: platformTexts,
-                IncludeSignature: Flag(raw, "signature", true), Hashtags: ReadHashtags(Property(raw, "hashtags")));
+                IncludeSignature: Flag(raw, "signature", true), Hashtags: ReadHashtags(Property(raw, "hashtags")),
+                BooruImageTags: tags.Any(tag => tag.Length > 0) ? tags.ToArray() : null);
             items.Add(new(key, kind, string.IsNullOrWhiteSpace(name) ? draft.Title is { Length: > 0 } title ? title : "Без названия" : name, draft, warnings.Distinct().ToArray(), ready, updated));
         }
         var current = Property(ui, "draft");
-        if (current.ValueKind == JsonValueKind.Object) await Add("current", "Текущий черновик", "", current);
-        var templates = await JsonAsync(archive, "templates.json", ct);
+        if (current.ValueKind is not (JsonValueKind.Null or JsonValueKind.Undefined)) await Add("current", "Текущий черновик", "", current);
+        var templates = await Section("templates.json");
+        if (templates.ValueKind == JsonValueKind.Object && Property(templates, "items").ValueKind != JsonValueKind.Array)
+            notes.Add("Список шаблонов не распознан. Исходный файл доступен в защищённой копии.");
         foreach (var template in Array(Property(templates, "items")))
         {
             var id = Text(template, "id");
@@ -306,56 +358,58 @@ public static class PythonProfile
             var draft = Property(template, "draft");
             var updated = DateTimeOffset.TryParse(Text(template, "updated"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal,
                 out var timestamp) ? timestamp : (DateTimeOffset?)null;
-            await Add(key, "Шаблон", Text(template, "name"), draft.ValueKind == JsonValueKind.Object ? draft : template, updated: updated);
+            await Add(key, "Шаблон", Text(template, "name"), draft.ValueKind == JsonValueKind.Undefined ? template : draft,
+                updated: updated, excludedTargets: Array(Property(template, "excluded_targets")).Length);
         }
         if (archive.Files.Any(f => f.Path == "posts.db"))
         {
-            var temporary = Path.Combine(archive.Folder, "reading-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(temporary);
             try
             {
-                var database = Path.Combine(temporary, "posts.db");
-                foreach (var name in new[] { "posts.db", "posts.db-wal" })
-                    if (archive.Files.Any(f => f.Path == name)) await archive.CopyAsync(name, Path.Combine(temporary, name), ct);
-                using var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = database, Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString());
-                await connection.OpenAsync(ct);
-                foreach (var (table, kind) in new[] { ("saved_drafts", "Черновик"), ("scheduled", "Расписание") })
+                await WithDatabaseAsync(archive, async connection =>
                 {
-                    using var schema = connection.CreateCommand(); schema.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=$name"; schema.Parameters.AddWithValue("$name", table);
-                    if (Convert.ToInt32(await schema.ExecuteScalarAsync(ct)) == 0) continue;
-                    using var command = connection.CreateCommand(); command.CommandText = "SELECT * FROM " + table;
-                    using var reader = await command.ExecuteReaderAsync(ct);
-                    var columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToHashSet();
-                    if (!columns.Contains("draft") || !columns.Contains("id")) { notes.Add("Неизвестная структура " + kind + "; данные доступны в защищённой копии."); continue; }
-                    while (await reader.ReadAsync(ct))
+                    foreach (var (table, kind) in new[] { ("saved_drafts", "Черновик"), ("scheduled", "Расписание") })
                     {
-                        try
+                        using var schema = connection.CreateCommand(); schema.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=$name"; schema.Parameters.AddWithValue("$name", table);
+                        if (Convert.ToInt32(await schema.ExecuteScalarAsync(ct)) == 0) continue;
+                        using var command = connection.CreateCommand(); command.CommandText = "SELECT * FROM " + table;
+                        using var reader = await command.ExecuteReaderAsync(ct);
+                        var columns = Enumerable.Range(0, reader.FieldCount).Select(reader.GetName).ToHashSet();
+                        if (!columns.Contains("draft") || !columns.Contains("id")) { notes.Add("Неизвестная структура " + kind + "; данные доступны в защищённой копии."); continue; }
+                        while (await reader.ReadAsync(ct))
                         {
-                            using var json = JsonDocument.Parse(reader["draft"].ToString() ?? "{}");
-                            var name = columns.Contains("name") ? reader["name"].ToString() ?? "" : Text(json.RootElement, "title");
-                            var itemKind = kind;
-                            if (table == "scheduled")
+                            try
                             {
-                                var state = columns.Contains("state") ? reader["state"].ToString() ?? "" : "неизвестно";
-                                var due = columns.Contains("run_at") ? reader["run_at"].ToString() ?? "" : "";
-                                name += " · " + due + " · " + state;
-                                if (state is "done" or "completed" or "cancelled" or "failed" or "partial" or "unknown") itemKind = "Архив расписания";
+                                using var json = JsonDocument.Parse(reader["draft"].ToString() ?? "{}");
+                                var name = columns.Contains("name") ? reader["name"].ToString() ?? "" : Text(json.RootElement, "title");
+                                var itemKind = kind;
+                                if (table == "scheduled")
+                                {
+                                    var state = columns.Contains("state") ? reader["state"].ToString() ?? "" : "неизвестно";
+                                    var due = columns.Contains("run_at") ? reader["run_at"].ToString() ?? "" : "";
+                                    name += " · " + due + " · " + state;
+                                    if (state is not ("pending" or "missed")) itemKind = "Архив расписания";
+                                }
+                                var ready = table == "saved_drafts" && columns.Contains("status") && reader["status"].ToString() == "ready";
+                                var updated = table == "saved_drafts" && columns.Contains("updated")
+                                    && DateTimeOffset.TryParse(reader["updated"].ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)
+                                        ? date : (DateTimeOffset?)null;
+                                await Add(table + ":" + reader["id"], itemKind, name, json.RootElement, ready, updated);
                             }
-                            var ready = table == "saved_drafts" && columns.Contains("status") && reader["status"].ToString() == "ready";
-                            var updated = table == "saved_drafts" && columns.Contains("updated")
-                                && DateTimeOffset.TryParse(reader["updated"].ToString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var date)
-                                    ? date : (DateTimeOffset?)null;
-                            await Add(table + ":" + reader["id"], itemKind, name, json.RootElement, ready, updated);
+                            catch (JsonException) { skippedItems++; }
                         }
-                        catch (JsonException) { notes.Add("Повреждённый черновик сохранён только в защищённой копии."); }
                     }
-                }
+                    return true;
+                }, ct);
             }
-            finally { Directory.Delete(temporary, true); }
+            catch (Exception error) when (error is SqliteException { SqliteErrorCode: 11 or 26 } or InvalidDataException)
+            {
+                notes.Add("База posts.db повреждена. Проверьте исходную базу перед переносом черновиков и истории.");
+            }
         }
+        if (skippedItems > 0) notes.Add("Повреждённые записи и повторные идентификаторы остались в защищённой копии.");
         notes.Add("Исходная папка целиком сохранена в зашифрованной копии. Ключ доступен только текущему пользователю Windows на этом ПК.");
         notes.Add("API-ключи остальных площадок, сессии, правила теггера и неизвестные настройки сохранены в копии. Они ещё не активируются в C#; браузерные сессии могут потребовать повторного входа.");
         notes.Add("Внешние папки моделей и экспортов за пределами выбранного профиля не копируются. Настройки старой папки приложения при необходимости перенесите отдельно.");
-        return new(archive.Folder, source, items.ToArray(), notes.ToArray(), HasSavedDraftMetadata: true, HasStableTemplateKeys: true);
+        return new(archive.Folder, source, items.ToArray(), notes.ToArray(), HasSavedDraftMetadata: true, HasStableTemplateKeys: true, SkippedAttachments: skippedAttachments, SkippedItems: skippedItems);
     }
 }
