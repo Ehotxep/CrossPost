@@ -58,6 +58,8 @@ internal static class ManagedTaggerChecks
                 ["-I", "-c", "from PIL import Image; import sys; Image.new('RGB',(48,32),'navy').save(sys.argv[1])", photo], CancellationToken.None);
             var tags = await Tagger.SuggestAsync(settings, photo, 0, CancellationToken.None);
             Check(tags.Length > 0 && tags.Length <= 40, "JTP returned no labels from the real model");
+            await LocalMediaTool.RunAsync(settings.Python, ["-I", "tests/tagger/reference.py", settings.Data], CancellationToken.None,
+                onOutput: line => Console.WriteLine(line));
             Console.WriteLine($"PASS installed JTP PILOT² in isolated Python and inferred {tags.Length} tags on {device}");
         }
         finally { folder.Delete(true); }
