@@ -11,6 +11,7 @@ public partial class MainWindow
     private readonly Dictionary<string,(DateTime Modified,long Length,BitmapSource Bitmap)> _thumbnails = new(StringComparer.OrdinalIgnoreCase);
     private void InitializePythonLayout()
     {
+        PreviewKeyDown += PasteMedia;
         SizeChanged += (_,_) => UpdateResponsiveLayout();
         TextCard.SizeChanged += (_,_) => UpdateResponsiveLayout();
         SelectSettingsCategory("general"); UpdateResponsiveLayout(); RefreshWorkerBadge();
@@ -19,29 +20,18 @@ public partial class MainWindow
     {
         if (MainContent is null || TextCard is null) return;
         var width=MainContent.ActualWidth;
-        var sidebar = width>0 && width<1000 ? 280 : width>0 && width<1180 ? 320 : 380;
+        var sidebar = Math.Clamp(width * .28, 280, 360);
+        SettingsRail.Width = width < 950 ? 192 : 230;
+        TaggerBadge.Visibility = width < 890 ? Visibility.Collapsed : Visibility.Visible;
         PublicationColumn.Width = new(sidebar); HistoryDetailsColumn.Width = new(sidebar);
         var narrow = TextCard.ActualWidth > 0 && TextCard.ActualWidth < 660;
-        EnglishColumn.Width = narrow ? new(0) : new(1,GridUnitType.Star); BilingualGap.Width = new(narrow ? 0 : 24);
+        var bilingual = SelectedTextLanguage != "ru" || _platformTexts.Values.Any(t => !t.Enabled && t.Language is "en" or "both")
+            || EnglishTitleInput.Text.Length > 0 || EnglishBodyInput.Text.Length > 0;
+        EnglishEditor.Visibility = RussianHeading.Visibility = bilingual ? Visibility.Visible : Visibility.Collapsed;
+        EnglishColumn.Width = narrow || !bilingual ? new(0) : new(1,GridUnitType.Star);
+        BilingualGap.Width = new(narrow || !bilingual ? 0 : 24);
         Grid.SetRow(EnglishEditor,narrow ? 1 : 0); Grid.SetColumn(EnglishEditor,narrow ? 0 : 2);
         Grid.SetColumnSpan(EnglishEditor,narrow ? 3 : 1); EnglishEditor.Margin = new(0,narrow ? 14 : 0,0,0);
-    }
-    private void SelectSettingsCategory(string category)
-    {
-        var pages = new[] { ("general",SettingsGeneralPanel,SettingsGeneralNav), ("texts",SettingsTextsPanel,SettingsTextsNav), ("translation",SettingsTranslationPanel,SettingsTranslationNav), ("migration",SettingsMigrationPanel,SettingsMigrationNav), ("destinations",SettingsDestinationsPanel,SettingsDestinationsNav),
-            ("journal",SettingsJournalPanel,SettingsJournalNav), ("signatures",SettingsSignaturesPanel,SettingsSignaturesNav), ("hashtags",SettingsHashtagsPanel,SettingsHashtagsNav), ("telegram",SettingsTelegramPanel,SettingsTelegramNav), ("discord",SettingsDiscordPanel,SettingsDiscordNav), ("bluesky",SettingsBlueskyPanel,SettingsBlueskyNav) };
-        foreach (var (key,panel,button) in pages)
-        {
-            panel.Visibility = category==key ? Visibility.Visible : Visibility.Collapsed;
-            button.Style = (Style)FindResource(category==key ? "SettingsSelectedNavigationStyle" : "SettingsNavigationStyle");
-        }
-        SettingsContentScroll.ScrollToTop();
-    }
-    private async void ShowSettingsCategory(object sender,RoutedEventArgs e)
-    {
-        if (sender is not Button { Tag: string category }) return;
-        SelectSettingsCategory(category);
-        if (category == "journal") await Guard(() => LoadPublicationJournalAsync(0));
     }
     private void ShowTextSettings(object sender,RoutedEventArgs e)
     { SelectSettingsCategory("texts"); SwitchView(SettingsView); }
@@ -49,7 +39,7 @@ public partial class MainWindow
     {
         if (WorkerTopText is null) return;
         var running = WorkerProcess.IsRunning;
-        WorkerTopText.Text = running ? "Фоновая отправка" : "Очередь остановлена";
+        WorkerTopText.Text = running ? "Фоновая отправка" : "Отправка по требованию";
         WorkerTopLamp.Fill = (Brush)FindResource(running ? "GoodBrush" : "MutedBrush");
         WorkerTopButton.ToolTip = running ? "Очередь работает после закрытия окна. Нажмите, чтобы открыть её." : "Открыть очередь и управление фоновым процессом";
     }
@@ -59,7 +49,7 @@ public partial class MainWindow
         var count = rows.Count(row=>row.Item1.IsChecked==true && DestinationRouting.Accepts(row.Item3.RatingRule, SelectedBlueskyLabel))
             + DestinationRouting.Select(_destinations, _extraSelected, SelectedBlueskyLabel).Length;
         var selected = rows.Count(row=>row.Item1.IsChecked==true) + _extraSelected.Count;
-        SelectedDestinationCount.Text = count==0 ? "Не выбраны" : count==1 ? "1 место" : $"{count} места";
+        SelectedDestinationCount.Text = count==0 ? "Не выбраны" : $"{count} " + (count % 100 is >= 11 and <= 14 ? "мест" : (count % 10) switch { 1 => "место", 2 or 3 or 4 => "места", _ => "мест" });
         foreach (var (_,label,options) in rows)
         {
             var destination = options.Demo ? "ДЕМО" : options.Chat.Length>0 ? options.Chat : "Не настроено";

@@ -265,6 +265,7 @@ public partial class MainWindow : Window
         await InitializeBlueskyAsync(draft);
         await InitializeTextsAsync(draft);
         await InitializeTranslationAsync();
+        DisplayTaggerState(await _store.ReadDocumentAsync<TaggerSettings>(TaggerSettingsKey));
         await InitializeSignaturesAsync();
         await InitializeHashtagsAsync();
         await InitializeMigrationAsync();
@@ -295,6 +296,7 @@ public partial class MainWindow : Window
     }
     private void UpdatePreview()
     {
+        UpdateResponsiveLayout();
         PreviewHeading.Text = "Предпросмотр текста " + PublishLimits.Name(_variantPlatform);
         var source = CurrentDraft;
         try
@@ -324,6 +326,7 @@ public partial class MainWindow : Window
         while (_booruImageTags.Count < _images.Count) _booruImageTags.Add("");
         if (_booruImageTags.Count > _images.Count) _booruImageTags.RemoveRange(_images.Count, _booruImageTags.Count - _images.Count);
         ImageList.Visibility = _images.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        ImageLabel.Visibility = _images.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         FileDropButton.Visibility = _images.Count==0 ? Visibility.Visible : Visibility.Collapsed;
         MediaManageBar.Visibility = MediaPreviewExpander.Visibility = _images.Count==0 ? Visibility.Collapsed : Visibility.Visible;
         foreach (var key in _thumbnails.Keys.Where(key=>!_images.Contains(key,StringComparer.OrdinalIgnoreCase)).ToArray()) _thumbnails.Remove(key);
@@ -406,7 +409,12 @@ public partial class MainWindow : Window
     private void ShowCompose(object sender, RoutedEventArgs e) => SwitchView(ComposeView);
     private async void ShowHistory(object sender, RoutedEventArgs e)
     { SwitchView(HistoryView); await Guard(LoadHistoryAsync); }
-    private void ShowSettings(object sender, RoutedEventArgs e) { SelectSettingsCategory("general"); SwitchView(SettingsView); }
+    private void ShowSettings(object sender, RoutedEventArgs e)
+    {
+        SettingsSearch.Clear();
+        SwitchView(SettingsView);
+        SelectSettingsCategory(sender == UpdateNotice ? "general" : "telegram");
+    }
     private void SwitchView(UIElement view)
     {
         if (view == ComposeView) view = ComposeScreen;

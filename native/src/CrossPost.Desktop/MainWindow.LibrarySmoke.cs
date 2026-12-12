@@ -24,12 +24,16 @@ public partial class MainWindow
         await Task.Run(() => new LegacyImporter(_store).ImportAsync(sourcePath));
         _libraryMonth = new(2026, 11, 1); await LoadLibraryAsync(); SwitchView(LibraryView);
         Width = 850; Height = 650; UpdateLayout();
+        if (!CalendarDays.IsVisible || WorkList.IsVisible) throw new InvalidOperationException("Expected calendar as initial view");
+        ListMode.IsChecked = true; UpdateLayout();
+        if (CalendarDays.IsVisible || !WorkList.IsVisible) throw new InvalidOperationException("List toggle did not switch views");
         if (WorkList.Items.Count != 2 || CalendarDays.Items.Count != 42 || WorkList.ActualHeight < 60)
             throw new InvalidOperationException("Calendar/list layout or imported work visibility failed");
         var rows = WorkList.Items.Cast<WorkRow>().ToArray();
         foreach (var row in rows) WorkList.SelectedItems.Add(row);
         if (string.IsNullOrWhiteSpace(WorkDetails.Text)) throw new InvalidOperationException("Publication selection details missing");
         await _store.GroupWorksAsync(rows.Select(row => row.Id).ToArray(), false); await LoadLibraryAsync();
+        CalendarMode.IsChecked = true;
         SwitchView(LibraryStatsView); UpdateLayout();
         if (WorkList.Items.Count != 1 || TotalsList.Items.Count != 1 || TotalsList.Items[0] is not TotalsRow { Value.Views: 30, Publications: 1 })
             throw new InvalidOperationException("Merged work statistics use an older/summed publication");

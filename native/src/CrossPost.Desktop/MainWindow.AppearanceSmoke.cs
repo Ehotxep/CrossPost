@@ -74,6 +74,14 @@ public partial class MainWindow
         Readable(PlatformPicker.Foreground,PlatformPicker.Background,"platform combo");
         if (PreviewImage.Visibility != Visibility.Collapsed || ImageList.Visibility != Visibility.Collapsed || RemoveImageButton.IsEnabled)
             throw new InvalidOperationException("Empty media still reserves space or exposes active image actions");
+        if (EnglishEditor.IsVisible || TitleInput.ActualWidth < TextCard.ActualWidth - 50)
+            throw new InvalidOperationException("The empty Russian-only draft lost its full-width input");
+        if (SendButton.TranslatePoint(new Point(), this).Y >= TargetTelegram.TranslatePoint(new Point(), this).Y)
+            throw new InvalidOperationException("Publication actions must appear before the destinations");
+        ScheduleToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); UpdateLayout();
+        if (!ScheduleDate.IsVisible || !SendButton.IsVisible) throw new InvalidOperationException("Schedule action failed");
+        ScheduleToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        TextOptions.IsExpanded = true; UpdateLayout();
         PlatformPicker.IsDropDownOpen=true; UpdateLayout();
         if (PlatformPicker.Template.FindName("PART_Popup",PlatformPicker) is not Popup { Child: Border popup })
             throw new InvalidOperationException("Platform selector popup template is missing");
@@ -81,9 +89,22 @@ public partial class MainWindow
         PlatformPicker.SelectedIndex=1; PlatformPicker.IsDropDownOpen=false;
         if (CurrentOptions.Platform!="discord") throw new InvalidOperationException("Themed combo stopped changing platform");
         PlatformPicker.SelectedIndex=0;
+        TextOptions.IsExpanded = false; ComposeView.ScrollToTop();
+        SwitchView(LibraryStatsView);
+        await LoadLibraryAsync();
+        if (!StatsEmpty.IsVisible || StatsContent.IsVisible) throw new InvalidOperationException("Empty statistics screen missing");
+        await CaptureWindowAsync("15-statistics-empty");
         foreach (var (view,name) in new[] {((UIElement)QueueView,"02-queue-empty"), (HistoryView,"03-history-empty"), (SettingsView,"04-settings")})
         { SwitchView(view); await CaptureWindowAsync(name); if (ComposeActions.Visibility != Visibility.Collapsed) throw new InvalidOperationException("Publish footer leaked into another screen"); }
         SwitchView(SettingsView);
+        SettingsSearch.Text = "вк"; UpdateLayout();
+        if (!SettingsVkNav.IsVisible || SettingsGeneralNav.IsVisible) throw new InvalidOperationException("Settings search failed");
+        SettingsVkNav.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!SettingsDestinationsPanel.IsVisible || DestinationPlatformKey != "vk")
+            throw new InvalidOperationException("VK shortcut did not open the platform editor");
+        SettingsSearch.Text = "несуществующая настройка";
+        if (!NoSettingsFound.IsVisible) throw new InvalidOperationException("Missing no-results notice");
+        SettingsSearch.Clear(); ResetDestinationEditor();
         foreach (var (category,panel) in new[] { ("telegram",SettingsTelegramPanel), ("discord",SettingsDiscordPanel), ("bluesky",SettingsBlueskyPanel), ("texts",SettingsTextsPanel), ("migration",SettingsMigrationPanel) })
         {
             SelectSettingsCategory(category); UpdateLayout();

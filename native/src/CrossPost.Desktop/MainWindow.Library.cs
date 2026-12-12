@@ -41,6 +41,7 @@ public record CalendarCell(DateTime Date, string Day, string Detail, string Back
 }
 public record TotalsRow(PlatformTotals Value)
 {
+    public PublicationBadge Badge => PublicationBadge.For(Value.Platform);
     public string Platform => Value.Platform; public string Target => Value.Target; public int Publications => Value.Publications;
     public string ViewsLabel => Value.Views is { } value ? $"{value:N0} ({Value.WithViews}/{Publications})" : "—";
     public string ReactionsLabel => Value.Reactions is { } value ? $"{value:N0} ({Value.WithReactions}/{Publications})" : "—";
@@ -118,11 +119,11 @@ public partial class MainWindow
             {
                 var date = start.AddDays(index); var dayWorks = byDay.GetValueOrDefault(date) ?? [];
                 var scheduled = jobs.Count(job=>job.Due.ToLocalTime().Date == date);
-                return new CalendarCell(date, date.Day.ToString(), $"{date:d}: работ {dayWorks.Length}, заданий {scheduled}", "#21252E")
+                return new CalendarCell(date, date.Day.ToString(), $"{date:d}: работ {dayWorks.Length}, заданий {scheduled}", "#1E2129")
                 {
                     Works = dayWorks.Take(4).ToArray(), CountText = dayWorks.Length > 1 ? dayWorks.Length.ToString() : "",
                     PlanText = scheduled > 0 ? $"◷ {scheduled} в очереди" : "", MoreText = dayWorks.Length > 4 ? $"+{dayWorks.Length-4}" : "",
-                    Border = _libraryDay == date || date == DateTime.Today ? "#8B97FF" : "#262A34", Opacity = date.Month == _libraryMonth.Month ? 1 : .42
+                    Border = _libraryDay == date || date == DateTime.Today ? "#8B97FF" : "Transparent", Opacity = date.Month == _libraryMonth.Month ? 1 : .42
                 };
             }).ToArray();
             LibraryMonthLabel.Text = LibraryCulture.TextInfo.ToTitleCase(_libraryMonth.ToString("MMMM yyyy",LibraryCulture));
@@ -136,11 +137,22 @@ public partial class MainWindow
             LibraryDayHeading.Text = _libraryDay is { } chosen ? chosen.ToString("d MMMM · dddd",LibraryCulture) : "Публикации за месяц";
             LibrarySummary.Text = $"Работ: {works.Length} · публикаций: {posts.Length} · замеров: {_library.Metrics.Count} · без даты: {works.Count(w=>w.Date is null)}";
             TotalsList.ItemsSource = Library.Totals(_library).Select(row=>new TotalsRow(row)).ToArray();
+            StatsEmpty.Visibility = TotalsList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            StatsContent.Visibility = TotalsList.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
             UpdateCalendarSize();
         }
         finally { _renderingLibrary = false; }
         UpdateWorkInspector();
     }
+    private void LibraryModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (LibraryListBody == null) return;
+        var list = ListMode.IsChecked == true;
+        CalendarBody.Visibility = list ? Visibility.Collapsed : Visibility.Visible;
+        LibraryListBody.Visibility = list ? Visibility.Visible : Visibility.Collapsed;
+        LibraryScroll.ScrollToTop();
+    }
+
     private void CalendarSizeChanged(object sender, SizeChangedEventArgs e) => UpdateCalendarSize();
     private void UpdateCalendarSize()
     {
@@ -238,7 +250,7 @@ public partial class MainWindow
     private void SelectLibraryDay(object sender, RoutedEventArgs e)
     {
         if ((sender as FrameworkElement)?.Tag is DateTime date)
-        { _libraryMonth = new(date.Year, date.Month, 1); _libraryDay = date; RenderLibrary(); }
+        { _libraryMonth = new(date.Year, date.Month, 1); _libraryDay = date; RenderLibrary(); ListMode.IsChecked = true; }
     }
     private void WorkSelected(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     { if (!_renderingLibrary) UpdateWorkInspector(); }

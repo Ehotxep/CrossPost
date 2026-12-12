@@ -59,6 +59,7 @@ public partial class MainWindow
         ActiveDraftLabel.Text = _activeSavedDraft is { } saved
             ? $"{saved.Name} · {(saved.Ready ? "Готов" : "В работе")}"
             : "Черновик сохраняется автоматически";
+        ActiveDraftLabel.Visibility = _activeSavedDraft == null ? Visibility.Collapsed : Visibility.Visible;
         ActiveDraftLabel.ToolTip = ActiveDraftLabel.Text;
     }
 

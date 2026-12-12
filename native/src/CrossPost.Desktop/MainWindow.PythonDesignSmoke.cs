@@ -86,11 +86,16 @@ public partial class MainWindow
             if(WorkList.SelectedItem is not WorkRow selected || selected.Id!=fixture.Id || WorkInspector.Visibility!=Visibility.Visible || !WorkDetails.Text.Contains("60")) throw new InvalidOperationException("Calendar tile did not open its publication details");
             await CaptureWindowAsync("13-publication-details");
             CloseWorkInspector(this,new RoutedEventArgs());ClearLibraryDay(this,new RoutedEventArgs());
+            ListMode.IsChecked = true; UpdateLayout();
+            await CaptureWindowAsync("16-publications-list");
             var rows=WorkList.Items.Cast<WorkRow>().Take(2).ToArray();foreach(var row in rows)WorkList.SelectedItems.Add(row);
             if(!JoinWorksButton.IsEnabled)throw new InvalidOperationException("Card list lost multi-selection merge action");
-            WorkList.SelectedItems.Clear();Width=850;Height=650;UpdateLayout();LibraryScroll.ScrollToTop();
+            WorkList.SelectedItems.Clear();CalendarMode.IsChecked=true;Width=850;Height=650;UpdateLayout();LibraryScroll.ScrollToTop();
             if(CalendarDays.ActualWidth>LibraryColumns.ActualWidth || CalendarDays.ActualWidth<500)throw new InvalidOperationException("Calendar is clipped at the minimum window size");
             await CaptureWindowAsync("14-publications-minimum");
+            Width=1280;Height=860; SwitchView(LibraryStatsView);
+            if (!StatsContent.IsVisible || StatsEmpty.IsVisible) throw new InvalidOperationException("Missing populated statistics");
+            await CaptureWindowAsync("17-statistics");
             File.WriteAllText(Path.Combine(App.DataFolder,"python-design-smoke-ready.txt"),"Aligned bilingual editor, rating segments, full calendar, lazy thumbnails, metric cards and selection checked");
         }
         finally

@@ -23,6 +23,7 @@ public partial class MainWindow
         var result = await ManagedTagger.InstallAsync(http, Path.Combine(App.DataFolder, "tagger-runtime"), allowCpu, progress, ct);
         ct.ThrowIfCancellationRequested();
         await _store.SaveDocumentAsync(TaggerSettingsKey, result.Settings);
+        DisplayTaggerState(result.Settings);
         StatusLabel.Text = result.Device == "GPU" ? "Теггер JTP установлен и проверен на видеокарте." : "Теггер JTP установлен и проверен на процессоре.";
     });
 
@@ -36,6 +37,7 @@ public partial class MainWindow
         var device = await Tagger.CheckAsync(settings, ct);
         ct.ThrowIfCancellationRequested();
         await _store.SaveDocumentAsync(TaggerSettingsKey, settings with { UseGpu = device == "GPU" });
+        DisplayTaggerState(settings with { UseGpu = device == "GPU" });
         StatusLabel.Text = $"Теггер JTP подключён · {device}.";
     });
 

@@ -5,7 +5,7 @@
    <RowDefinition Height="*" />
    <RowDefinition Height="Auto" />
   </Grid.RowDefinitions>
-  <Border MinHeight="56" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="24,10">
+  <Border MinHeight="56" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1" Padding="28,10">
    <Grid>
     <Grid.ColumnDefinitions>
      <ColumnDefinition Width="Auto" />
@@ -21,19 +21,24 @@
      <Button x:Name="NavLibrary" Style="{StaticResource NavigationStyle}" Content="Публикации" Click="ShowLibrary" />
      <Button x:Name="NavStats" Style="{StaticResource NavigationStyle}" Content="Статистика" Click="ShowLibraryStats" />
      <Button x:Name="NavSettings" Style="{StaticResource NavigationStyle}" Content="Настройки" Click="ShowSettings" />
-    </WrapPanel>
-    <WrapPanel Grid.Column="2" VerticalAlignment="Center">
+
      <Button x:Name="UpdateNotice" Style="{StaticResource BadgeButtonStyle}" Content="Обновление" Click="ShowSettings" Visibility="Collapsed" />
-     <Button x:Name="WorkerTopButton" Style="{StaticResource BadgeButtonStyle}" Click="ShowQueue">
+     <Button Margin="16,0,10,0" x:Name="WorkerTopButton" Style="{StaticResource BadgeButtonStyle}" Click="ShowQueue">
       <StackPanel Orientation="Horizontal">
        <Ellipse x:Name="WorkerTopLamp" Fill="{StaticResource MutedBrush}" Width="7" Height="7" Margin="0,0,7,0" />
-       <TextBlock x:Name="WorkerTopText" Text="Очередь" FontSize="11" VerticalAlignment="Center" />
+       <TextBlock x:Name="WorkerTopText" Text="Очередь" FontSize="12" VerticalAlignment="Center" />
+      </StackPanel>
+     </Button>
+     <Button x:Name="TaggerBadge" Style="{StaticResource BadgeButtonStyle}" Click="ShowTaggerSettings" ToolTip="Настройки локальной модели JTP">
+      <StackPanel Orientation="Horizontal">
+       <Ellipse x:Name="TaggerLamp" Width="8" Height="8" Fill="#B15D59" Margin="0,0,7,0"/>
+       <TextBlock Text="Теггер" FontSize="12" VerticalAlignment="Center"/>
       </StackPanel>
      </Button>
     </WrapPanel>
    </Grid>
   </Border>
-  <Grid x:Name="MainContent" Grid.Row="1" MaxWidth="1320" Margin="28,22,28,16">
+  <Grid x:Name="MainContent" Grid.Row="1" MaxWidth="1320" Margin="28,24,28,12">
    <Grid x:Name="ComposeScreen">
     <Grid.RowDefinitions>
      <RowDefinition Height="Auto" />
@@ -41,12 +46,17 @@
     </Grid.RowDefinitions>
     <DockPanel Margin="0,0,0,18">
      <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
-      <TextBlock x:Name="ActiveDraftLabel" Text="Черновик сохраняется автоматически" Style="{StaticResource MutedTextStyle}"
-                 FontSize="12" MaxWidth="220" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,14,0" />
-      <Button Content="Сохранить" Click="SaveDraftClick" Style="{StaticResource CompactButtonStyle}" />
-      <Button Content="Черновики…" Click="ShowDraftCollection" Style="{StaticResource CompactButtonStyle}" />
-      <Button Content="Шаблоны…" Click="ShowPublicationTemplates" Style="{StaticResource CompactButtonStyle}" />
-      <Button Content="Новый черновик" Click="NewDraft" Style="{StaticResource CompactButtonStyle}" />
+      <TextBlock x:Name="ActiveDraftLabel" Visibility="Collapsed" Style="{StaticResource MutedTextStyle}" FontSize="12" MaxWidth="195" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,14,0"/>
+      <Button Content="Черновики" Click="ShowDraftCollection" Style="{StaticResource CompactButtonStyle}"/>
+      <Button Content="Шаблоны" Click="ShowPublicationTemplates" Style="{StaticResource CompactButtonStyle}"/>
+      <Button Content="⋯" ToolTip="Действия с черновиком" AutomationProperties.Name="Действия с черновиком" Click="ShowDraftActions" Style="{StaticResource CompactButtonStyle}" Margin="0">
+       <Button.ContextMenu>
+        <ContextMenu Background="{StaticResource Panel}" Foreground="{StaticResource TextBrush}" BorderBrush="{StaticResource LineBrush}">
+         <MenuItem Header="Сохранить" Click="SaveDraftClick"/>
+         <MenuItem Header="Новый черновик" Click="NewDraft"/>
+        </ContextMenu>
+       </Button.ContextMenu>
+      </Button>
      </WrapPanel>
      <TextBlock Text="Новый пост" Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center" />
     </DockPanel>
@@ -56,19 +66,19 @@
       <ColumnDefinition Width="16" />
       <ColumnDefinition x:Name="PublicationColumn" Width="380" />
      </Grid.ColumnDefinitions>
-     <ScrollViewer x:Name="ComposeView" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0">
+     <ScrollViewer x:Name="ComposeView" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0">
       <StackPanel>
        <Border x:Name="MediaCard" Style="{StaticResource CardStyle}" AllowDrop="True" DragOver="ImageFilesDragOver" Drop="ImageFilesDrop">
         <StackPanel>
          <DockPanel Margin="0,0,0,14">
-          <TextBlock Text="JPEG / PNG / GIF / MP4 / WebM" Style="{StaticResource MutedTextStyle}" FontSize="12" DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right" />
+          <TextBlock Text="JPEG, PNG, GIF, MP4 и WebM" Style="{StaticResource MutedTextStyle}" FontSize="12" DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right" />
+          <Button DockPanel.Dock="Right" Content="Подготовить видео…" Style="{StaticResource LinkButtonStyle}" Click="PrepareVideo" Margin="0,0,14,0"/>
           <TextBlock Text="Файлы" Style="{StaticResource SectionTitleStyle}" />
          </DockPanel>
          <Button x:Name="FileDropButton" Style="{StaticResource DropAreaStyle}" Click="PickImage">
           <StackPanel HorizontalAlignment="Center">
-           <TextBlock Text="" FontSize="1" Visibility="Collapsed" />
-           <TextBlock Text="Перетащите картинки сюда" FontWeight="SemiBold" HorizontalAlignment="Center" />
-           <TextBlock Text="До 10 изображений или одно видео." Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center" />
+           <TextBlock Text="Перетащите картинки, GIF или видео" Foreground="#B4B9C6" FontWeight="SemiBold" HorizontalAlignment="Center" />
+           <TextBlock Text="или нажмите, чтобы выбрать. Ctrl+V вставит из буфера. До 10 файлов." TextAlignment="Center" MaxWidth="350" Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="0,6,0,0" HorizontalAlignment="Center" />
           </StackPanel>
          </Button>
          <ListBox x:Name="ImageList" MaxHeight="220" Background="Transparent" BorderThickness="0" SelectionChanged="ImageSelected" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled" AllowDrop="True"
@@ -81,9 +91,9 @@
           </ListBox.ItemsPanel>
           <ListBox.ItemTemplate>
            <DataTemplate>
-            <StackPanel Width="168" Margin="2">
+            <StackPanel Width="136" Margin="2">
              <Border Background="{StaticResource FieldBrush}" CornerRadius="8" ClipToBounds="True">
-              <Image Source="{Binding Thumbnail}" Height="140" Width="168" Stretch="UniformToFill" />
+              <Image Source="{Binding Thumbnail}" Height="105" Width="136" Stretch="UniformToFill" />
              </Border>
              <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" FontSize="11" Margin="0,6,0,0" />
             </StackPanel>
@@ -91,6 +101,7 @@
           </ListBox.ItemTemplate>
          </ListBox>
          <WrapPanel x:Name="MediaManageBar" Margin="0,8,0,0">
+          <WrapPanel.Resources><Style TargetType="Button" BasedOn="{StaticResource CompactButtonStyle}"/></WrapPanel.Resources>
           <Button Content="Добавить файлы" Click="PickImage" />
           <Button x:Name="RemoveImageButton" Content="Убрать" Click="RemoveImage" />
           <Button x:Name="ReplaceImageButton" Content="Заменить…" Click="ReplaceImage" IsEnabled="False" />
@@ -99,8 +110,7 @@
           <Button x:Name="MoveImageDownButton" Content="→" ToolTip="Переместить вправо (Alt+→ в списке)" Click="MoveImageDown" />
          </WrapPanel>
          <Button x:Name="UndoAttachmentEditButton" Click="UndoAttachmentEdit" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,8,0,0" />
-         <Button Content="Подготовить видео…" Click="PrepareVideo" HorizontalAlignment="Left" Margin="0,8,0,0" />
-         <TextBlock x:Name="ImageLabel" Style="{StaticResource MutedTextStyle}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" />
+         <TextBlock x:Name="ImageLabel" Visibility="Collapsed" Style="{StaticResource MutedTextStyle}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" />
          <Expander x:Name="MediaPreviewExpander" Header="Посмотреть выбранное вложение" Collapsed="CollapseMediaPreview" Margin="0,10,0,0">
           <StackPanel>
            <TextBlock x:Name="GifPreviewLabel" Text="Первый кадр GIF" Visibility="Collapsed" Style="{StaticResource MutedTextStyle}" />
@@ -122,7 +132,7 @@
             <RadioButton x:Name="RatingErotic" GroupName="ContentRating" Style="{StaticResource SegmentRadioStyle}" Tag="1" Checked="RatingSegmentChanged"><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#F3BE55" Margin="0,0,7,0"/><TextBlock Text="Эротика"/></StackPanel></RadioButton>
             <RadioButton x:Name="RatingExplicit" GroupName="ContentRating" Style="{StaticResource SegmentRadioStyle}" Tag="2" Checked="RatingSegmentChanged"><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#FF7B72" Margin="0,0,7,0"/><TextBlock Text="Откровенное"/></StackPanel></RadioButton>
            </StackPanel></Border>
-           <TextBlock Text="Рейтинг определяет назначения" Style="{StaticResource MutedTextStyle}" FontSize="11.5" VerticalAlignment="Center" Margin="12,0,0,0"/>
+           <TextBlock Text="От рейтинга зависит, куда уйдёт пост" Style="{StaticResource MutedTextStyle}" FontSize="11.5" VerticalAlignment="Center" Margin="12,0,0,0"/>
            <TextBlock Visibility="Collapsed" Text="Рейтинг публикации" VerticalAlignment="Center" Margin="0,0,10,0" />
            <ComboBox x:Name="BlueskyRating" Visibility="Collapsed" Width="180" SelectedIndex="0" SelectionChanged="BlueskyRatingChanged">
             <ComboBoxItem Content="SFW" />
@@ -130,15 +140,6 @@
             <ComboBoxItem Content="Откровенное • porn" />
            </ComboBox>
           </WrapPanel>
-         <StackPanel x:Name="BooruTagPanel" Visibility="Collapsed" Margin="0,8,0,8">
-          <TextBlock Text="Теги выбранного файла для booru" />
-          <TextBox x:Name="BooruImageTagsInput" TextChanged="BooruImageTagsChanged" AutomationProperties.Name="Теги выбранного файла" />
-          <WrapPanel Margin="0,4,0,0">
-           <Button Content="Подобрать теги JTP…" Click="SuggestBooruTags" />
-           <Button Content="Подключить JTP…" Click="ConfigureTagger" />
-           <Button Content="Установить JTP…" Click="InstallTagger" />
-          </WrapPanel>
-         </StackPanel>
          <StackPanel x:Name="BlueskyComposer" Visibility="Collapsed" Margin="0,8,0,8">
           <TextBlock Text="ALT выбранного изображения" Margin="0,8,0,0" />
           <TextBox x:Name="ImageAltInput" TextChanged="ImageAltChanged" TextWrapping="Wrap" AcceptsReturn="True" Height="65" />
@@ -168,27 +169,30 @@
            <ColumnDefinition x:Name="EnglishColumn" Width="*" />
           </Grid.ColumnDefinitions>
           <StackPanel>
-           <TextBlock Text="Русский · основной" FontWeight="SemiBold" Height="20" Margin="0,0,0,10" />
+           <TextBlock x:Name="RussianHeading" Text="Русский · основной" FontWeight="SemiBold" Height="20" Margin="0,0,0,10" />
            <TextBlock Text="Заголовок" Style="{StaticResource FieldLabelStyle}" />
-           <TextBox x:Name="TitleInput" Height="42" TextChanged="DraftChanged" />
+           <TextBox x:Name="TitleInput" Height="40" Tag="Закат над пустыней" AutomationProperties.Name="Заголовок" TextChanged="DraftChanged" />
            <TextBlock Text="Описание" Style="{StaticResource FieldLabelStyle}" />
-           <TextBox x:Name="BodyInput" Height="144" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" TextChanged="DraftChanged" />
+           <TextBox x:Name="BodyInput" Height="122" Tag="Пара слов о работе" AutomationProperties.Name="Описание" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" TextChanged="DraftChanged" />
           </StackPanel>
           <Expander x:Name="EnglishEditor" Style="{StaticResource AlignedEnglishEditorStyle}" Grid.Column="2" Header="English" IsExpanded="True">
            <StackPanel>
             <TextBlock Text="Title" Style="{StaticResource FieldLabelStyle}" />
-            <TextBox x:Name="EnglishTitleInput" Height="42" TextChanged="DraftChanged" />
+            <TextBox x:Name="EnglishTitleInput" Height="40" Tag="Sunset over the desert" TextChanged="DraftChanged" />
             <TextBlock Text="Description" Style="{StaticResource FieldLabelStyle}" />
-            <TextBox x:Name="EnglishBodyInput" Height="144" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" TextChanged="DraftChanged" />
+            <TextBox x:Name="EnglishBodyInput" Height="122" Tag="A few words about the work" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" TextChanged="DraftChanged" />
            </StackPanel>
           </Expander>
          </Grid>
-         <TextBlock Text="«Оба» — русский и английский в одном посте." Style="{StaticResource MutedTextStyle}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8" />
+         <WrapPanel Margin="0,0,0,4">
+          <CheckBox x:Name="AddSignature" IsChecked="True" Content="Подпись со ссылками" Click="DraftSignatureChanged" Margin="0,4,6,4"/>
+          <Button Content="задать" Tag="signatures" Click="OpenSettingsSection" Style="{StaticResource LinkButtonStyle}" VerticalAlignment="Center"/>
+         </WrapPanel>
+         <Expander x:Name="TextOptions" Header="Перевод и текст для площадки" Margin="0,6,0,0"><StackPanel Margin="0,8,0,0">
          <WrapPanel x:Name="TranslationActions" Margin="0,0,0,6">
           <Button Content="Перевести на английский" Tag="en" Click="TranslateDraft" Style="{StaticResource CompactButtonStyle}" />
           <Button Content="Перевести на русский" Tag="ru" Click="TranslateDraft" Style="{StaticResource CompactButtonStyle}" />
          </WrapPanel>
-         <TextBlock x:Name="TranslationNotice" Style="{StaticResource MutedTextStyle}" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8" />
          <WrapPanel Margin="0,0,0,8">
           <TextBlock Text="Посмотреть для" Style="{StaticResource FieldLabelStyle}" VerticalAlignment="Center" Margin="0,0,12,0" />
           <ComboBox x:Name="PlatformPicker" Width="180" SelectedIndex="0" SelectionChanged="PlatformChanged">
@@ -197,7 +201,7 @@
            <ComboBoxItem Content="Bluesky" />
           </ComboBox>
          </WrapPanel>
-         <Expander Header="Язык и отдельный текст площадки" Margin="0,10,0,0"><Border Margin="0,8,0,0" Style="{StaticResource InsetPanelStyle}">
+         <Border Margin="0,8,0,0" Style="{StaticResource InsetPanelStyle}">
           <StackPanel>
            <ComboBox x:Name="ImportedTextPicker" Visibility="Collapsed" AutomationProperties.Name="Варианты текста из Python"
                      SelectionChanged="ImportedTextChanged" DisplayMemberPath="Value" SelectedValuePath="Key" Margin="0,0,0,8" />
@@ -226,7 +230,30 @@
            </Expander>
            <TextBlock Text="Отдельные тексты включаются для каждой площадки в настройках. Язык можно выбрать независимо от отдельного текста." TextWrapping="Wrap" Foreground="#B4B9C6" Margin="0,6,0,0" />
           </StackPanel>
-         </Border></Expander>
+         </Border></StackPanel></Expander>
+         <TextBlock x:Name="TranslationNotice" Style="{StaticResource MutedTextStyle}" FontSize="12" TextWrapping="Wrap"/>
+        </StackPanel>
+       </Border>
+       <Border Style="{StaticResource CardStyle}">
+        <StackPanel>
+         <DockPanel><Button DockPanel.Dock="Right" Content="Настроить хэштеги" Click="OpenSettingsSection" Tag="hashtags" Style="{StaticResource LinkButtonStyle}"/>
+          <TextBlock Text="Теги" Style="{StaticResource SectionTitleStyle}"/>
+         </DockPanel>
+        <CheckBox x:Name="ManualHashtags" Content="Указать хэштеги вручную" Click="DraftHashtagsModeChanged" Margin="0,8,0,4" />
+        <Button Content="Подобрать хэштеги JTP…" Click="SuggestHashtags" HorizontalAlignment="Left" />
+        <TextBox x:Name="DraftHashtags" Visibility="Collapsed" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42"
+                 AutomationProperties.Name="Хэштеги поста" TextChanged="DraftHashtagsChanged"
+                 ToolTip="Разделяйте пробелами или запятыми. Пустое поле отключает добавление хэштегов для поста." />
+         <StackPanel x:Name="BooruTagPanel" Visibility="Collapsed" Margin="0,8,0,8">
+          <TextBlock Text="Теги выбранного файла для booru" />
+          <TextBox x:Name="BooruImageTagsInput" TextChanged="BooruImageTagsChanged" AutomationProperties.Name="Теги выбранного файла" />
+          <WrapPanel Margin="0,4,0,0">
+           <Button Content="Подобрать теги JTP…" Click="SuggestBooruTags" />
+           <Button Content="Подключить JTP…" Click="ConfigureTagger" />
+           <Button Content="Установить JTP…" Click="InstallTagger" />
+          </WrapPanel>
+         </StackPanel>
+
         </StackPanel>
        </Border>
        <Border Style="{StaticResource CardStyle}">
@@ -246,19 +273,36 @@
        </Border>
       </StackPanel>
      </ScrollViewer>
-     <Border x:Name="PublicationSidebar" Grid.Column="2" Style="{StaticResource CardStyle}" Margin="0" VerticalAlignment="Stretch">
+     <Border x:Name="PublicationSidebar" Grid.Column="2" Style="{StaticResource CardStyle}" Margin="0" VerticalAlignment="Top">
       <Grid>
        <Grid.RowDefinitions>
-        <RowDefinition Height="Auto" />
-        <RowDefinition Height="*" />
-        <RowDefinition Height="Auto" />
-        <RowDefinition Height="Auto" />
+        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
        </Grid.RowDefinitions>
        <DockPanel Margin="0,0,0,14">
         <TextBlock x:Name="SelectedDestinationCount" Text="1 место" Style="{StaticResource MutedTextStyle}" FontSize="12" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center" />
         <TextBlock Text="Публикация" Style="{StaticResource SectionTitleStyle}" />
        </DockPanel>
-       <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
+       <StackPanel x:Name="ComposeActions" Grid.Row="1">
+        <Grid Height="46">
+         <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="46"/></Grid.ColumnDefinitions>
+         <Button x:Name="SendButton" Style="{StaticResource PrimaryButtonStyle}" Content="Опубликовать сейчас" Click="SendPost" Margin="0" Padding="3"/>
+         <Button x:Name="ScheduleToggle" Grid.Column="1" Background="#394284" BorderBrush="#394284" Margin="2,0,0,0" ToolTip="Запланировать" AutomationProperties.Name="Запланировать" Click="ToggleSchedule">
+          <Grid Width="16" Height="16"><Ellipse Stroke="White" StrokeThickness="1.4"/><Path Data="M8,3 L8,8 L11,10" Stroke="White" StrokeThickness="1.4"/></Grid>
+         </Button>
+        </Grid>
+        <WrapPanel Margin="0,5,0,5">
+         <Button Content="В очередь" Click="QueueNow" Style="{StaticResource CompactButtonStyle}"/>
+         <Button Content="Проверить пост" Click="ShowPublicationPreview" Style="{StaticResource CompactButtonStyle}"/>
+        </WrapPanel>
+        <Border BorderBrush="#262A34" BorderThickness="0,1,0,0"/>
+       </StackPanel>
+       <ScrollViewer x:Name="DestinationScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
+        <StackPanel x:Name="SchedulePanel" Visibility="Collapsed" Margin="0,12,0,6">
+         <TextBlock x:Name="ScheduleZoneLabel" Style="{StaticResource MutedTextStyle}" FontSize="12"/>
+         <DatePicker x:Name="ScheduleDate" Margin="0,8,0,8"/>
+         <TextBox x:Name="ScheduleClock" Text="12:00" Margin="0,0,0,8"/>
+         <Button Content="Запланировать" Click="SchedulePost" Margin="0"/>
+        </StackPanel>
         <CheckBox x:Name="TargetTelegram" Style="{StaticResource DestinationToggleStyle}" Checked="TargetSelectionChanged" Unchecked="TargetSelectionChanged" IsChecked="True">
          <Grid>
           <Grid.ColumnDefinitions>
@@ -270,7 +314,7 @@
           </Border>
           <StackPanel Grid.Column="1">
            <TextBlock Text="Telegram" FontWeight="SemiBold" />
-           <TextBlock x:Name="TargetTelegramInfo" Text="ДЕМО" Style="{StaticResource MutedTextStyle}" FontSize="11" TextTrimming="CharacterEllipsis" />
+           <TextBlock x:Name="TargetTelegramInfo" Text="ДЕМО" Style="{StaticResource MutedTextStyle}" FontSize="11.5" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
           </StackPanel>
          </Grid>
         </CheckBox>
@@ -285,7 +329,7 @@
           </Border>
           <StackPanel Grid.Column="1">
            <TextBlock Text="Discord" FontWeight="SemiBold" />
-           <TextBlock x:Name="TargetDiscordInfo" Text="ДЕМО" Style="{StaticResource MutedTextStyle}" FontSize="11" TextTrimming="CharacterEllipsis" />
+           <TextBlock x:Name="TargetDiscordInfo" Text="ДЕМО" Style="{StaticResource MutedTextStyle}" FontSize="11.5" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
           </StackPanel>
          </Grid>
         </CheckBox>
@@ -300,45 +344,22 @@
           </Border>
           <StackPanel Grid.Column="1">
            <TextBlock Text="Bluesky" FontWeight="SemiBold" />
-           <TextBlock x:Name="TargetBlueskyInfo" Text="ДЕМО" Style="{StaticResource MutedTextStyle}" FontSize="11" TextTrimming="CharacterEllipsis" />
+           <TextBlock x:Name="TargetBlueskyInfo" Text="ДЕМО" Style="{StaticResource MutedTextStyle}" FontSize="11.5" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
           </StackPanel>
          </Grid>
         </CheckBox>
-        <CheckBox x:Name="ManualHashtags" Content="Указать хэштеги вручную" Click="DraftHashtagsModeChanged" Margin="0,8,0,4" />
-        <Button Content="Подобрать хэштеги JTP…" Click="SuggestHashtags" HorizontalAlignment="Left" />
-        <TextBox x:Name="DraftHashtags" Visibility="Collapsed" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42"
-                 AutomationProperties.Name="Хэштеги поста" TextChanged="DraftHashtagsChanged"
-                 ToolTip="Разделяйте пробелами или запятыми. Пустое поле отключает добавление хэштегов для поста." />
-        <CheckBox x:Name="AddSignature" IsChecked="True" Content="Добавить подпись площадки" Click="DraftSignatureChanged" Margin="0,8,0,4" />
         <TextBlock x:Name="ExtraDestinationHeading" Text="Другие каналы" FontWeight="SemiBold" Margin="0,12,0,4" />
         <ItemsControl x:Name="ExtraDestinations">
          <ItemsControl.ItemTemplate><DataTemplate>
-          <CheckBox Content="{Binding Label}" ToolTip="{Binding Label}" IsChecked="{Binding Selected, Mode=OneWay}" IsEnabled="{Binding Eligible}" Checked="ExtraDestinationChanged" Unchecked="ExtraDestinationChanged" Margin="0,4,0,4"><CheckBox.ContentTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" MaxWidth="210" /></DataTemplate></CheckBox.ContentTemplate></CheckBox>
+          <CheckBox Style="{StaticResource DestinationToggleStyle}" Content="{Binding Label}" ToolTip="{Binding Label}" IsChecked="{Binding Selected, Mode=OneWay}" IsEnabled="{Binding Eligible}" Checked="ExtraDestinationChanged" Unchecked="ExtraDestinationChanged" Margin="0,4,0,4"><CheckBox.ContentTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" MaxWidth="210" /></DataTemplate></CheckBox.ContentTemplate></CheckBox>
          </DataTemplate></ItemsControl.ItemTemplate>
         </ItemsControl>
-        <Button Content="Управление каналами…" Click="ShowDestinations" HorizontalAlignment="Left" />
-        <TextBlock x:Name="TargetSummary" Style="{StaticResource MutedTextStyle}" FontSize="12" TextWrapping="Wrap" Margin="0,10,0,10" />
+        <WrapPanel Margin="0,8,0,0">
+         <Button Content="Настроить" Click="ShowDestinations" Style="{StaticResource LinkButtonStyle}" Margin="0,0,16,0"/>
+         <Button Content="Открыть очередь" Style="{StaticResource LinkButtonStyle}" Click="ShowQueue"/>
+        </WrapPanel>
+        <TextBlock x:Name="TargetSummary" Style="{StaticResource MutedTextStyle}" FontSize="12" TextWrapping="Wrap" Margin="0,6,0,0" />
        </StackPanel></ScrollViewer>
-       <StackPanel x:Name="ComposeActions" Grid.Row="2">
-        <Button x:Name="SendButton" Style="{StaticResource PrimaryButtonStyle}" Content="Опубликовать сейчас" Click="SendPost" Margin="0,4,0,8" Padding="12,12" />
-        <Button Content="В очередь" Click="QueueNow" Margin="0,0,0,8" />
-        <Button Content="Предпросмотр отправки…" Click="ShowPublicationPreview" Margin="0,0,0,8" />
-
-       </StackPanel>
-       <ScrollViewer Grid.Row="3" MaxHeight="160" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel>
-         <Expander Header="Запланировать" Margin="0,4,0,12">
-          <StackPanel Margin="0,10,0,0">
-           <TextBlock x:Name="ScheduleZoneLabel" Style="{StaticResource MutedTextStyle}" FontSize="11" TextWrapping="Wrap" />
-           <DatePicker x:Name="ScheduleDate" Margin="0,8,0,8" />
-           <TextBox x:Name="ScheduleClock" Text="12:00" Margin="0,0,0,8" />
-           <Button Content="Запланировать" Click="SchedulePost" Margin="0" />
-          </StackPanel>
-         </Expander>
-         <TextBlock Text="Очередь продолжит отправку после закрытия окна, пока включён компьютер." Style="{StaticResource MutedTextStyle}" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,8" />
-         <Button Content="Открыть очередь →" Style="{StaticResource LinkButtonStyle}" Click="ShowQueue" HorizontalAlignment="Left" />
-        </StackPanel>
-       </ScrollViewer>
       </Grid>
      </Border>
     </Grid>
@@ -483,9 +504,15 @@
      <WrapPanel DockPanel.Dock="Right" HorizontalAlignment="Right">
       <Button Content="Очередь" Click="ShowQueue" x:Name="NavQueue" Style="{StaticResource CompactButtonStyle}"/>
       <Button Content="Журнал и правки" Click="ShowHistory" x:Name="NavHistory" Style="{StaticResource CompactButtonStyle}"/>
+      <Border Background="{StaticResource FieldBrush}" CornerRadius="9" Padding="3" VerticalAlignment="Center">
+       <StackPanel Orientation="Horizontal">
+        <RadioButton x:Name="CalendarMode" GroupName="LibraryMode" Content="Календарь" FontSize="13" Style="{StaticResource SegmentRadioStyle}" IsChecked="True" Checked="LibraryModeChanged"/>
+        <RadioButton x:Name="ListMode" GroupName="LibraryMode" Content="Список" FontSize="13" Style="{StaticResource SegmentRadioStyle}" Checked="LibraryModeChanged"/>
+       </StackPanel>
+      </Border>
      </WrapPanel>
      <StackPanel Orientation="Horizontal"><TextBlock Text="Публикации" Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center" Margin="0,0,16,0"/>
-      <Button x:Name="JoinWorksButton" Content="Объединить посты" Click="JoinWorks" ToolTip="Выберите несколько работ с Ctrl или Shift"/>
+      <Button x:Name="JoinWorksButton" Style="{StaticResource CompactButtonStyle}" Content="Объединить посты" Click="JoinWorks" ToolTip="Выберите несколько работ с Ctrl или Shift"/>
      </StackPanel>
     </DockPanel>
     <Grid Grid.Row="1" x:Name="LibraryColumns">
@@ -503,6 +530,7 @@
            <Button Content="Сегодня" Click="TodayLibraryMonth" Style="{StaticResource LinkButtonStyle}" Margin="12,0,0,0"/>
           </StackPanel>
          </DockPanel>
+         <StackPanel x:Name="CalendarBody">
          <Button x:Name="RestoreCalendarWorkButton" Content="Вернуть скрытую карточку" Click="RestoreCalendarWork" Visibility="Collapsed"
                  HorizontalAlignment="Left" Style="{StaticResource CompactButtonStyle}" Margin="0,0,0,8" />
          <UniformGrid Columns="7" Margin="0,0,0,6"><UniformGrid.Resources><Style TargetType="TextBlock" BasedOn="{StaticResource MutedTextStyle}"><Setter Property="FontSize" Value="11.5"/><Setter Property="Margin" Value="6,0,0,0"/></Style></UniformGrid.Resources>
@@ -534,8 +562,10 @@
            </Border>
           </DataTemplate></ItemsControl.ItemTemplate>
          </ItemsControl>
+         </StackPanel>
         </StackPanel>
        </Border>
+       <StackPanel x:Name="LibraryListBody" Visibility="Collapsed">
        <DockPanel Margin="0,4,0,10"><Button Content="Весь месяц" Click="ClearLibraryDay" Style="{StaticResource LinkButtonStyle}" DockPanel.Dock="Right"/>
         <TextBlock x:Name="LibraryDayHeading" Text="Публикации за месяц" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center"/>
        </DockPanel>
@@ -557,6 +587,7 @@
          </ListView>
         </StackPanel>
        </Border>
+       </StackPanel>
        <Expander Header="Дополнительно" Margin="0,0,0,12"><StackPanel Margin="0,12,0,0">
         <WrapPanel><Button Content="Импорт Python-базы…" Click="ImportLegacy" Style="{StaticResource CompactButtonStyle}"/><Button Content="Обновить" Click="RefreshLibrary" Style="{StaticResource CompactButtonStyle}"/><CheckBox x:Name="IncludeDemo" Content="Показать демо" Checked="LibraryFilterChanged" Unchecked="LibraryFilterChanged" Margin="10,5"/></WrapPanel>
         <TextBlock x:Name="LibrarySummary" Style="{StaticResource MutedTextStyle}" Margin="0,8,0,0"/><TextBlock x:Name="ImportSummary" TextWrapping="Wrap" Foreground="{StaticResource GoodBrush}" Margin="0,8,0,0"/>
@@ -576,65 +607,139 @@
     </Grid>
    </Grid>
    <Grid x:Name="LibraryStatsView" Visibility="Collapsed">
-    <Grid.RowDefinitions>
-     <RowDefinition Height="Auto" />
-     <RowDefinition Height="Auto" />
-     <RowDefinition Height="220" />
-     <RowDefinition Height="*" />
-    </Grid.RowDefinitions>
-    <WrapPanel>
-     <TextBlock Text="Статистика" Style="{StaticResource PageTitleStyle}" Margin="0,0,20,0" />
-     <Button Content="Обновить локальные данные" Click="RefreshLibrary" />
-     <Button x:Name="RefreshBlueskyMetricsButton" Content="Обновить замеры Bluesky" Click="RefreshBlueskyMetrics" />
-     <Button Content="Обновить Telegram" Click="RefreshTelegramMetrics" />
-     <Button Content="Обновить ВКонтакте" Click="RefreshVkMetrics" />
-     <Button Content="Индекс и прогноз…" Click="ShowAnalytics" />
-     <Button x:Name="RefreshDiscordMetricsButton" Content="Обновить реакции Discord" Click="RefreshDiscordMetrics" />
-    </WrapPanel>
-    <TextBlock Grid.Row="1" Text="Сохранённые замеры. Для каждой работы и назначения учитывается последняя успешная публикация. «—» означает отсутствие данных." TextWrapping="Wrap" Foreground="#B4B9C6" Margin="0,12,0,12" />
-    <ListView Grid.Row="2" x:Name="TotalsList" Background="#1A1D24" Foreground="#E8EAF0">
-     <ListView.View>
-      <GridView>
-       <GridViewColumn Header="Площадка" Width="130" DisplayMemberBinding="{Binding Platform}" />
-       <GridViewColumn Header="Назначение" Width="180" DisplayMemberBinding="{Binding Target}" />
-       <GridViewColumn Header="Публикаций" Width="100" DisplayMemberBinding="{Binding Publications}" />
-       <GridViewColumn Header="Просмотры" Width="140" DisplayMemberBinding="{Binding ViewsLabel}" />
-       <GridViewColumn Header="Реакции" Width="100" DisplayMemberBinding="{Binding ReactionsLabel}" />
-       <GridViewColumn Header="Репосты и цитаты" Width="135" DisplayMemberBinding="{Binding ForwardsLabel}" />
-       <GridViewColumn Header="Ответы" Width="100" DisplayMemberBinding="{Binding RepliesLabel}" />
-      </GridView>
-     </ListView.View>
-    </ListView>
-    <TextBlock Grid.Row="3" Text="Bluesky отдаёт публичные счётчики. Discord отдаёт реакции для доступных сообщений webhook. Для новых замеров Telegram войдите в аккаунт в настройках Telegram. Подробности по публикациям есть в календаре." TextWrapping="Wrap" Foreground="#B4B9C6" Margin="0,20,0,0" />
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+    <DockPanel Margin="0,0,0,16">
+     <Button Content="Обновить" Click="RefreshLibrary" Style="{StaticResource CompactButtonStyle}" DockPanel.Dock="Right"/>
+     <TextBlock Text="Статистика" Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center"/>
+    </DockPanel>
+    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+     <StackPanel>
+      <Border x:Name="StatsEmpty" Style="{StaticResource CardStyle}">
+       <StackPanel>
+        <TextBlock Text="Пока нет данных" Style="{StaticResource SectionTitleStyle}"/>
+        <TextBlock Text="Импортируйте базу Python или опубликуйте первую работу. Здесь появятся показатели по каждой площадке." Style="{StaticResource MutedTextStyle}" Margin="0,14,0,10"/>
+        <Button Content="Импортировать посты" Click="ImportLegacy" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left"/>
+       </StackPanel>
+      </Border>
+      <StackPanel x:Name="StatsContent" Visibility="Collapsed">
+       <Border Style="{StaticResource CardStyle}">
+        <StackPanel>
+         <DockPanel>
+          <Button DockPanel.Dock="Right" Content="Индекс и прогноз…" Click="ShowAnalytics" Style="{StaticResource CompactButtonStyle}"/>
+          <TextBlock Text="Сводка по площадкам" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center"/>
+         </DockPanel>
+         <TextBlock Text="Для каждой работы учитывается последняя успешная публикация. В скобках показано, сколько записей имеют замер." Style="{StaticResource MutedTextStyle}" FontSize="12.5" Margin="0,8,0,12"/>
+         <ItemsControl x:Name="TotalsList">
+          <ItemsControl.ItemTemplate><DataTemplate>
+           <Border BorderThickness="0,1,0,0" BorderBrush="#2A2F3A" Padding="0,15">
+            <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="1.7*"/><ColumnDefinition Width="4*"/></Grid.ColumnDefinitions>
+             <DockPanel VerticalAlignment="Center">
+              <Border Background="{Binding Badge.Color}" Width="24" Height="24" CornerRadius="6" Margin="0,0,10,0" VerticalAlignment="Center"><TextBlock Text="{Binding Badge.Code}" Foreground="White" FontSize="10" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+              <StackPanel><TextBlock Text="{Binding Badge.Name}" FontWeight="SemiBold"/><TextBlock Text="{Binding Target}" ToolTip="{Binding Target}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" FontSize="12" Style="{StaticResource MutedTextStyle}"/></StackPanel>
+             </DockPanel>
+             <UniformGrid Grid.Column="1" Columns="5" Margin="8,0,0,0">
+              <StackPanel><TextBlock Text="Публикации" FontSize="12" Style="{StaticResource MutedTextStyle}"/><TextBlock Text="{Binding Publications}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,4,0"/></StackPanel>
+              <StackPanel><TextBlock Text="Просмотры" FontSize="12" Style="{StaticResource MutedTextStyle}"/><TextBlock Text="{Binding ViewsLabel}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,4,0"/></StackPanel>
+              <StackPanel><TextBlock Text="Реакции" FontSize="12" Style="{StaticResource MutedTextStyle}"/><TextBlock Text="{Binding ReactionsLabel}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,4,0"/></StackPanel>
+              <StackPanel><TextBlock Text="Репосты и цитаты" FontSize="12" Style="{StaticResource MutedTextStyle}"/><TextBlock Text="{Binding ForwardsLabel}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,4,0"/></StackPanel>
+              <StackPanel><TextBlock Text="Ответы" FontSize="12" Style="{StaticResource MutedTextStyle}"/><TextBlock Text="{Binding RepliesLabel}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,5,4,0"/></StackPanel>
+             </UniformGrid>
+            </Grid>
+           </Border>
+          </DataTemplate></ItemsControl.ItemTemplate>
+         </ItemsControl>
+        </StackPanel>
+       </Border>
+       <Border Style="{StaticResource CardStyle}"><StackPanel>
+        <TextBlock Text="Обновить замеры" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,10"/>
+        <WrapPanel>
+         <Button Content="Telegram" Click="RefreshTelegramMetrics"/>
+         <Button x:Name="RefreshDiscordMetricsButton" Content="Discord" Click="RefreshDiscordMetrics"/>
+         <Button Content="ВКонтакте" Click="RefreshVkMetrics"/>
+         <Button x:Name="RefreshBlueskyMetricsButton" Content="Bluesky" Click="RefreshBlueskyMetrics"/>
+        </WrapPanel>
+        <TextBlock Text="Telegram требует входа для статистики. Discord передаёт только реакции. Прочерк означает, что площадка не вернула счётчик." Style="{StaticResource MutedTextStyle}" FontSize="12.5" Margin="0,8,0,0"/>
+       </StackPanel></Border>
+      </StackPanel>
+     </StackPanel>
+    </ScrollViewer>
    </Grid>
    <Grid x:Name="SettingsView" Visibility="Collapsed">
     <Grid.RowDefinitions>
      <RowDefinition Height="Auto" />
      <RowDefinition Height="*" />
     </Grid.RowDefinitions>
-    <TextBlock Text="Настройки" Style="{StaticResource PageTitleStyle}" Margin="0,0,0,20" />
+    <StackPanel>
+     <WrapPanel Margin="0,0,0,14">
+      <TextBlock Text="Настройки" Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center" Margin="0,0,16,0"/>
+      <Button Content="Быстрая настройка" Click="OpenSettingsSection" Tag="start" Style="{StaticResource CompactButtonStyle}"/>
+      <TextBlock Text="Ключи и токены хранятся только на этом компьютере" FontSize="12.5" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+     </WrapPanel>
+     <TextBox x:Name="SettingsSearch" Tag="Поиск настроек" AutomationProperties.Name="Поиск настроек" Height="40" Margin="0,0,0,22" TextChanged="FilterSettings" PreviewKeyDown="SettingsSearchKey"/>
+    </StackPanel>
     <Grid Grid.Row="1">
-     <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="180" />
-      <ColumnDefinition Width="*" />
-     </Grid.ColumnDefinitions>
-     <StackPanel Margin="0,0,20,0">
-      <TextBlock Text="ПРИЛОЖЕНИЕ" Style="{StaticResource EyebrowStyle}" Margin="10,0,0,8" />
-      <Button x:Name="SettingsGeneralNav" Style="{StaticResource SettingsNavigationStyle}" Content="Общие" Tag="general" Click="ShowSettingsCategory" />
-      <Button x:Name="SettingsJournalNav" Style="{StaticResource SettingsNavigationStyle}" Content="Журнал публикаций" Tag="journal" Click="ShowSettingsCategory" />
-      <Button x:Name="SettingsMigrationNav" Style="{StaticResource SettingsNavigationStyle}" Content="Переход с Python" Tag="migration" Click="ShowSettingsCategory" />
-      <Button x:Name="SettingsDestinationsNav" Style="{StaticResource SettingsNavigationStyle}" Content="Каналы публикации" Tag="destinations" Click="ShowSettingsCategory" />
-      <Button x:Name="SettingsTextsNav" Style="{StaticResource SettingsNavigationStyle}" Content="Тексты площадок" Tag="texts" Click="ShowSettingsCategory" />
-      <Button x:Name="SettingsTranslationNav" Style="{StaticResource SettingsNavigationStyle}" Content="Перевод" Tag="translation" Click="ShowSettingsCategory" />
-      <Button x:Name="SettingsSignaturesNav" Style="{StaticResource SettingsNavigationStyle}" Content="Подписи" Tag="signatures" Click="ShowSettingsCategory" />
-      <Button x:Name="SettingsHashtagsNav" Style="{StaticResource SettingsNavigationStyle}" Content="Хэштеги" Tag="hashtags" Click="ShowSettingsCategory" />
-      <TextBlock Text="ПЛОЩАДКИ" Style="{StaticResource EyebrowStyle}" Margin="10,22,0,8" />
-      <Button x:Name="SettingsTelegramNav" Style="{StaticResource SettingsNavigationStyle}" Content="Telegram" Tag="telegram" Click="ShowSettingsCategory" />
-      <Button x:Name="SettingsDiscordNav" Style="{StaticResource SettingsNavigationStyle}" Content="Discord" Tag="discord" Click="ShowSettingsCategory" />
-      <Button x:Name="SettingsBlueskyNav" Style="{StaticResource SettingsNavigationStyle}" Content="Bluesky" Tag="bluesky" Click="ShowSettingsCategory" />
-     </StackPanel>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <ScrollViewer x:Name="SettingsRail" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Width="230" Margin="0,0,20,0">
+      <StackPanel x:Name="SettingsLinks" Margin="0,0,4,0">
+       <TextBlock Text="Программа" Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="10,10,0,6"/>
+       <Button x:Name="SettingsGeneralNav" Style="{StaticResource SettingsNavigationStyle}" Content="Общие" Tag="general" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsStartNav" Style="{StaticResource SettingsNavigationStyle}" Content="Быстрая настройка" Tag="start" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsWorkerNav" Style="{StaticResource SettingsNavigationStyle}" Content="Фоновая отправка" Tag="worker" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsJournalNav" Style="{StaticResource SettingsNavigationStyle}" Content="Журнал публикаций" Tag="journal" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsMigrationNav" Style="{StaticResource SettingsNavigationStyle}" Content="Переход с Python" Tag="migration" Click="ShowSettingsCategory"/>
+       <TextBlock Text="Площадки" Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="10,10,0,6"/>
+       <Button x:Name="SettingsDestinationsNav" Style="{StaticResource SettingsNavigationStyle}" Content="Каналы публикации" Tag="destinations" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsTelegramNav" Style="{StaticResource SettingsNavigationStyle}" Content="Telegram" Tag="telegram" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsDiscordNav" Style="{StaticResource SettingsNavigationStyle}" Content="Discord" Tag="discord" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsVkNav" Style="{StaticResource SettingsNavigationStyle}" Content="ВКонтакте" Tag="vk" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsBlueskyNav" Style="{StaticResource SettingsNavigationStyle}" Content="Bluesky" Tag="bluesky" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsDaNav" Style="{StaticResource SettingsNavigationStyle}" Content="DeviantArt" Tag="deviantart" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsFloofNav" Style="{StaticResource SettingsNavigationStyle}" Content="floofgens.net" Tag="floofgens" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsBlepNav" Style="{StaticResource SettingsNavigationStyle}" Content="blep.art" Tag="blep.art" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsE621Nav" Style="{StaticResource SettingsNavigationStyle}" Content="e621" Tag="e621" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsRedditNav" Style="{StaticResource SettingsNavigationStyle}" Content="Reddit" Tag="reddit" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsJoyNav" Style="{StaticResource SettingsNavigationStyle}" Content="JoyReactor" Tag="joyreactor" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsXNav" Style="{StaticResource SettingsNavigationStyle}" Content="X (Twitter)" Tag="x" Click="ShowSettingsCategory"/>
+       <TextBlock Text="Публикация" Style="{StaticResource MutedTextStyle}" FontSize="12" Margin="10,10,0,6"/>
+       <Button x:Name="SettingsTextsNav" Style="{StaticResource SettingsNavigationStyle}" Content="Тексты площадок" Tag="texts" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsTranslationNav" Style="{StaticResource SettingsNavigationStyle}" Content="Перевод" Tag="translation" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsSignaturesNav" Style="{StaticResource SettingsNavigationStyle}" Content="Подписи" Tag="signatures" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsHashtagsNav" Style="{StaticResource SettingsNavigationStyle}" Content="Хэштеги" Tag="hashtags" Click="ShowSettingsCategory"/>
+       <Button x:Name="SettingsTaggerNav" Style="{StaticResource SettingsNavigationStyle}" Content="Теггер JTP" Tag="tagger" Click="ShowSettingsCategory"/>
+       <TextBlock x:Name="NoSettingsFound" Text="Ничего не найдено" Style="{StaticResource MutedTextStyle}" Margin="10,8" Visibility="Collapsed"/>
+      </StackPanel>
+     </ScrollViewer>
      <ScrollViewer x:Name="SettingsContentScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-      <StackPanel MaxWidth="860" HorizontalAlignment="Stretch">
+      <StackPanel x:Name="SettingsPages" MaxWidth="900" HorizontalAlignment="Stretch">
+       <Border x:Name="SettingsStartPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed"><StackPanel>
+        <TextBlock Text="Быстрая настройка" Style="{StaticResource SectionTitleStyle}"/>
+        <TextBlock Text="1. Выберите площадку и сохраните подключение. В деморежиме сообщения остаются на компьютере." Style="{StaticResource MutedTextStyle}" Margin="0,16,0,8"/>
+        <WrapPanel>
+         <Button Content="Telegram" Tag="telegram" Click="OpenSettingsSection"/>
+         <Button Content="Discord" Tag="discord" Click="OpenSettingsSection"/>
+         <Button Content="Bluesky" Tag="bluesky" Click="OpenSettingsSection"/>
+         <Button Content="Другие площадки" Tag="destinations" Click="OpenSettingsSection"/>
+        </WrapPanel>
+        <TextBlock Text="2. Добавьте подпись, настройте перевод и хэштеги." Style="{StaticResource MutedTextStyle}" Margin="0,16,0,8"/>
+        <WrapPanel>
+         <Button Content="Подписи" Tag="signatures" Click="OpenSettingsSection"/>
+         <Button Content="Перевод" Tag="translation" Click="OpenSettingsSection"/>
+         <Button Content="Хэштеги" Tag="hashtags" Click="OpenSettingsSection"/>
+        </WrapPanel>
+        <TextBlock Text="3. Подготовьте пост и проверьте текст и назначения кнопкой «Проверить пост»." Style="{StaticResource MutedTextStyle}" Margin="0,16,0,8"/>
+        <Button Content="Новый пост" Click="ShowCompose" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left"/>
+       </StackPanel></Border>
+       <Border x:Name="SettingsWorkerPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed"><StackPanel>
+        <TextBlock Text="Фоновая отправка" Style="{StaticResource SectionTitleStyle}"/>
+        <TextBlock Text="Очередь запускается при добавлении задания. Пока компьютер включён, задания продолжают выполняться после закрытия окна." Style="{StaticResource MutedTextStyle}" Margin="0,12"/>
+        <Button Content="Открыть очередь" Click="ShowQueue" Style="{StaticResource PrimaryButtonStyle}" HorizontalAlignment="Left"/>
+       </StackPanel></Border>
+       <Border x:Name="SettingsTaggerPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed"><StackPanel>
+        <TextBlock Text="Теггер JTP" Style="{StaticResource SectionTitleStyle}"/>
+        <TextBlock x:Name="TaggerStatus" Style="{StaticResource MutedTextStyle}" Margin="0,12"/>
+        <WrapPanel><Button Content="Установить JTP…" Click="InstallTagger" Style="{StaticResource PrimaryButtonStyle}"/>
+        <Button Content="Подключить модель…" Click="ConfigureTagger"/></WrapPanel>
+       </StackPanel></Border>
        <Border x:Name="SettingsGeneralPanel" Style="{StaticResource CardStyle}">
         <StackPanel>
          <CheckBox x:Name="LaunchAtLogin" Content="Запускать CrossPost при входе в Windows" Click="SetLaunchAtLogin" Margin="0,0,0,16" />
@@ -888,7 +993,13 @@
        </Border>
        <Border x:Name="SettingsTelegramPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed">
         <StackPanel>
-         <TextBlock Text="Telegram • основной канал и бот" Style="{StaticResource PageTitleStyle}" Margin="0,0,0,16" />
+         <DockPanel Margin="0,0,0,12">
+          <Border Width="24" Height="24" Background="#299FD0" CornerRadius="6" Margin="0,0,8,0"><TextBlock Text="TG" FontWeight="Bold" Foreground="White" FontSize="10" VerticalAlignment="Center" HorizontalAlignment="Center"/></Border>
+          <TextBlock Text="Telegram" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center"/>
+         </DockPanel>
+         <Expander Header="Как подключить бота" Margin="0,0,0,8">
+          <TextBlock Style="{StaticResource MutedTextStyle}" Margin="8" Text="1. Создайте бота командой /newbot у @BotFather.&#10;2. Добавьте бота администратором канала с правом публикации.&#10;3. Введите канал и токен, выключите деморежим, проверьте и сохраните подключение."/>
+         </Expander>
          <CheckBox x:Name="DemoInput" Content="Деморежим основного канала — без запросов в Telegram" IsChecked="True" />
          <TextBlock Text="Канал: @имя или -100…" />
          <TextBox x:Name="ChatInput" />
