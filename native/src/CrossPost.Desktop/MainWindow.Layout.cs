@@ -17,6 +17,11 @@ public partial class MainWindow
         MainContent.SizeChanged += (_,_) => UpdateResponsiveLayout();
         SizeChanged += (_,_) => UpdateResponsiveLayout();
         TextCard.SizeChanged += (_,_) => UpdateResponsiveLayout();
+        ComposeColumns.SizeChanged += (_, e) =>
+        {
+            var scale = Math.Max(1, _prefs.Font / 100d);
+            BodyInput.Height = EnglishBodyInput.Height = Math.Clamp(e.NewSize.Height * .16, 78 * scale, 122 * scale);
+        };
         SelectSettingsCategory("general"); UpdateResponsiveLayout(); RefreshWorkerBadge();
     }
     // Two 212 px fields, a 24 px gap and 42 px of card borders and padding.
@@ -62,9 +67,9 @@ public partial class MainWindow
         var excluded = candidates.Length - recipients.Length;
         SelectedDestinationCount.Text = recipients.Length == 0 ? "Нет получателей" : $"Получатели · {recipients.Length}";
         if (excluded > 0) SelectedDestinationCount.Text += $"  ·  Пропусков {excluded}";
-        SelectedDestinationCount.ToolTip = excluded > 0
+        RecipientShortcut.ToolTip = excluded > 0
             ? "Часть отмеченных получателей отключена или не подходит по рейтингу. Проверьте пост перед отправкой."
-            : "Количество получателей с учётом рейтинга";
+            : "Перейти к выбору получателей";
         SyncStudioTargets();
         ModeLabel.Text = CurrentPlatformLabel + " • " + (recipients.Length == 0 ? "получатели не выбраны" :
             recipients.All(c => c.Options.Demo) ? "тестовая отправка" : "реальная отправка");

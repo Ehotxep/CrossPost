@@ -74,7 +74,8 @@ public partial class MainWindow
             { if(Math.Abs(ru-en)>1.5) throw new InvalidOperationException($"Bilingual columns not aligned: RU={ru}, EN={en}, card width={TextCard.ActualWidth}"); }
             else if(TextCard.ActualWidth>=BilingualMinWidth || en<=BodyInput.TranslatePoint(new Point(),TextCard).Y+BodyInput.ActualHeight)
                 throw new InvalidOperationException("Narrow bilingual editor overlaps or remains stacked at a wide width");
-            if (!RussianEditor.IsVisible || !EnglishEditor.IsVisible || Grid.GetRow(EnglishEditor) != 0 ||
+            if (!RussianEditor.IsVisible || !EnglishEditor.IsVisible ||
+                (MainContent.ActualWidth >= 961 && Grid.GetRow(EnglishEditor) != 0) ||
                 !Gallery.Counter.IsVisible || !Gallery.Following.IsVisible || InlineRecipients.Child != RecipientCard)
                 throw new InvalidOperationException("Desktop album must show both languages beside the gallery");
             var beforeSwitch = CurrentDraft;
@@ -89,10 +90,12 @@ public partial class MainWindow
             MainLanguageBoth.IsChecked = true;
             if (!CurrentDraft.SameContent(beforeSwitch)) throw new InvalidOperationException("Language switching changed the draft");
             var actionPosition = PublishActions.TranslatePoint(new Point(), this);
-            ComposeView.ScrollToEnd();
+            UpdateLayout();
+            RecipientShortcut.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             await CaptureWindowAsync("11c-recipients");
             if (Math.Abs(PublishActions.TranslatePoint(new Point(), this).Y - actionPosition.Y) > 1 ||
-                !TargetTelegram.IsVisible || !RecipientCard.IsVisible || MainTargets.Columns < 2)
+                !TargetTelegram.IsVisible || !RecipientCard.IsVisible || MainTargets.Columns < 2 ||
+                TargetTelegram.TranslatePoint(new Point(), ComposeView).Y >= ComposeView.ViewportHeight)
                 throw new InvalidOperationException("Recipient tiles moved the publication controls");
             ComposeView.ScrollToTop();
             await RunStudioSmokeAsync();

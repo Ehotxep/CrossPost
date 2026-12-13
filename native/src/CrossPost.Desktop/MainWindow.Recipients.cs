@@ -9,6 +9,13 @@ public partial class MainWindow
 {
     private sealed record RecipientCardText(string Code, string Color, string Title, string Status);
 
+    private void JumpToRecipients(object sender, RoutedEventArgs e)
+    {
+        if (ExtraDestinationHeading.IsVisible) { ShowDestinations(sender, e); return; }
+        if (DockedRecipients.Child != null) DestinationScroll.ScrollToTop();
+        else ComposeView.ScrollToVerticalOffset(RecipientCard.TranslatePoint(new Point(), ComposeView).Y + ComposeView.VerticalOffset);
+    }
+
     private void RebuildRecipientCards()
     {
         // Keep the three existing controls that store the original draft's platform selections.

@@ -485,8 +485,10 @@
           </Button.ContextMenu>
          </Button>
          <TextBlock Text="Публикация" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center"/>
-         <TextBlock x:Name="SelectedDestinationCount" Style="{StaticResource MutedTextStyle}" FontSize="{DynamicResource Type120}"
-                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="12,0,0,0"/>
+         <Button x:Name="RecipientShortcut" Click="JumpToRecipients" Style="{StaticResource LinkButtonStyle}" Margin="12,0,0,0"
+                 HorizontalAlignment="Left" AutomationProperties.Name="Перейти к получателям">
+          <TextBlock x:Name="SelectedDestinationCount" Foreground="{DynamicResource AccentInkBrush}" TextTrimming="CharacterEllipsis"/>
+         </Button>
         </DockPanel>
         <TextBlock x:Name="ReviewHint" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" FontSize="{DynamicResource Type120}" Margin="0,0,0,8"/>
         <StackPanel x:Name="SchedulePanel" Visibility="Collapsed" Margin="0,0,0,10">

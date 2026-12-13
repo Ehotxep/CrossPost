@@ -78,7 +78,9 @@ public partial class MainWindow
         var maxTools = Math.Max(minTools, space - minGallery);
         var defaultTools = space * (_prefs.Layout == 1 ? .46 : .50);
         // Leave room for the scrollbar as well as both language columns on a desktop.
-        if (space >= 1250 * scale) defaultTools = Math.Max(defaultTools, (BilingualMinWidth + 20) * scale);
+        var bilingualTools = (BilingualMinWidth + 20) * scale;
+        if (_prefs.Layout != 1 && space >= bilingualTools + 435 * scale)
+            defaultTools = Math.Max(defaultTools, bilingualTools);
         var tools = Math.Clamp(_prefs.PreviewWidth > 0 ? _prefs.PreviewWidth : defaultTools, minTools, maxTools);
         GalleryColumn.MinWidth = minGallery;
         PublicationColumn.MinWidth = minTools;

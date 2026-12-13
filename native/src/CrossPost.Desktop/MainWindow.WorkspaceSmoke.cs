@@ -18,7 +18,7 @@ public partial class MainWindow
         {
             WorkspaceScroll.HorizontalScrollBarVisibility = WorkspaceScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             Workspace.Width = width;
-            Workspace.Height = 950;
+            Workspace.Height = width == 1600 ? 1120 : 950;
             await CaptureWindowAsync(name, fullWorkspace:true);
         }
         try
@@ -30,6 +30,11 @@ public partial class MainWindow
             RenderTargetSummary();
             if (TagsTab.IsVisible || Reviews(CurrentDraft).Length != 0)
                 throw new InvalidOperationException("Unselected sites requested tag review");
+            // Render the full workspace even if the Windows runner has a small virtual display.
+            await CaptureDesktop("23a-two-columns", 1600);
+            if (Grid.GetRow(EnglishEditor) != 0 || !EnglishEditor.IsVisible || !RussianEditor.IsVisible ||
+                Grid.GetColumn(PublicationSidebar) != 2 || MediaCard.ActualHeight < ComposeColumns.ActualHeight - 1)
+                throw new InvalidOperationException("Wide desktop lost the side-by-side editors or full-height media");
             foreach (var toggle in MainTargets.Children.OfType<CheckBox>().Where(t =>
                 t.Tag is DestinationProfile { Options.Platform: "floofgens" or "e621" }).ToArray())
             {
