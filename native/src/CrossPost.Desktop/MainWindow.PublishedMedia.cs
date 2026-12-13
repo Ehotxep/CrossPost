@@ -71,7 +71,7 @@ public partial class MainWindow
         if (index < 0) return;
         var file = new OpenFileDialog { Title = "Новый файл для опубликованного сообщения", Filter = EditorMediaFilter };
         if (file.ShowDialog(this) != true) return;
-        ValidateImages(new Draft(ImagePath: file.FileName));
+        ValidateImages(new Draft(ImagePath: file.FileName), post.Platform);
         if (!post.Demo && MessageBox.Show(this, $"Заменить вложение {index + 1} в сообщении {PublishLimits.Name(post.Platform)}?",
                 "Заменить вложение", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
         var client = Client(post.Demo, post.Platform, post.Delivery.ChatId, destinationId: post.Options?.DestinationId ?? "");

@@ -106,6 +106,15 @@ public partial class MainWindow
         StudioImage.MaxHeight = Math.Clamp(e.NewSize.Height * .40, 92, 270);
     }
 
+    private void SizeGallery(object sender, SizeChangedEventArgs e)
+    {
+        var scale = Math.Max(1, _prefs.Font / 100d);
+        var height = e.NewSize.Height / scale;
+        ImageList.Resources["FilmstripHeight"] = height < 360 ? 44d : height < 570 ? 66d : 84d;
+        UploadIcon.Height = Math.Clamp(height - 210, 0, 120);
+        MoveImageUpButton.Visibility = MoveImageDownButton.Visibility = Visible(e.NewSize.Width >= 435 * scale);
+    }
+
     private void UpdateMediaLayout()
     {
         var hasFiles = _images.Count > 0;
@@ -132,7 +141,11 @@ public partial class MainWindow
         MoreStudioTargets.ToolTip = "Дополнительные каналы публикации";
         ExtraGroup.Visibility = !bottom || expanded ? Visibility.Visible : Visibility.Collapsed;
         TargetSummary.Visibility = !bottom || expanded ? Visibility.Visible : Visibility.Collapsed;
-        PublicationSidebar.Height = !bottom ? double.NaN : (_dockRight ? (expanded || scheduled ? 342 : 232) : expanded ? 244 : scheduled ? 202 : ReviewHint.Visibility == Visibility.Visible ? 152 : 128) * Math.Max(1, _prefs.Font / 100d);
+        var scale = Math.Max(1, _prefs.Font / 100d);
+        var height = _dockRight ? (expanded || scheduled ? 342 : 232) :
+            expanded ? 244 : scheduled ? 202 : ReviewHint.Visibility == Visibility.Visible ? 152 : 128;
+        if (!_dockRight && MainContent.ActualHeight < 490 * scale) height = Math.Min(height, 168);
+        PublicationSidebar.Height = bottom ? height * scale : double.NaN;
     }
 
     private sealed record StudioTarget(AppOptions Options, bool Enabled)

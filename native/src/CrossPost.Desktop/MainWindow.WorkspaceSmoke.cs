@@ -33,6 +33,10 @@ public partial class MainWindow
                 _extraSelected.Add(profile.Id);
             RenderTargetSummary();
             var queued = (await _store.QueueAsync()).Count();
+            await CaptureDesktop("23b-before-tagging");
+            if (!_dockRight || !SendButton.IsVisible || !ReviewHint.IsVisible ||
+                SendButton.TranslatePoint(new Point(), PublicationSidebar).Y + SendButton.ActualHeight > PublicationSidebar.ActualHeight)
+                throw new InvalidOperationException("The review action was clipped in the two-column layout");
             await EnqueueTargetsAsync(DateTimeOffset.UtcNow, true);
             if (!TagsView.IsVisible || !Gallery.IsVisible || ComposeView.IsVisible ||
                 TagSite.Items.Count != 2 || (await _store.QueueAsync()).Count() != queued)
@@ -55,6 +59,18 @@ public partial class MainWindow
                 throw new InvalidOperationException("Tag cloud failed to filter assigned or low confidence tags");
             StatusLabel.Text = "Тестовый альбом · Предложения JTP заданы для проверки интерфейса.";
             await CaptureDesktop("24-tags");
+            Gallery.ZoomButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            UpdateLayout();
+            if (!Gallery.Map.IsVisible || Gallery.Region.Width <= 0 || Gallery.Region.Height <= 0 ||
+                Gallery.Region.Width > Gallery.Overview.Width || Gallery.Region.Height > Gallery.Overview.Height)
+                throw new InvalidOperationException("Zoom minimap has no viewport or extends beyond the image");
+            Gallery.ScaleLabel.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (Gallery.Map.IsVisible) throw new InvalidOperationException("Fit did not dismiss the minimap");
+            TagChecked.IsChecked = true;
+            ReviewTags(this, new());
+            if (!Reviews(CurrentDraft).Single(r => r.Site == Site && r.Index == 0).Approved ||
+                (ImageList.Items[0] as ImageRow)?.Progress != "✓")
+                throw new InvalidOperationException("Reviewed file was not marked on the filmstrip");
             if (!DesignChildren<TextBlock>(Cloud).Any(label => label.Text.Contains("orange_sky")))
                 throw new InvalidOperationException("The WPF suggestion label lost a literal underscore");
             AddInput("water water", true, true);
@@ -92,6 +108,14 @@ public partial class MainWindow
             ResizeWorkspace();
             SwitchView(SettingsView);
             StatusLabel.Text = "Настройки сохраняются автоматически.";
+            _prefs.Disabled.Add("crosspost");
+            ShowCompose(this, new());
+            if (!ModulesPanel.IsVisible || LibraryView.IsVisible)
+                throw new InvalidOperationException("Disabled editor shortcut did not explain how to enable it");
+            _prefs.Disabled.Remove("crosspost");
+            ShowCompose(this, new());
+            if (!ComposeView.IsVisible || !MediaCard.IsVisible) throw new InvalidOperationException("Editor shortcut failed");
+            SwitchView(SettingsView);
             SelectSettingsCategory("modules");
             _prefs.Disabled.Add("discord");
             _prefs.Pinned.Add("telegram");

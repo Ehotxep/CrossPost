@@ -17,6 +17,13 @@ public partial class MainWindow
             SetFocusMode(!_focus);
             e.Handled = true;
         }
+        if (!_busy && Keyboard.Modifiers == ModifierKeys.None && e.Key is Key.Left or Key.Right &&
+            Gallery.IsVisible && Keyboard.FocusedElement is not (TextBoxBase or PasswordBox or Selector or Slider or GridSplitter))
+        {
+            SelectTagFile(FileIndex + (e.Key == Key.Right ? 1 : -1));
+            e.Handled = true;
+            return;
+        }
         if (!TagsView.IsVisible || _busy || Keyboard.Modifiers != ModifierKeys.Control ||
             Keyboard.FocusedElement is TextBoxBase) return;
         if (e.Key == Key.Z && _beforePaste != null) UndoPaste(sender, e);

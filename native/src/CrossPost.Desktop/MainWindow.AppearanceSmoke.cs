@@ -26,6 +26,11 @@ public partial class MainWindow
         await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
         UpdateResponsiveLayout();
         await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
+        if (fullWorkspace)
+        {
+            WorkspaceScroll.ScrollToHome();
+            await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
+        }
         var root = fullWorkspace ? Workspace : (FrameworkElement)Content;
         var width = (int)Math.Ceiling(root.ActualWidth+root.Margin.Left+root.Margin.Right);
         var height = (int)Math.Ceiling(root.ActualHeight+root.Margin.Top+root.Margin.Bottom);

@@ -78,13 +78,13 @@
      </Grid.ColumnDefinitions>
      <GridSplitter x:Name="FirstGrip" Grid.Column="1" Width="5" Height="58" VerticalAlignment="Center" HorizontalAlignment="Center" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="{DynamicResource LineBrush}" DragCompleted="RememberWidth" MouseDoubleClick="ResetWidths" ToolTip="Изменить ширину панелей"/>
      <GridSplitter x:Name="SecondGrip" Grid.Column="3" Width="5" Height="58" VerticalAlignment="Center" HorizontalAlignment="Center" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="{DynamicResource LineBrush}" DragCompleted="RememberWidth" MouseDoubleClick="ResetWidths" Visibility="Collapsed"/>
-     <Border x:Name="MediaCard" Style="{StaticResource CardStyle}" Margin="0" Padding="12" Grid.RowSpan="2"
+     <Border x:Name="MediaCard" SizeChanged="SizeGallery" Style="{StaticResource CardStyle}" Margin="0" Padding="12" Grid.RowSpan="2"
              AllowDrop="True" DragOver="ImageFilesDragOver" Drop="ImageFilesDrop">
       <Grid>
        <Grid x:Name="FileDropButton">
         <Rectangle Stroke="{DynamicResource AccentInkBrush}" StrokeThickness="1.5" StrokeDashArray="5,4" RadiusX="14" RadiusY="14" Opacity=".75"/>
         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-         <Viewbox Height="90" Margin="0,0,0,16">
+         <Viewbox x:Name="UploadIcon" Height="90" Margin="0,0,0,16">
           <Canvas Width="156" Height="108">
            <Rectangle Width="118" Height="78" Canvas.Left="7" Canvas.Top="19" Fill="{DynamicResource FieldBrush}" Stroke="{DynamicResource AccentInkBrush}" StrokeThickness="3" RadiusX="7" RadiusY="7" RenderTransformOrigin=".5,.5"><Rectangle.RenderTransform><RotateTransform Angle="-10"/></Rectangle.RenderTransform></Rectangle>
            <Grid Width="120" Height="84" Canvas.Left="28" Canvas.Top="12" RenderTransformOrigin=".5,.5">
@@ -112,7 +112,7 @@
         <StackPanel DockPanel.Dock="Bottom">
          <WrapPanel x:Name="MediaManageBar" Margin="0,6,0,2">
           <WrapPanel.Resources><Style TargetType="Button" BasedOn="{StaticResource CompactButtonStyle}"/></WrapPanel.Resources>
-          <Button x:Name="AddFiles" Content="Добавить файлы" Click="PickImage" />
+          <Button x:Name="AddFiles" Content="+ Добавить" Click="PickImage" />
           <Button x:Name="RemoveImageButton" Content="Убрать" Click="RemoveImage" />
           <Button x:Name="ReplaceImageButton" Content="Заменить…" Click="ReplaceImage" IsEnabled="False" />
           <Button x:Name="UndoImageReplacementButton" Content="Отменить замену" Click="UndoImageReplacement" Visibility="Collapsed" />
@@ -123,6 +123,15 @@
          <ListBox x:Name="ImageList" MaxHeight="220" Background="Transparent" BorderThickness="0" SelectionChanged="ImageSelected" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled" AllowDrop="True"
                   PreviewMouseLeftButtonDown="ImageDragStart" PreviewMouseMove="ImageDragMove" PreviewMouseLeftButtonUp="ImageDragRelease"
                   PreviewKeyDown="ImageOrderKeyDown" DragOver="ImageOrderDragOver" DragLeave="ImageOrderDragLeave" Drop="ImageOrderDrop">
+          <ListBox.ItemContainerStyle>
+           <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+            <Setter Property="Padding" Value="2"/>
+            <Setter Property="Margin" Value="0,0,4,0"/>
+            <Style.Triggers><Trigger Property="IsSelected" Value="True">
+             <Setter Property="Background" Value="{DynamicResource AccentFillBrush}"/>
+            </Trigger></Style.Triggers>
+           </Style>
+          </ListBox.ItemContainerStyle>
           <ListBox.ItemsPanel>
            <ItemsPanelTemplate>
             <StackPanel Orientation="Horizontal" />
@@ -132,8 +141,14 @@
            <DataTemplate>
             <StackPanel Margin="2" ToolTip="{Binding Label}">
              <Border Background="{DynamicResource FieldBrush}" CornerRadius="7" ClipToBounds="True">
-              <Grid Width="96" Height="66">
+              <Grid Width="96" Height="{DynamicResource FilmstripHeight}">
                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+               <Border HorizontalAlignment="Right" VerticalAlignment="Top" CornerRadius="5" Padding="4,2" Background="#E01A1B23">
+                <Border.Style><Style TargetType="Border"><Style.Triggers>
+                 <DataTrigger Binding="{Binding Progress}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                </Style.Triggers></Style></Border.Style>
+                <TextBlock Text="{Binding Progress}" Foreground="White" FontSize="{DynamicResource Type110}"/>
+               </Border>
                <Border Background="#CF12131B" VerticalAlignment="Bottom" HorizontalAlignment="Left" CornerRadius="5" Padding="5,2">
                 <TextBlock Foreground="White" Text="{Binding Label}" MaxWidth="86" TextTrimming="CharacterEllipsis" FontSize="{DynamicResource Type100}"/>
                </Border>
@@ -202,6 +217,12 @@
           <CheckBox x:Name="TagChecked" Content="Всё верно" Click="ReviewTags"/>
           <Button x:Name="ApproveAlbum" Content="Подтвердить альбом" Click="ApproveAll" Style="{StaticResource CompactButtonStyle}" Margin="12,0,0,0"/>
          </WrapPanel>
+         <Expander x:Name="BooruTagPanel" Header="Теги файла для других площадок" Visibility="Collapsed" Margin="0,6,0,4">
+          <StackPanel>
+           <TextBlock Text="Используются на площадках без отдельной разметки для этого рисунка." TextWrapping="Wrap" Style="{StaticResource MutedTextStyle}"/>
+           <TextBox x:Name="BooruImageTagsInput" TextChanged="BooruImageTagsChanged" AutomationProperties.Name="Теги выбранного файла"/>
+          </StackPanel>
+         </Expander>
          <TextBlock x:Name="FinalTags" TextWrapping="Wrap" Style="{StaticResource MutedTextStyle}" Margin="0,8"/>
         </StackPanel>
        </Border>
@@ -353,20 +374,12 @@
          <DockPanel><Button DockPanel.Dock="Right" Content="Настроить хэштеги" Click="OpenSettingsSection" Tag="hashtags" Style="{StaticResource LinkButtonStyle}"/>
           <TextBlock Text="Общие теги" Style="{StaticResource SectionTitleStyle}"/>
          </DockPanel>
-        <CheckBox x:Name="ManualHashtags" Content="Заменить теги из настроек" Click="DraftHashtagsModeChanged" Margin="0,8,0,4" />
+        <CheckBox x:Name="ManualHashtags" ToolTip="Если выключено, действуют правила хэштегов из настроек" Content="Свои теги для поста" Click="DraftHashtagsModeChanged" Margin="0,8,0,4" />
         <Button x:Name="SuggestHashButton" Content="Подобрать с JTP…" Style="{StaticResource LinkButtonStyle}" Click="SuggestHashtags" HorizontalAlignment="Left" />
         <WrapPanel x:Name="CommonChips" Margin="0,6,0,0"/>
-        <TextBox x:Name="DraftHashtags" Tag="Добавьте теги через пробел" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42"
+        <TextBox x:Name="DraftHashtags" MaxLength="32000" Tag="Добавьте теги через пробел" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42"
                  AutomationProperties.Name="Хэштеги поста" TextChanged="DraftHashtagsChanged"
                  ToolTip="Разделяйте пробелами или запятыми. Пустое поле отключает добавление хэштегов для поста." />
-         <StackPanel x:Name="BooruTagPanel" Visibility="Collapsed" Margin="0,8,0,8">
-          <TextBlock Text="Общие теги файла для площадок без отдельной разметки" TextWrapping="Wrap"/>
-          <TextBox x:Name="BooruImageTagsInput" TextChanged="BooruImageTagsChanged" AutomationProperties.Name="Теги выбранного файла" />
-          <WrapPanel Margin="0,4,0,0">
-           <Button Content="Теги по площадкам →" Click="OpenTags"/>
-          </WrapPanel>
-         </StackPanel>
-
         </StackPanel>
        </Border>
        <Border x:Name="ClassicPreviewCard" Style="{StaticResource CardStyle}">

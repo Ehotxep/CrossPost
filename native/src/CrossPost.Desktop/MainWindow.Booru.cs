@@ -34,7 +34,8 @@ public partial class MainWindow
         if (_loadingBooruTags || !_loaded || ImageList.SelectedIndex < 0) return;
         while (_booruImageTags.Count < _images.Count) _booruImageTags.Add("");
         _booruImageTags[ImageList.SelectedIndex] = BooruImageTagsInput.Text;
-        RefreshTagCount();
+        if (TagsView.IsVisible) RenderTags();
+        else RefreshTagCount();
         _draftTimer.Stop();
         _draftTimer.Start();
     }

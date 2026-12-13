@@ -258,6 +258,7 @@ public partial class MainWindow
     { if (!_renderingLibrary) UpdateWorkInspector(); }
     private void ExpandWork(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
+        if (System.Windows.Input.Keyboard.Modifiers != System.Windows.Input.ModifierKeys.None) return;
         var row = (sender as FrameworkElement)?.DataContext as WorkRow ?? WorkList.SelectedItem as WorkRow;
         if (row == null) return;
         var paths = row.ImagePaths.Where(System.IO.File.Exists).ToArray();

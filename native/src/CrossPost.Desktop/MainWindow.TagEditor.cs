@@ -44,7 +44,8 @@ public partial class MainWindow
         TagSite.Items.Clear();
         foreach (var site in sites) TagSite.Items.Add(new ComboBoxItem { Content = PublishLimits.Name(site), Tag = site });
         TagSite.SelectedValue = pending?.Site ?? sites[0];
-        ImageList.SelectedIndex = pending?.Index ?? Math.Max(0, FileIndex);
+        // Manual tab changes preserve the current image. The send action guides the user to the first pending file.
+        if (sender == SendButton || FileIndex < 0) ImageList.SelectedIndex = pending?.Index ?? 0;
         _postPreview = false;
         TagsView.Visibility = Visibility.Visible;
         TagEntry.Clear();
@@ -92,14 +93,21 @@ public partial class MainWindow
         var draft = CurrentDraft;
         var reviews = Reviews(draft);
         var pending = reviews.Where(r => !r.Approved).ToArray();
+        for (var i = 0; i < ImageList.Items.Count; i++)
+        {
+            var file = reviews.Where(r => r.Index == i && (TagsView.Visibility != Visibility.Visible || r.Site == Site)).ToArray();
+            ((ImageRow)ImageList.Items[i]).SetProgress(file.Length == 0 ? null : file.All(r => r.Approved)
+                ? "✓" : file.Length == 1 ? "○" : $"{file.Count(r => r.Approved)}/{file.Length}");
+        }
         var count = reviews.Length - pending.Length;
         TagsTab.Visibility = Visible(Feature("tags") && reviews.Length > 0);
         TagsTab.Content = $"Разметка · {count}/{reviews.Length}";
         TagsTab.ToolTip = "Проверенные файлы по всем выбранным площадкам";
         ReviewCount.Text = $"Проверено · {count} из {reviews.Length}";
         ReviewHint.Visibility = Visible(pending.Length > 0);
-        ReviewHint.Text = pending.Length == 0 ? "" :
-            $"{PublishLimits.Name(pending[0].Site)} · Осталось проверить {pending.Length}";
+        ReviewHint.Text = pending.Length == 0 ? "" : pending.Select(r => r.Site).Distinct().Count() == 1
+            ? $"{PublishLimits.Name(pending[0].Site)} · Осталось проверить {pending.Length}"
+            : $"Разметка · Осталось проверить {pending.Length}";
         SendButton.Content = pending.Length > 0 ? "Перейти к разметке →" : "Опубликовать";
         SendButton.IsEnabled = !_busy && SelectedDestinationCandidates().Any(c => c.Matches(draft)) &&
             (_images.Count > 0 || !string.IsNullOrWhiteSpace(draft.PlainText) ||
@@ -165,7 +173,7 @@ public partial class MainWindow
         ApproveAlbum.IsEnabled = here.Length > 1 && here.All(r => r.Valid) && here.Any(r => !r.Approved);
         PasteEmpty.IsEnabled = empty.Length > 0;
         PasteEmpty.Content = $"Вставить всем без тегов ({empty.Length})";
-        TagHint.Text = empty.Length == 0 ? "Все файлы размечены." : "Без тегов · " + string.Join(", ", empty);
+        TagHint.Text = empty.Length == 0 ? "У всех файлов есть свои теги." : "Без отдельных тегов · " + string.Join(", ", empty);
         UndoTags.Visibility = Visible(_beforePaste != null);
         if (review?.Valid != true) TagHint.Text = "Для каждого назначения нужно минимум четыре разных тега.";
         NextFileButton.IsEnabled = review?.Approved == true;

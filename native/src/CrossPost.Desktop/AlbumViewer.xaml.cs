@@ -79,6 +79,10 @@ public partial class AlbumViewer : UserControl
         viewer.Expand.Content = "✕";
         viewer.Expand.ToolTip = "Закрыть (Esc)";
         viewer.ExpandRequested += window.Close;
+        window.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.OriginalSource == window) window.Close();
+        };
         void Show(int i)
         {
             viewer.Display(paths[i], LoadImage(paths[i], 6144), i, paths.Count);
@@ -118,7 +122,14 @@ public partial class AlbumViewer : UserControl
 
     private void Resized(object sender, SizeChangedEventArgs e)
     {
-        _zoom = 1;
+        // Keep the centre of the selected detail in view when the editor changes size.
+        if (e.PreviousSize.Width > 0 && e.PreviousSize.Height > 0 && Picture.Source is BitmapSource source)
+        {
+            var ratio = Math.Min(e.NewSize.Width / source.PixelWidth, e.NewSize.Height / source.PixelHeight) /
+                        Math.Min(e.PreviousSize.Width / source.PixelWidth, e.PreviousSize.Height / source.PixelHeight);
+            _left = e.NewSize.Width / 2 - (e.PreviousSize.Width / 2 - _left) * ratio;
+            _top = e.NewSize.Height / 2 - (e.PreviousSize.Height / 2 - _top) * ratio;
+        }
         ArrangeImage();
     }
 

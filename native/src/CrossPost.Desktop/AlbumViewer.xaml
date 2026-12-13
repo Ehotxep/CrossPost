@@ -7,7 +7,7 @@
     <StackPanel.Resources><Style TargetType="Button" BasedOn="{StaticResource CompactButtonStyle}"/></StackPanel.Resources>
     <Button Content="−" Click="ZoomOut" ToolTip="Уменьшить"/>
     <Button x:Name="ScaleLabel" Content="Вписать" Click="Fit" ToolTip="Вписать целиком"/>
-    <Button Content="+" Click="ZoomIn" ToolTip="Увеличить"/>
+    <Button x:Name="ZoomButton" Content="+" Click="ZoomIn" ToolTip="Увеличить"/>
     <Button x:Name="Expand" Content="⛶" Click="Toggle" ToolTip="На весь экран" Margin="0" FontFamily="Segoe UI Symbol"/>
    </StackPanel>
    <TextBlock x:Name="Counter" DockPanel.Dock="Right" Margin="8,0,12,0" VerticalAlignment="Center" FontWeight="SemiBold"/>

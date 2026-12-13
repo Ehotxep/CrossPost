@@ -32,8 +32,20 @@ public record HistoryRow(Publication Record)
         DeliveryState.Partial => "Отправлено частично", DeliveryState.Unknown => "Результат неизвестен", _ => "Отправляется"
     };
 }
-public record ImageRow(string Path, BitmapSource? Thumbnail = null)
+public sealed class ImageRow(string path, BitmapSource? thumbnail = null) : INotifyPropertyChanged
 {
+    public string Path { get; } = path;
+    public BitmapSource? Thumbnail { get; } = thumbnail;
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public string? Progress { get; private set; }
+
+    public void SetProgress(string? value)
+    {
+        if (Progress == value) return;
+        Progress = value;
+        PropertyChanged?.Invoke(this, new(nameof(Progress)));
+    }
+
     public string Label => System.IO.Path.GetFileName(Path);
 }
 public partial class MainWindow : Window
@@ -393,13 +405,9 @@ public partial class MainWindow : Window
         if (!_loaded) return;
         UpdatePreview(); _draftTimer.Stop(); _draftTimer.Start();
     }
-    private void ValidateImages(Draft candidate, bool allowPreparation = false)
+    private static void ValidateImages(Draft candidate, string platform = "telegram")
     {
-        // The editor can open the file before the user selects its destination.
-        var platform = candidate.Images.Any(Draft.IsWebM) ? "floofgens"
-            : candidate.Images.Any(Draft.IsMp4) ? "bluesky"
-            : candidate.Images.Any(Draft.IsGif) ? "floofgens" : CurrentOptions.Platform;
-        candidate.Validate(platform, allowPreparation);
+        candidate.Validate(platform);
         ValidateDimensions(candidate, platform == "telegram");
     }
 
