@@ -829,14 +829,11 @@
      <RowDefinition Height="Auto" />
      <RowDefinition Height="*" />
     </Grid.RowDefinitions>
-    <StackPanel>
-     <WrapPanel Margin="0,0,0,14">
-      <TextBlock Text="Настройки" Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center" Margin="0,0,16,0"/>
-      <Button Content="Быстрая настройка" Click="OpenSettingsSection" Tag="start" Style="{StaticResource CompactButtonStyle}"/>
-      <TextBlock Text="Ключи и токены хранятся только на этом компьютере" FontSize="{DynamicResource Type125}" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Center" Margin="6,0,0,0"/>
-     </WrapPanel>
-     <TextBox x:Name="SettingsSearch" Tag="Поиск настроек" AutomationProperties.Name="Поиск настроек" Height="40" Margin="0,0,0,22" TextChanged="FilterSettings" PreviewKeyDown="SettingsSearchKey"/>
-    </StackPanel>
+    <DockPanel Margin="0,0,0,18">
+     <TextBlock Text="Настройки" Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center" Margin="0,0,18,0"/>
+     <Button Content="Быстрая настройка" Click="OpenSettingsSection" Tag="start" Style="{StaticResource CompactButtonStyle}" VerticalAlignment="Center"/>
+     <TextBox x:Name="SettingsSearch" Tag="Поиск настроек" AutomationProperties.Name="Поиск настроек" Margin="12,0,0,0" MaxWidth="460" HorizontalAlignment="Stretch" TextChanged="FilterSettings" PreviewKeyDown="SettingsSearchKey"/>
+    </DockPanel>
     <Grid Grid.Row="1">
      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
      <ScrollViewer x:Name="SettingsRail" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Width="230" Margin="0,0,20,0">
@@ -871,7 +868,28 @@
        <TextBlock x:Name="NoSettingsFound" Text="Ничего не найдено" Style="{StaticResource MutedTextStyle}" Margin="10,8" Visibility="Collapsed"/>
       </StackPanel>
      </ScrollViewer>
-     <ScrollViewer x:Name="SettingsContentScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+     <DockPanel Grid.Column="1">
+      <Border x:Name="DestinationActions" DockPanel.Dock="Bottom" MaxWidth="880" Padding="0,8,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource LineBrush}">
+       <Border.Style>
+        <Style TargetType="Border">
+         <Setter Property="Visibility" Value="Collapsed"/>
+         <Style.Triggers>
+          <DataTrigger Binding="{Binding IsVisible, ElementName=DestinationForm}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger>
+         </Style.Triggers>
+        </Style>
+       </Border.Style>
+       <StackPanel>
+        <TextBlock x:Name="DestinationError" Visibility="Collapsed" TextWrapping="Wrap" Foreground="{DynamicResource AccentInkBrush}" Margin="0,0,0,6" MaxHeight="64" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+       <DockPanel>
+        <Button x:Name="DeleteDestinationButton" Content="Удалить" Click="DeleteDestination" Visibility="Collapsed" Style="{StaticResource NavigationStyle}" VerticalAlignment="Center"/>
+        <WrapPanel HorizontalAlignment="Right">
+         <Button x:Name="CancelDestinationButton" Content="Отмена" Click="CancelDestination"/>
+         <Button x:Name="SaveDestinationButton" Style="{StaticResource PrimaryButtonStyle}" Click="SaveDestination" Margin="0,4" ToolTip="Сохранить без отправки. При смене адреса прежние задания потребуют проверки."/>
+        </WrapPanel>
+       </DockPanel>
+       </StackPanel>
+      </Border>
+     <ScrollViewer x:Name="SettingsContentScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <StackPanel x:Name="SettingsPages" MaxWidth="1100" HorizontalAlignment="Stretch">
        <Border x:Name="PersonalPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed">
         <StackPanel>
@@ -1079,72 +1097,86 @@
          <TextBlock Text="Защищённая копия открывается только текущим пользователем Windows на этом ПК. При восстановлении исходные файлы, включая API-ключи, будут записаны в выбранную новую папку в исходном виде. Внешние папки моделей/экспортов не включены." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,12,0,0" />
         </StackPanel>
        </Border>
-       <Border x:Name="SettingsDestinationsPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed"><StackPanel>
-        <TextBlock x:Name="DestinationPageTitle" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,10"/>
-        <Border x:Name="SettingsTelegramPanel" Visibility="Collapsed">
+       <Border x:Name="SettingsDestinationsPanel" MaxWidth="880" Visibility="Collapsed"><StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+         <Border x:Name="DestinationBadge" CornerRadius="9" Padding="8,6" Margin="0,0,10,0">
+          <TextBlock x:Name="DestinationCode" FontWeight="Bold" Foreground="White" FontSize="{DynamicResource Type125}"/>
+         </Border>
+         <TextBlock x:Name="DestinationPageTitle" Style="{StaticResource PageTitleStyle}" VerticalAlignment="Center"/>
+        </StackPanel>
+        <Border x:Name="SettingsTelegramPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed">
          <StackPanel>
-          <TextBlock Text="Один бот для всех каналов и групп" TextWrapping="Wrap" FontWeight="SemiBold"/>
-          <TextBlock Text="Добавьте бота в каждый канал с правом публикации. В группе дайте ему право отправлять сообщения и файлы." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,4,0,8"/>
-          <Expander x:Name="BotDetails" Header="Подключить бота" Margin="0,0,0,10">
-           <StackPanel Margin="0,8,0,0">
-            <TextBlock Text="Токен бота из @BotFather  ·  /newbot" />
-            <PasswordBox x:Name="TokenInput" />
-            <Button Content="Проверить и сохранить бота" Style="{StaticResource PrimaryButtonStyle}" Click="SaveBot" HorizontalAlignment="Left"/>
+          <DockPanel>
+           <Button x:Name="ManageBotButton" DockPanel.Dock="Right" Content="Управлять" Click="ToggleBotSettings" Style="{StaticResource CompactButtonStyle}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+           <StackPanel>
+            <TextBlock Text="Бот Telegram" Style="{StaticResource SectionTitleStyle}"/>
+            <TextBlock x:Name="BotState" Style="{StaticResource MutedTextStyle}" Margin="0,4,0,0"/>
            </StackPanel>
-          </Expander>
+          </DockPanel>
+          <StackPanel x:Name="BotDetails" Margin="0,16,0,0">
+           <TextBlock Text="Токен из @BotFather" FontWeight="SemiBold"/>
+           <PasswordBox x:Name="TokenInput" AutomationProperties.Name="Токен бота Telegram" ToolTip="Токен хранится на этом компьютере под защитой Windows."/>
+           <TextBlock Text="Добавьте бота в каждый канал с правом публикации. Для групп разрешите отправку сообщений и файлов." Style="{StaticResource MutedTextStyle}" Margin="0,0,0,8"/>
+           <Button Content="Проверить и сохранить бота" Style="{StaticResource PrimaryButtonStyle}" Click="SaveBot" HorizontalAlignment="Left"/>
+          </StackPanel>
          </StackPanel>
         </Border>
-        <Border x:Name="SettingsDiscordPanel" Visibility="Collapsed">
-         <TextBlock Text="Создайте вебхук в настройках каждого канала Discord. Ссылка хранится под защитой Windows. Проверка не отправляет сообщений." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,12"/>
-        </Border>
-        <DockPanel Margin="0,4,0,6">
-         <Button x:Name="AddDestinationButton" DockPanel.Dock="Right" Click="NewDestination" Margin="6,0,0,0"/>
-         <TextBlock x:Name="DestinationListTitle" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
-        </DockPanel>
-        <ListBox x:Name="DestinationSettingsList" MaxHeight="210" Background="{DynamicResource Panel}" SelectionChanged="DestinationSettingsSelected"
-                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Сохранённые подключения">
-         <ListBox.Template>
-          <ControlTemplate TargetType="ListBox">
-           <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="8" Padding="3">
-            <ScrollViewer Focusable="False" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-             <ItemsPresenter/>
-            </ScrollViewer>
-           </Border>
-          </ControlTemplate>
-         </ListBox.Template>
-         <ListBox.ItemContainerStyle>
-          <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
-           <Setter Property="Cursor" Value="Hand"/>
-           <Setter Property="Padding" Value="0"/>
-          </Style>
-         </ListBox.ItemContainerStyle>
-         <ListBox.ItemTemplate><DataTemplate>
-          <Border Padding="9,7" CornerRadius="4" BorderThickness="3,0,0,0">
-           <Border.Style>
-            <Style TargetType="Border">
-             <Style.Triggers>
-              <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-               <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
-               <Setter Property="Background" Value="{DynamicResource SelectedBrush}"/>
-              </DataTrigger>
-             </Style.Triggers>
-            </Style>
-           </Border.Style>
-           <StackPanel>
-           <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
-           <TextBlock Text="{Binding SettingsSummary}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,3,0,0"/>
-           </StackPanel>
+        <StackPanel x:Name="DestinationOverview">
+         <DockPanel Margin="0,4,0,12">
+          <Button x:Name="AddDestinationButton" DockPanel.Dock="Right" Click="NewDestination" Content="+ Добавить" Style="{StaticResource PrimaryButtonStyle}" Margin="10,0,0,0"/>
+          <TextBlock x:Name="DestinationListTitle" VerticalAlignment="Center" Style="{StaticResource SectionTitleStyle}" TextWrapping="Wrap"/>
+         </DockPanel>
+         <Border x:Name="DestinationEmpty" Style="{StaticResource CardStyle}">
+          <TextBlock x:Name="DestinationEmptyText" Style="{StaticResource MutedTextStyle}" HorizontalAlignment="Center"/>
+         </Border>
+         <ItemsControl x:Name="DestinationSettingsList" AutomationProperties.Name="Сохранённые подключения">
+          <ItemsControl.ItemTemplate><DataTemplate>
+           <Button Click="EditDestination" HorizontalContentAlignment="Stretch" Background="{DynamicResource Panel}" Padding="16,13" Margin="0,0,0,9"
+                   ToolTip="{Binding Details}" AutomationProperties.Name="{Binding Action}">
+            <DockPanel>
+             <Path DockPanel.Dock="Right" Data="M0,0 L5,5 0,10" StrokeThickness="1.7" Stroke="{DynamicResource MutedBrush}" VerticalAlignment="Center" Margin="16,0,3,0"/>
+             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+              <Ellipse Width="8" Height="8" Margin="0,0,7,0">
+               <Ellipse.Style>
+                <Style TargetType="Ellipse">
+                 <Setter Property="Fill" Value="{DynamicResource GoodBrush}"/>
+                 <Style.Triggers>
+                  <DataTrigger Binding="{Binding NeedsSetup}" Value="True"><Setter Property="Fill" Value="#E9AD54"/></DataTrigger>
+                  <DataTrigger Binding="{Binding Enabled}" Value="False"><Setter Property="Fill" Value="{DynamicResource MutedBrush}"/></DataTrigger>
+                 </Style.Triggers>
+                </Style>
+               </Ellipse.Style>
+              </Ellipse>
+              <TextBlock Text="{Binding Status}" VerticalAlignment="Center" FontSize="{DynamicResource Type125}"/>
+             </StackPanel>
+             <StackPanel>
+              <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              <ItemsControl ItemsSource="{Binding Labels}" Margin="0,3,0,0">
+               <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+               <ItemsControl.ItemTemplate><DataTemplate>
+                <Border Padding="7,3" Margin="0,3,6,0" Background="{DynamicResource FieldBrush}" CornerRadius="5">
+                 <TextBlock Text="{Binding}" Foreground="{DynamicResource MutedBrush}" FontSize="{DynamicResource Type120}"/>
+                </Border>
+               </DataTemplate></ItemsControl.ItemTemplate>
+              </ItemsControl>
+             </StackPanel>
+            </DockPanel>
+           </Button>
+          </DataTemplate></ItemsControl.ItemTemplate>
+         </ItemsControl>
+        </StackPanel>
+        <StackPanel x:Name="DestinationForm" Visibility="Collapsed">
+         <Border Style="{StaticResource CardStyle}"><StackPanel>
+          <TextBlock x:Name="DestinationEditorHeading" TextWrapping="Wrap" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
+          <TextBlock x:Name="ReconnectHint" Text="Проверьте данные и сохраните подключение, чтобы разрешить отправку." Foreground="{DynamicResource AccentInkBrush}" TextWrapping="Wrap" Margin="0,0,0,12" Visibility="Collapsed"/>
+          <Border x:Name="SettingsDiscordPanel" Visibility="Collapsed">
+           <TextBlock Text="Скопируйте ссылку из настроек канала Discord → Интеграции → Вебхуки." Style="{StaticResource MutedTextStyle}" Margin="0,0,0,12"/>
           </Border>
-         </DataTemplate></ListBox.ItemTemplate>
-        </ListBox>
-        <StackPanel x:Name="DestinationForm" Margin="0,14,0,0">
-        <TextBlock x:Name="DestinationEditorHeading" TextWrapping="Wrap" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,8" />
-        <TextBlock x:Name="ReconnectHint" Text="Отправка пока недоступна. Проверьте данные и сохраните подключение для реальной отправки." TextWrapping="Wrap" Margin="0,0,0,10" Visibility="Collapsed"/>
         <ComboBox x:Name="VkRoute" SelectedValuePath="Tag" SelectionChanged="VkRouteChanged" Visibility="Collapsed" AutomationProperties.Name="Способ публикации ВКонтакте">
          <ComboBoxItem Tag="vk" Content="Через API ВКонтакте"/>
          <ComboBoxItem Tag="vk-browser" Content="Через браузер"/>
         </ComboBox>
-        <TextBlock Text="Название в редакторе (необязательно)" /><TextBox x:Name="DestinationName" />
+        <TextBlock Text="Название в редакторе" /><TextBox x:Name="DestinationName" Tag="Необязательно" AutomationProperties.Name="Название в редакторе" />
         <StackPanel x:Name="DestinationBrowserPanel" Visibility="Collapsed" Margin="0,8,0,0">
           <StackPanel x:Name="DestinationBrowserTargetPanel">
            <TextBlock x:Name="DestinationBrowserTargetLabel" Text="Адрес назначения" />
@@ -1166,17 +1198,16 @@
           <TextBlock x:Name="DestinationBrowserStatus" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" />
         </StackPanel>
         <StackPanel x:Name="DestinationTelegramPanel">
-          <TextBlock Text="Канал или группа · @имя, ссылка t.me или ID вида -100…" TextWrapping="Wrap" /><TextBox x:Name="DestinationAddress" />
-          <Expander x:Name="TopicDetails" Header="Тема форума Telegram" Margin="0,0,0,8">
+          <TextBlock Text="Канал или группа"/>
+          <TextBox x:Name="DestinationAddress" TextChanged="TelegramAddressChanged" Tag="@имя, ссылка t.me или ID" AutomationProperties.Name="Адрес канала или группы"/>
+          <Expander x:Name="TopicDetails" Header="Тема форума" Margin="0,0,0,8" HorizontalContentAlignment="Stretch">
            <StackPanel Margin="0,8,0,0">
-            <TextBlock Text="ID темы (для отправки в общий чат оставьте пустым)" TextWrapping="Wrap"/>
-            <TextBox x:Name="DestinationTopic" AutomationProperties.Name="ID темы Telegram" />
+            <TextBlock Text="ID темы" />
+            <TextBox x:Name="DestinationTopic" Tag="Пусто — общий чат" AutomationProperties.Name="ID темы Telegram" TextChanged="TelegramAddressChanged"/>
            </StackPanel>
           </Expander>
-          <CheckBox x:Name="DestinationTelegramSpoiler" Content="Скрывать фото 18+ под спойлером" />
-          <CheckBox x:Name="DestinationPngOriginals" Content="Отправлять PNG-оригиналы" />
-          <CheckBox x:Name="DestinationPngDiscussion" Content="Отправлять PNG в обсуждение канала" ToolTip="Для обсуждений используйте бота, у которого CrossPost читает обновления Telegram. Webhook и другие получатели обновлений могут мешать отправке." />
-          <Button Content="Проверить права бота" Click="CheckAdditionalTelegramDestination" HorizontalAlignment="Left" />
+          <Button Content="Проверить права бота" Click="CheckAdditionalTelegramDestination" HorizontalAlignment="Left" Style="{StaticResource CompactButtonStyle}"/>
+          <TextBlock x:Name="AccessResult" Style="{StaticResource MutedTextStyle}" Margin="0,8,0,0" Visibility="Collapsed"/>
         </StackPanel>
         <StackPanel x:Name="DestinationSecretPanel" Visibility="Collapsed"><TextBlock x:Name="DestinationSecretLabel" Text="Webhook Discord — секретная ссылка" /><PasswordBox x:Name="DestinationSecret" /></StackPanel>
         <StackPanel x:Name="DestinationVkPanel" Visibility="Collapsed">
@@ -1224,17 +1255,28 @@
           <TextBox x:Name="DestinationBooruTags" />
           <CheckBox x:Name="DestinationBooruSources" Content="Добавлять ссылки на опубликованные посты этой работы" />
         </StackPanel>
-        <TextBlock Text="Какие посты сюда отправлять" />
-        <ComboBox x:Name="DestinationRating" SelectedIndex="0"><ComboBoxItem Content="Любой рейтинг" /><ComboBoxItem Content="Только SFW" /><ComboBoxItem Content="Только 18+" /></ComboBox>
-        <CheckBox x:Name="DestinationEnabled" Content="Доступно для публикации" IsChecked="True" Margin="0,10,0,0" />
-        <StackPanel x:Name="DestinationDiscordOptions" Visibility="Collapsed"><Button Content="Проверить вебхук" Click="CheckDiscord" HorizontalAlignment="Left"/><CheckBox x:Name="DestinationSpoiler" Content="Изображения под спойлером" /><CheckBox x:Name="DestinationEmbeds" Content="Убирать карточки ссылок" IsChecked="True" /></StackPanel>
-        <WrapPanel Margin="0,10,0,0">
-         <Button x:Name="SaveDestinationButton" Style="{StaticResource PrimaryButtonStyle}" Click="SaveDestination" />
-         <Button x:Name="DeleteDestinationButton" Content="Удалить" Click="DeleteDestination" />
-        </WrapPanel>
-        <TextBlock Text="Сохранение не отправляет пост. При смене адреса задания старого канала потребуют проверки." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,8,0,0" />
+         </StackPanel></Border>
+         <Border Style="{StaticResource CardStyle}"><StackPanel>
+          <WrapPanel Margin="0,0,0,14">
+           <TextBlock Text="Публикация" Style="{StaticResource SectionTitleStyle}" Margin="0,0,24,0" VerticalAlignment="Center"/>
+           <CheckBox x:Name="DestinationEnabled" Content="Доступно для публикации" IsChecked="True" Margin="0,3" />
+          </WrapPanel>
+          <TextBlock Text="Какие посты отправлять" />
+          <ComboBox x:Name="DestinationRating" AutomationProperties.Name="Рейтинг постов" SelectedIndex="0" Margin="0,5,0,0"><ComboBoxItem Content="Любой рейтинг" /><ComboBoxItem Content="Только SFW" /><ComboBoxItem Content="Только 18+" /></ComboBox>
+          <StackPanel x:Name="TelegramMediaOptions" Margin="0,14,0,0">
+           <TextBlock Text="PNG-оригиналы"/>
+           <ComboBox x:Name="DestinationPngMode" AutomationProperties.Name="PNG-оригиналы" SelectedIndex="0" Margin="0,5,0,5">
+            <ComboBoxItem Content="Не отправлять"/>
+            <ComboBoxItem Content="Ответом на пост"/>
+            <ComboBoxItem x:Name="PngDiscussionChoice" Content="В обсуждение канала" ToolTip="Для обсуждений бот должен получать обновления в CrossPost."/>
+           </ComboBox>
+           <TextBlock x:Name="PngTopicHint" Visibility="Collapsed" Style="{StaticResource MutedTextStyle}" Text="Для темы выберите «Ответом на пост» или «Не отправлять»."/>
+           <CheckBox x:Name="DestinationTelegramSpoiler" Content="Скрывать фото 18+ под спойлером" Margin="0,10,0,0"/>
+          </StackPanel>
+          <StackPanel x:Name="DestinationDiscordOptions" Visibility="Collapsed"><Button Content="Проверить вебхук" Click="CheckDiscord" HorizontalAlignment="Left"/><CheckBox x:Name="DestinationSpoiler" Content="Изображения под спойлером" /><CheckBox x:Name="DestinationEmbeds" Content="Убирать карточки ссылок" /></StackPanel>
+         </StackPanel></Border>
         </StackPanel>
-         <Expander x:Name="TelegramAdvanced" Visibility="Collapsed" Header="MTProto • отправка и статистика" Margin="0,14,0,0">
+         <Expander x:Name="TelegramAdvanced" Visibility="Collapsed" Header="Статистика и отправка через MTProto" HorizontalContentAlignment="Stretch" Margin="0,14,0,12">
           <StackPanel>
            <TextBlock Text="Введите параметры приложения с my.telegram.org. Для просмотра статистики нужен отдельный вход в аккаунт Telegram." TextWrapping="Wrap" />
            <TextBlock Text="API ID" /><TextBox x:Name="MtId" />
@@ -1337,6 +1379,7 @@
        </Border>
       </StackPanel>
      </ScrollViewer>
+     </DockPanel>
     </Grid>
    </Grid>
   </Grid>

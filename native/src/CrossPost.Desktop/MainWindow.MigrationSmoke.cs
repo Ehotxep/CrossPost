@@ -2,6 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Controls;
 using CrossPost.Core;
 
 namespace CrossPost.Desktop;
@@ -83,11 +84,32 @@ public partial class MainWindow
             // Direct smoke calls bypass RunOperation, which normally unlocks the form.
             MainContent.IsEnabled = true;
             SelectSettingsCategory("telegram");
-            if (DestinationSettingsList.Items.Count != 3 || _editingDestination != "" ||
-                DestinationAddress.Text != "-100123" || DestinationPngOriginals.IsChecked != true ||
+            await CaptureWindowAsync("09b-telegram-channels");
+            if (DestinationSettingsList.Items.Count != 3 || _editingDestination != null || !DestinationOverview.IsVisible ||
+                DestinationForm.IsVisible || DestinationActions.IsVisible || BotDetails.IsVisible || TelegramAdvanced.IsExpanded ||
+                !DestinationSettingsList.Items.Cast<ChannelCard>().All(card => card.NeedsSetup))
+                throw new InvalidOperationException("Opening Telegram should show imported channels without editing the first one");
+            ManageBotButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!BotDetails.IsVisible) throw new InvalidOperationException("Cannot edit shared bot settings");
+            TokenInput.Password = "unsaved";
+            ManageBotButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (BotDetails.IsVisible || TokenInput.Password != SecretVault.Load())
+                throw new InvalidOperationException("Cancelling a bot change did not restore the saved token");
+            OpenChannelCard("");
+            if (DestinationAddress.Text != "-100123" || DestinationPngMode.SelectedIndex != 1 ||
                 DestinationSecret.Password.Length != 0 || !ReconnectHint.IsVisible)
                 throw new InvalidOperationException("Imported Telegram channels did not share one editor");
-            await CaptureWindowAsync("09b-telegram-channels");
+            await CaptureWindowAsync("09b-telegram-editor");
+            var oldSize = (Width, Height);
+            Width = 850; Height = 650;
+            await CaptureWindowAsync("09b-telegram-compact");
+            var buttonTop = SaveDestinationButton.TranslatePoint(new Point(), SettingsView).Y;
+            SettingsContentScroll.ScrollToBottom();
+            UpdateLayout();
+            if (Math.Abs(SaveDestinationButton.TranslatePoint(new Point(), SettingsView).Y - buttonTop) > 1 ||
+                buttonTop + SaveDestinationButton.ActualHeight > SettingsView.ActualHeight + 1)
+                throw new InvalidOperationException("Destination actions scrolled off screen");
+            (Width, Height) = oldSize;
             DestinationName.Text = "Галерея · SFW";
             await SaveDestinationAsync(CancellationToken.None);
             var edited = await _store.ReadDocumentAsync<AppOptions>("options");
@@ -95,20 +117,40 @@ public partial class MainWindow
                 DestinationSettingsList.Items.Count != 3 || SecretVault.Load() != "123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
                 throw new InvalidOperationException("Editing an old channel duplicated it or changed its bot");
             var topic = imported.Single(p => p.Options.TelegramTopicId == 17);
-            DestinationSettingsList.SelectedItem = topic;
+            OpenChannelCard(topic.Id);
             if (!TopicDetails.IsExpanded || DestinationTopic.Text != "17" || DestinationEnabled.IsChecked != false)
                 throw new InvalidOperationException("Topic settings leaked from the first channel");
-            NewDestination(this, new());
-            if (DestinationAddress.Text.Length > 0 || DestinationTopic.Text.Length > 0 ||
+            if (PngDiscussionChoice.IsEnabled || !PngTopicHint.IsVisible)
+                throw new InvalidOperationException("A forum topic offered PNG delivery to a discussion");
+            DestinationTopic.Clear();
+            if (!PngDiscussionChoice.IsEnabled) throw new InvalidOperationException("Clearing a forum topic did not restore PNG options");
+            DestinationPngMode.SelectedIndex = 2;
+            DestinationTopic.Text = "23";
+            if (DestinationPngMode.SelectedIndex != -1 || PngDiscussionChoice.IsEnabled)
+                throw new InvalidOperationException("Changing to a forum topic kept an incompatible PNG option");
+            CancelDestinationButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            OpenChannelCard(topic.Id);
+            if (DestinationTopic.Text != "17" || DestinationPngMode.SelectedIndex == 2)
+                throw new InvalidOperationException("Cancel changed the forum topic or PNG delivery");
+            CancelDestinationButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            AddDestinationButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!DestinationForm.IsVisible || DestinationPngMode.SelectedIndex != 0 || DestinationAddress.Text.Length > 0 || DestinationTopic.Text.Length > 0 ||
                 _editingDestination != null || DestinationPlatformKey != "telegram")
                 throw new InvalidOperationException("Adding a channel reused an existing address");
             SelectSettingsCategory("discord");
-            if (DestinationSettingsList.Items.Count != 2 || DestinationSecret.Password != SecretVault.Load("discord"))
+            if (DestinationSettingsList.Items.Count != 2 || DestinationSecret.Password.Length != 0 || DestinationForm.IsVisible)
+                throw new InvalidOperationException("Discord auto-opened a webhook or showed another service");
+            OpenChannelCard("");
+            if (DestinationSecret.Password != SecretVault.Load("discord"))
                 throw new InvalidOperationException("First webhook did not use its own credential");
-            DestinationSettingsList.SelectedItem = webhook;
+            CancelDestinationButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            OpenChannelCard(webhook.Id);
             if (DestinationSecret.Password != SecretVault.LoadDestination(webhook.Id))
                 throw new InvalidOperationException("Selecting a webhook loaded a different secret");
             SelectSettingsCategory("vk");
+            if (!DestinationEmpty.IsVisible || DestinationSecret.Password.Length > 0 || DestinationForm.IsVisible)
+                throw new InvalidOperationException("An empty platform reused webhook settings");
+            AddDestinationButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if (DestinationSecret.Password.Length > 0 || DestinationSettingsList.Items.Count > 0 ||
                 DestinationTelegramPanel.IsVisible || !DestinationVkPanel.IsVisible || !VkRoute.IsVisible)
                 throw new InvalidOperationException("Foreign channels or secrets leaked into VK");

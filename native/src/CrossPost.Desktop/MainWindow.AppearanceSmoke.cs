@@ -120,6 +120,7 @@ public partial class MainWindow
             _destinations = [new("browser-test", "VK demo", new(Platform: "vk-browser", Chat: "42"), "demo")];
             RefreshDestinations();
             SelectSettingsCategory("vk");
+            OpenChannelCard("browser-test");
             if (DestinationPlatformKey != "vk-browser" || _editingDestination != "browser-test" ||
                 SettingsVkNav.Content is not SettingsPlatform { Configured: false, Status: "Требуется настройка" })
                 throw new InvalidOperationException("VK navigation lost the browser profile or mislabelled a demonstration");
@@ -135,7 +136,9 @@ public partial class MainWindow
         SettingsSearch.Clear(); ResetDestinationEditor();
         foreach (var (category,panel) in new[] { ("telegram",SettingsTelegramPanel), ("discord",SettingsDiscordPanel), ("bluesky",SettingsBlueskyPanel), ("texts",SettingsTextsPanel), ("migration",SettingsMigrationPanel) })
         {
-            SelectSettingsCategory(category); UpdateLayout();
+            SelectSettingsCategory(category);
+            if (category == "discord") NewDestination(this, new());
+            UpdateLayout();
             if (!panel.IsVisible || SettingsGeneralPanel.IsVisible) throw new InvalidOperationException("Settings category navigation failed");
             await CaptureWindowAsync("settings-"+category);
         }

@@ -497,12 +497,12 @@ public partial class MainWindow : Window
             BusyBar.Visibility = CancelButton.Visibility = Visibility.Collapsed;
         }
     }
-    private async Task ShowTelegramAccessAsync(string chat, string token, int? topic, CancellationToken ct)
+    private async Task<string> ShowTelegramAccessAsync(string chat, string token, int? topic, CancellationToken ct)
     {
         StatusLabel.Text = "Проверяю права бота в Telegram…";
         var access = await new TelegramClient(_http, token, topic).CheckDestinationAsync(chat, ct);
         static string Permission(bool? value) => value switch { true => "разрешено", false => "запрещено", _ => "не подтверждено" };
-        StatusLabel.Text = $"{access.Name} · текст: {Permission(access.CanSendText)} · фото: {Permission(access.CanSendPhotos)} · документы: {Permission(access.CanSendDocuments)}."
+        return $"{access.Name} · текст: {Permission(access.CanSendText)} · фото: {Permission(access.CanSendPhotos)} · документы: {Permission(access.CanSendDocuments)}."
             + (topic.HasValue ? $" Существование темы {topic} проверяется при отправке." : "");
     }
 

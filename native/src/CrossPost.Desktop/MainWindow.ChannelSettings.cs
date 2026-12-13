@@ -24,19 +24,81 @@ public partial class MainWindow
         SelectSettingsCategory(selected.Length == 1 ? selected[0] : sites.FirstOrDefault() ?? "modules");
     }
 
-    private void LoadSiteSettings(string site, string? selectedId = null)
+    private sealed record ChannelCard(string Id, string Title, string[] Labels, bool Enabled, bool NeedsSetup, string Details)
     {
-        var profiles = SiteProfiles(site).ToArray();
+        public string Status => !Enabled ? "Отключено" : NeedsSetup ? "Настроить" : "Включено";
+        public string Action => $"Изменить · {Title} · {Status}";
+    }
+
+    private static bool NeedsConnection(DestinationProfile profile, string botId) =>
+        profile.Options.Demo || profile.Options.Platform == "telegram" &&
+        (botId.Length == 0 || profile.Id.Length > 0 && profile.CredentialId != botId);
+
+    private static ChannelCard DescribeChannel(DestinationProfile profile, string botId)
+    {
+        var options = profile.Options;
+        var telegram = options.Platform == "telegram";
+        var title = profile.Name;
+        if (string.IsNullOrWhiteSpace(title) || title == options.Chat && long.TryParse(title, out _))
+        {
+            var kind = telegram ? "Канал" : PublishLimits.Name(options.Platform);
+            title = options.Chat.Length > 4 ? $"{kind} …{options.Chat[^4..]}" : kind;
+        }
+        var labels = new List<string> { DestinationRouting.RatingName(options.RatingRule) };
+        if (options.Platform is "vk" or "vk-browser") labels.Add(options.Platform == "vk" ? "API" : "Браузер");
+        if (options.TelegramTopicId is int topic) labels.Add($"Тема {topic}");
+        if (options.SendTelegramPngOriginals) labels.Add(options.TelegramPngInDiscussion ? "PNG в обсуждение" : "PNG в ответ");
+        if (options.Spoiler) labels.Add("Спойлер");
+        var setup = NeedsConnection(profile, botId);
+        if (setup && !profile.Enabled) labels.Add("Нужно подключить");
+        return new(profile.Id, title, labels.ToArray(), profile.Enabled, setup, profile.SettingsSummary);
+    }
+
+    private void LoadSiteSettings(string site)
+    {
+        var (code, color) = PlatformBadge(site);
+        DestinationBadge.Background = (System.Windows.Media.Brush)new System.Windows.Media.BrushConverter().ConvertFromString(color)!;
+        DestinationCode.Text = code;
         DestinationPageTitle.Text = PublishLimits.Name(site);
-        SettingsTelegramPanel.Visibility = TelegramAdvanced.Visibility = Visible(site == "telegram");
         SettingsDiscordPanel.Visibility = Visible(site == "discord");
         VkRoute.Visibility = Visible(site == "vk");
-        if (site == "telegram")
+        TelegramAdvanced.IsExpanded = false;
+        if (site == "telegram") LoadBotSettings();
+        ResetDestinationEditor();
+        ShowChannelOverview(site);
+    }
+
+    private void LoadBotSettings()
+    {
+        TokenInput.Password = SecretVault.Load();
+        var saved = TokenInput.Password.Length > 0;
+        BotState.Text = saved ? "Токен сохранён · общий для всех каналов" : "Подключите одного бота для всех каналов";
+        ManageBotButton.Visibility = Visible(saved);
+        ManageBotButton.Content = "Управлять";
+        BotDetails.Visibility = Visible(!saved);
+    }
+
+    private void ToggleBotSettings(object sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        if (BotDetails.IsVisible)
         {
-            TokenInput.Password = SecretVault.Load();
-            BotDetails.IsExpanded = TokenInput.Password.Length == 0;
-            BotDetails.Header = BotDetails.IsExpanded ? "Подключить бота" : "Токен сохранён · проверить или заменить";
+            LoadBotSettings();
+            if (DestinationForm.IsVisible) ShowChannelEditor(true);
         }
+        else
+        {
+            BotDetails.Visibility = Visibility.Visible;
+            ManageBotButton.Content = "Отмена";
+            TokenInput.Focus();
+        }
+    }
+
+    private void ShowChannelOverview(string site)
+    {
+        ShowChannelEditor(false);
+        var botId = site == "telegram" ? TokenInput.Password.Split(':', 2)[0] : "";
+        var cards = SiteProfiles(site).Select(profile => DescribeChannel(profile, botId)).ToArray();
         var (section, add, save) = site switch
         {
             "telegram" => ("Каналы и группы", "Добавить канал или группу", "Сохранить канал"),
@@ -44,17 +106,30 @@ public partial class MainWindow
             "vk" => ("Сообщества", "Добавить сообщество", "Сохранить сообщество"),
             _ => ("Подключения", "Добавить подключение", "Сохранить подключение")
         };
-        DestinationListTitle.Text = $"{section} · {profiles.Length}";
-        DestinationListTitle.Visibility = Visible(profiles.Length > 0);
-        AddDestinationButton.Content = "+ " + add;
+        DestinationListTitle.Text = cards.Length == 0 ? section : $"{section} · {cards.Length}";
+        AddDestinationButton.ToolTip = add;
+        System.Windows.Automation.AutomationProperties.SetName(AddDestinationButton, add);
         SaveDestinationButton.Content = save;
-        DestinationSettingsList.Visibility = AddDestinationButton.Visibility = Visible(profiles.Length > 0);
-        DestinationSettingsList.ItemsSource = profiles;
-        ResetDestinationEditor();
-        if (profiles.Length == 0) return;
-        var selected = profiles.FirstOrDefault(p => p.Id == selectedId) ?? profiles[0];
-        DestinationSettingsList.SelectedItem = selected;
-        DestinationSettingsList.ScrollIntoView(selected);
+        DestinationSettingsList.ItemsSource = cards;
+        DestinationEmpty.Visibility = Visible(cards.Length == 0);
+        DestinationEmptyText.Text = site switch
+        {
+            "telegram" when botId == "" => "Сначала сохраните токен бота, затем добавьте канал.",
+            "telegram" => "Добавьте канал, группу или тему форума.",
+            "discord" => "Добавьте вебхук для первого канала Discord.",
+            "vk" => "Добавьте сообщество через API или браузер.",
+            _ => "Добавьте первое подключение."
+        };
+    }
+
+    private void ShowChannelEditor(bool editing)
+    {
+        var telegram = _destinationShortcut == "telegram";
+        DestinationOverview.Visibility = Visible(!editing);
+        DestinationForm.Visibility = Visible(editing);
+        TelegramAdvanced.Visibility = Visible(telegram && !editing);
+        SettingsTelegramPanel.Visibility = Visible(telegram && (!editing || BotDetails.Visibility == Visibility.Visible));
+        SettingsContentScroll.ScrollToTop();
     }
 
     private void NewDestination(object sender, RoutedEventArgs e)
@@ -62,9 +137,29 @@ public partial class MainWindow
         if (_busy) return;
         StatusLabel.Text = "";
         ResetDestinationEditor();
-        if (_destinationShortcut == "telegram") DestinationAddress.Focus();
+        ShowChannelEditor(true);
+        if (SettingsTelegramPanel.IsVisible) TokenInput.Focus();
+        else if (_destinationShortcut == "telegram") DestinationAddress.Focus();
         else DestinationName.Focus();
-        DestinationForm.BringIntoView();
+    }
+
+    private void CancelDestination(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _destinationShortcut is not { } site) return;
+        StatusLabel.Text = "";
+        LoadSiteSettings(site);
+        AddDestinationButton.Focus();
+    }
+
+    private void EditDestination(object sender, RoutedEventArgs e)
+    {
+        if (_busy || _destinationShortcut is not { } site || sender is not Button { DataContext: ChannelCard card }) return;
+        var profile = SiteProfiles(site).FirstOrDefault(p => p.Id == card.Id);
+        if (profile == null) return;
+        LoadDestinationEditor(profile, card.NeedsSetup);
+        ShowChannelEditor(true);
+        if (SettingsTelegramPanel.IsVisible) TokenInput.Focus();
+        else DestinationName.Focus();
     }
 
     private string SavedBot()
@@ -72,7 +167,9 @@ public partial class MainWindow
         var token = SecretVault.Load();
         if (token.Length == 0 || token != TokenInput.Password.Trim())
         {
-            BotDetails.IsExpanded = true;
+            SettingsTelegramPanel.Visibility = BotDetails.Visibility = Visibility.Visible;
+            ManageBotButton.Content = "Отмена";
+            SettingsContentScroll.ScrollToTop();
             TokenInput.Focus();
             throw new InvalidOperationException("Сначала нажмите «Проверить и сохранить бота».");
         }
@@ -102,9 +199,19 @@ public partial class MainWindow
         }
         ct.ThrowIfCancellationRequested();
         SecretVault.Save(token);
-        BotDetails.Header = $"{name} · проверить или заменить";
-        BotDetails.IsExpanded = false;
-        StatusLabel.Text = $"Бот {name} сохранён. Добавьте канал или выберите его в списке.";
+        LoadBotSettings();
+        BotState.Text = $"{name} · общий для всех каналов";
+        AccessResult.Visibility = Visibility.Collapsed;
+        if (DestinationForm.IsVisible)
+        {
+            ShowChannelEditor(true);
+            StatusLabel.Text = $"Бот {name} сохранён. Проверьте права и сохраните канал.";
+        }
+        else
+        {
+            ShowChannelOverview("telegram");
+            StatusLabel.Text = $"Бот {name} сохранён. Добавьте канал или выберите его в списке.";
+        }
     });
 
     private async Task SaveExistingChannelAsync(DestinationProfile profile, string secret, DiscordWebhookInfo? webhook)

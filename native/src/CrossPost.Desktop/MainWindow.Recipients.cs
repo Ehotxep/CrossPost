@@ -9,6 +9,15 @@ public partial class MainWindow
 {
     private sealed record RecipientCardText(string Code, string Color, string Title, string Status);
 
+    private static (string Code, string Color) PlatformBadge(string site) => site switch
+    {
+        "telegram" => ("TG", "#2181B5"), "discord" => ("DS", "#5865CA"),
+        "bluesky" => ("BS", "#1672C8"), "vk" or "vk-browser" => ("VK", "#2872BE"),
+        "deviantart" => ("DA", "#14775D"), "reddit" => ("R", "#C94B21"),
+        "joyreactor" => ("JR", "#AD6322"), "x" => ("X", "#333741"),
+        "blep.art" => ("BA", "#207A85"), "e621" => ("E6", "#375789"), _ => ("FG", "#7457AD")
+    };
+
     private void JumpToRecipients(object sender, RoutedEventArgs e)
     {
         if (ExtraDestinationHeading.IsVisible) { ShowDestinations(sender, e); return; }
@@ -63,14 +72,7 @@ public partial class MainWindow
             // A selected channel excluded by a rating change can still be deselected.
             toggle.IsEnabled = selected || enabled && eligible;
             var status = !enabled ? "Отключено" : !eligible ? "Пропуск" : selected ? "Выбрано" : "Готово";
-            var (code, color) = site switch
-            {
-                "telegram" => ("TG", "#2181B5"), "discord" => ("DS", "#5865CA"),
-                "bluesky" => ("BS", "#1672C8"), "vk" or "vk-browser" => ("VK", "#2872BE"),
-                "deviantart" => ("DA", "#14775D"), "reddit" => ("R", "#C94B21"),
-                "joyreactor" => ("JR", "#AD6322"), "x" => ("X", "#333741"),
-                "blep.art" => ("BA", "#207A85"), "e621" => ("E6", "#375789"), _ => ("FG", "#7457AD")
-            };
+            var (code, color) = PlatformBadge(site);
             var text = new RecipientCardText(code, color, name, status);
             if (!text.Equals(toggle.Content)) toggle.Content = text;
             var details = profile?.ToString() ?? DestinationHeading(options);

@@ -1,26 +1,40 @@
 using System.IO;
+using System.Windows;
+using System.Windows.Controls;
 using CrossPost.Core;
 
 namespace CrossPost.Desktop;
 
 public partial class MainWindow
 {
+    private void OpenChannelCard(string id)
+    {
+        UpdateLayout();
+        var card = DesignChildren<Button>(DestinationSettingsList)
+            .Single(b => b.DataContext is ChannelCard item && item.Id == id);
+        if (!card.IsVisible) throw new InvalidOperationException("The channel cannot be selected from the overview");
+        card.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        UpdateLayout();
+        if (_editingDestination != id || DestinationOverview.IsVisible || !DestinationForm.IsVisible || !SaveDestinationButton.IsVisible)
+            throw new InvalidOperationException("Channel card did not open its own settings");
+    }
+
     private async Task RunDestinationsSmokeAsync()
     {
         SelectSettingsCategory("telegram"); SwitchView(SettingsView);
         if (!SettingsDestinationsPanel.IsVisible) throw new InvalidOperationException("Destination navigation failed");
-        ResetDestinationEditor(); DestinationName.Text = "Telegram SFW"; DestinationAddress.Text = "-100111"; DestinationRating.SelectedIndex = 1;
+        NewDestination(this, new()); DestinationName.Text = "Telegram SFW"; DestinationAddress.Text = "-100111"; DestinationRating.SelectedIndex = 1;
         await SaveDestinationAsync(CancellationToken.None);
-        ResetDestinationEditor(); DestinationName.Text = "Telegram 18+"; DestinationAddress.Text = "-100222"; DestinationTopic.Text = "77"; DestinationPngOriginals.IsChecked = true; DestinationRating.SelectedIndex = 2;
+        NewDestination(this, new()); DestinationName.Text = "Telegram 18+"; DestinationAddress.Text = "-100222"; DestinationTopic.Text = "77"; DestinationPngMode.SelectedIndex = 1; DestinationRating.SelectedIndex = 2;
         await SaveDestinationAsync(CancellationToken.None);
-        SelectSettingsCategory("discord"); ResetDestinationEditor(); DestinationName.Text = "Discord Art";
+        SelectSettingsCategory("discord"); NewDestination(this, new()); DestinationName.Text = "Discord Art";
         const string secret = "https://discord.com/api/webhooks/123456789/abcdefghijklmnopqrstuvwxyz123456789";
         DestinationSecret.Password = secret;
         await SaveDestinationAsync(CancellationToken.None);
         var discord = _destinations.Single(p => p.Options.Platform == "discord");
         if (SecretVault.LoadDestination(discord.Id) != secret || SecretVault.Load("discord").Length != 0)
             throw new InvalidOperationException("Webhook destination secret leaked into the primary connection");
-        SelectSettingsCategory("vk"); ResetDestinationEditor(); DestinationName.Text = "VK Art";
+        SelectSettingsCategory("vk"); NewDestination(this, new()); DestinationName.Text = "VK Art";
         DestinationVkGroup.Text = "-42";
         const string vkToken = "vk1.a.isolated-test-token";
         DestinationSecret.Password = vkToken;
@@ -28,19 +42,19 @@ public partial class MainWindow
         var vk = _destinations.Single(p => p.Options.Platform == "vk");
         if (SecretVault.LoadDestination(vk.Id) != vkToken || vk.Options.Chat != "42")
             throw new InvalidOperationException("VK destination did not normalize its group or protect the token");
-        DestinationSettingsList.SelectedItem = vk;
+        OpenChannelCard(vk.Id);
         DestinationVkOAuth.IsChecked = true;
         UpdateDestinationEditorVisibility();
         if (!DestinationVkOAuthPanel.IsVisible || DestinationSecretPanel.IsVisible)
             throw new InvalidOperationException("VK ID controls are not available in the VK destination");
         DestinationVkOAuth.IsChecked = false;
-        SelectSettingsCategory("deviantart"); ResetDestinationEditor(); DestinationName.Text = "DeviantArt demo";
+        SelectSettingsCategory("deviantart"); NewDestination(this, new()); DestinationName.Text = "DeviantArt demo";
         DeviantArtAiGenerated.IsChecked = false;
         await SaveDestinationAsync(CancellationToken.None);
         var deviantArt = _destinations.Single(p => p.Options.Platform == "deviantart");
         if (SecretVault.LoadDestination(deviantArt.Id).Length != 0 || deviantArt.Options.DeviantArtAiGenerated)
             throw new InvalidOperationException("DeviantArt did not preserve demo mode or its AI setting");
-        SelectSettingsCategory("floofgens"); ResetDestinationEditor(); DestinationName.Text = "floofgens demo";
+        SelectSettingsCategory("floofgens"); NewDestination(this, new()); DestinationName.Text = "floofgens demo";
         DestinationBooruUser.Text = "Example_Artist"; DestinationBooruTags.Text = "tag_one tag_two tag_three";
         DestinationBooruSources.IsChecked = true;
         const string floofgensKey = "floofgens-fixture-key";
@@ -51,7 +65,7 @@ public partial class MainWindow
             throw new InvalidOperationException("floofgens destination did not save credentials separately");
         foreach (var platform in new[] { "blep.art", "e621" })
         {
-            SelectSettingsCategory(platform); ResetDestinationEditor(); DestinationName.Text = platform + " demo";
+            SelectSettingsCategory(platform); NewDestination(this, new()); DestinationName.Text = platform + " demo";
             DestinationBooruUser.Text = "Example_Artist"; DestinationBooruTags.Text = "first second third";
             DestinationSecret.Password = platform + "-fixture-key";
             await SaveDestinationAsync(CancellationToken.None);
@@ -66,8 +80,8 @@ public partial class MainWindow
         if (DestinationSettingsList.Items.Count != 2 || DestinationSecret.Password.Length != 0 ||
             !SettingsTelegramPanel.IsVisible || DestinationDiscordOptions.IsVisible)
             throw new InvalidOperationException("Telegram shows settings from another service");
-        DestinationSettingsList.SelectedItem = _destinations.Single(p => p.Options.Chat == "-100222");
-        if (DestinationTopic.Text != "77" || DestinationPngOriginals.IsChecked != true) throw new InvalidOperationException("Saved topic is missing from the destination editor");
+        OpenChannelCard(_destinations.Single(p => p.Options.Chat == "-100222").Id);
+        if (DestinationTopic.Text != "77" || DestinationPngMode.SelectedIndex != 1) throw new InvalidOperationException("Saved topic is missing from the destination editor");
         var json = System.Text.Json.JsonSerializer.Serialize(_destinations);
         if (json.Contains("abcdefghijklmnopqrstuvwxyz") || json.Contains(vkToken) || json.Contains(floofgensKey)) throw new InvalidOperationException("Webhook secret present in settings JSON");
         foreach (var profile in _destinations.Where(p => !BooruClient.Supports(p.Options.Platform))) _extraSelected.Add(profile.Id);

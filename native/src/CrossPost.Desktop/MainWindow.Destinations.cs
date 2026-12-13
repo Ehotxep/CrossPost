@@ -41,7 +41,7 @@ public partial class MainWindow
     }
     private void ResetDestinationEditor()
     {
-        _editingDestination = null; DestinationSettingsList.SelectedItem = null; DestinationName.Clear(); DestinationAddress.Clear(); DestinationTopic.Clear(); DestinationVkGroup.Clear(); DestinationSecret.Clear();
+        _editingDestination = null; DestinationName.Clear(); DestinationAddress.Clear(); DestinationTopic.Clear(); DestinationVkGroup.Clear(); DestinationSecret.Clear();
         LoadDeviantArtDestination(null);
         LoadVkIdDestination(null);
         LoadBrowserDestination(null);
@@ -51,7 +51,9 @@ public partial class MainWindow
         VkRoute.SelectedIndex = 0;
         DestinationEnabled.IsChecked = true;
         DeleteDestinationButton.Visibility = ReconnectHint.Visibility = Visibility.Collapsed;
-        DestinationPngOriginals.IsChecked = DestinationPngDiscussion.IsChecked = DestinationTelegramSpoiler.IsChecked = false;
+        DestinationPngMode.SelectedIndex = 0;
+        DestinationTelegramSpoiler.IsChecked = false;
+        AccessResult.Visibility = DestinationError.Visibility = Visibility.Collapsed;
         DestinationSpoiler.IsChecked = false; DestinationEmbeds.IsChecked = true; DestinationRating.SelectedIndex = 0;
         DestinationEditorHeading.Text = _destinationShortcut switch
         {
@@ -68,7 +70,7 @@ public partial class MainWindow
         DestinationVkOAuthPanel.Visibility = platform == "vk" && DestinationVkOAuth.IsChecked == true
             ? Visibility.Visible : Visibility.Collapsed;
         DestinationSecretLabel.Text = platform switch { "vk" => "Пользовательский токен ВКонтакте", "deviantart" => "Client Secret DeviantArt", "floofgens" or "blep.art" or "e621" => "API-ключ " + PublishLimits.Name(platform), _ => "Webhook Discord — секретная ссылка" };
-        DestinationTelegramPanel.Visibility = platform == "telegram" ? Visibility.Visible : Visibility.Collapsed;
+        TelegramMediaOptions.Visibility = DestinationTelegramPanel.Visibility = platform == "telegram" ? Visibility.Visible : Visibility.Collapsed;
         DestinationDiscordOptions.Visibility = platform == "discord" ? Visibility.Visible : Visibility.Collapsed;
         DestinationVkPanel.Visibility = platform == "vk" ? Visibility.Visible : Visibility.Collapsed;
         DestinationDeviantArtPanel.Visibility = platform == "deviantart" ? Visibility.Visible : Visibility.Collapsed;
@@ -76,19 +78,20 @@ public partial class MainWindow
         DestinationE621Rules.Visibility = platform == "e621" ? Visibility.Visible : Visibility.Collapsed;
         UpdateBrowserDestination();
     }
-    private void DestinationSettingsSelected(object sender, SelectionChangedEventArgs e)
+    private void LoadDestinationEditor(DestinationProfile profile, bool needsSetup)
     {
-        if (DestinationSettingsList.SelectedItem is not DestinationProfile profile ||
-            _destinationShortcut != PlatformKey(profile.Options.Platform)) return;
         _editingDestination = profile.Id;
         StatusLabel.Text = "";
-        DestinationEditorHeading.Text = $"Настройки · {profile.Name}";
+        DestinationEditorHeading.Text = _destinationShortcut switch
+        {
+            "telegram" => "Канал или группа", "discord" => "Вебхук", "vk" => "Сообщество", _ => "Подключение"
+        };
         TopicDetails.IsExpanded = profile.Options.TelegramTopicId.HasValue;
-        DestinationName.Text = profile.Name;
+        DestinationName.Text = profile.Name == profile.Options.Chat && long.TryParse(profile.Name, out _) ? "" : profile.Name;
         VkRoute.IsEnabled = false;
         VkRoute.SelectedValue = profile.Options.Platform == "vk-browser" ? "vk-browser" : "vk";
         DeleteDestinationButton.Visibility = Visibility.Visible;
-        ReconnectHint.Visibility = Visible(profile.Options.Demo);
+        ReconnectHint.Visibility = Visible(needsSetup);
         LoadBrowserDestination(profile);
         DestinationBooruUser.Text = BooruClient.Supports(profile.Options.Platform) ? profile.Options.Chat : "";
         DestinationBooruTags.Text = profile.Options.BooruTags;
@@ -96,8 +99,8 @@ public partial class MainWindow
         DestinationVkGroup.Text = profile.Options.Platform == "vk" ? profile.Options.Chat : "";
         DestinationAddress.Text = profile.Options.Platform == "telegram" ? profile.Options.Chat : "";
         DestinationTopic.Text = profile.Options.TelegramTopicId?.ToString(CultureInfo.InvariantCulture) ?? "";
-        DestinationPngOriginals.IsChecked = profile.Options.SendTelegramPngOriginals;
-        DestinationPngDiscussion.IsChecked = profile.Options.TelegramPngInDiscussion;
+        DestinationPngMode.SelectedIndex = profile.Options.TelegramPngInDiscussion ? 2 : profile.Options.SendTelegramPngOriginals ? 1 : 0;
+        UpdatePngChoices();
         DestinationTelegramSpoiler.IsChecked = profile.Options.Platform == "telegram" && profile.Options.Spoiler;
         DestinationSecret.Password = profile.Options.Platform is "discord" or "vk" or "floofgens" or "blep.art" or "e621" ? SecretVault.LoadDestination(profile.Id) : "";
         LoadDeviantArtDestination(profile.Options.Platform == "deviantart" ? profile : null);
@@ -106,6 +109,21 @@ public partial class MainWindow
         DestinationSpoiler.IsChecked = profile.Options.Spoiler; DestinationEmbeds.IsChecked = profile.Options.SuppressEmbeds;
         DestinationRating.SelectedIndex = RatingIndex(profile.Options.RatingRule); UpdateDestinationEditorVisibility();
     }
+    private void TelegramAddressChanged(object sender, TextChangedEventArgs e)
+    {
+        if (AccessResult == null) return;
+        AccessResult.Visibility = Visibility.Collapsed;
+        UpdatePngChoices();
+    }
+
+    private void UpdatePngChoices()
+    {
+        var forum = !string.IsNullOrWhiteSpace(DestinationTopic.Text);
+        if (forum && DestinationPngMode.SelectedIndex == 2) DestinationPngMode.SelectedIndex = -1;
+        PngDiscussionChoice.IsEnabled = !forum;
+        PngTopicHint.Visibility = Visible(forum);
+    }
+
     private int? ReadDestinationTopic()
     {
         var topic = DestinationTopic.Text.Trim();
@@ -119,10 +137,23 @@ public partial class MainWindow
     {
         if (App.SmokeTest) return;
         MainContent.IsEnabled = false;
-        await ShowTelegramAccessAsync(DestinationSettings.TelegramChat(DestinationAddress.Text), SavedBot(), ReadDestinationTopic(), ct);
+        AccessResult.Visibility = Visibility.Collapsed;
+        AccessResult.Text = await ShowTelegramAccessAsync(DestinationSettings.TelegramChat(DestinationAddress.Text), SavedBot(), ReadDestinationTopic(), ct);
+        StatusLabel.Text = "Проверка прав завершена.";
+        AccessResult.Visibility = Visibility.Visible;
     });
 
-    private async void SaveDestination(object sender, RoutedEventArgs e) => await RunOperation(SaveDestinationAsync);
+    private async void SaveDestination(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
+    {
+        DestinationError.Visibility = Visibility.Collapsed;
+        try { await SaveDestinationAsync(ct); }
+        catch (InvalidOperationException error)
+        {
+            DestinationError.Text = error.Message;
+            DestinationError.Visibility = Visibility.Visible;
+            throw;
+        }
+    });
     private async Task SaveDestinationAsync(CancellationToken ct)
     {
         var platform = DestinationPlatformKey;
@@ -146,6 +177,8 @@ public partial class MainWindow
         if (platform == "telegram")
         {
             topicId = ReadDestinationTopic();
+            if (DestinationPngMode.SelectedIndex < 0)
+                throw new InvalidOperationException("Выберите способ отправки PNG-оригиналов.");
             if (demo && chat.Length == 0) chat = "demo-" + id;
             else chat = DestinationSettings.TelegramChat(chat);
             if (!demo) credential = TelegramClient.BotId(SavedBot());
@@ -208,8 +241,8 @@ public partial class MainWindow
             ? (DeviantArtGalleryPicker.SelectedItem as DeviantArtGallery)?.Id ?? "" : "";
         var spoiler = platform == "telegram" ? DestinationTelegramSpoiler.IsChecked == true : DestinationSpoiler.IsChecked == true;
         var options = new AppOptions(demo, chat, platform, spoiler, DestinationEmbeds.IsChecked != false, DestinationId: id, RatingRule: rating, TelegramTopicId: topicId,
-            SendTelegramPngOriginals: platform == "telegram" && (DestinationPngOriginals.IsChecked == true || DestinationPngDiscussion.IsChecked == true),
-            TelegramPngInDiscussion: platform == "telegram" && DestinationPngDiscussion.IsChecked == true,
+            SendTelegramPngOriginals: platform == "telegram" && DestinationPngMode.SelectedIndex is 1 or 2,
+            TelegramPngInDiscussion: platform == "telegram" && DestinationPngMode.SelectedIndex == 2,
             DeviantArtAccess: paid,
             DeviantArtAiGenerated: DeviantArtAiGenerated.IsChecked == true, DeviantArtNoAi: DeviantArtNoAi.IsChecked == true,
             BooruTags: BooruClient.Supports(platform) ? string.Join(" ", BooruClient.Tags(DestinationBooruTags.Text, null)) : "", DeviantArtGalleryId: gallery,
@@ -236,8 +269,7 @@ public partial class MainWindow
             _destinations = updated;
         }
         RefreshDestinations();
-        LoadSiteSettings(site, id);
-        SettingsContentScroll.ScrollToTop();
+        LoadSiteSettings(site);
         RenderTargetSummary();
         StatusLabel.Text = $"Сохранено · {name}. Сообщения не публиковались.";
     }
@@ -267,7 +299,6 @@ public partial class MainWindow
             }
             RefreshDestinations();
             LoadSiteSettings(site);
-            SettingsContentScroll.ScrollToTop();
             RenderTargetSummary();
             await SaveDraftAsync();
             StatusLabel.Text = "Подключение удалено." + keep;
