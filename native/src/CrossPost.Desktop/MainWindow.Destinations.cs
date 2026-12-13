@@ -63,6 +63,7 @@ public partial class MainWindow
         LoadVkIdDestination(null);
         LoadBrowserDestination(null);
         DestinationBooruUser.Clear(); DestinationBooruTags.Clear(); DestinationBooruSources.IsChecked = false;
+        TopicDetails.IsExpanded = false;
         VkRoute.IsEnabled = true;
         VkRoute.SelectedIndex = 0;
         DestinationEnabled.IsChecked = true;
@@ -97,10 +98,9 @@ public partial class MainWindow
         if (DestinationSettingsList.SelectedItem is not DestinationProfile profile ||
             _destinationShortcut != PlatformKey(profile.Options.Platform)) return;
         _editingDestination = profile.Id;
-        DestinationEditorHeading.Text = _destinationShortcut switch
-        {
-            "telegram" => "Настройки канала или группы", "discord" => "Настройки вебхука", "vk" => "Настройки сообщества", _ => "Настройки подключения"
-        };
+        StatusLabel.Text = "";
+        DestinationEditorHeading.Text = $"Настройки · {profile.Name}";
+        TopicDetails.IsExpanded = profile.Options.TelegramTopicId.HasValue;
         DestinationName.Text = profile.Name;
         VkRoute.IsEnabled = false;
         VkRoute.SelectedValue = profile.Options.Platform == "vk-browser" ? "vk-browser" : "vk";
@@ -254,6 +254,7 @@ public partial class MainWindow
         }
         RefreshDestinations();
         LoadSiteSettings(site, id);
+        SettingsContentScroll.ScrollToTop();
         RenderTargetSummary();
         StatusLabel.Text = $"Сохранено · {name}. Сообщения не публиковались.";
     }
@@ -283,6 +284,7 @@ public partial class MainWindow
             }
             RefreshDestinations();
             LoadSiteSettings(site);
+            SettingsContentScroll.ScrollToTop();
             RenderTargetSummary();
             await SaveDraftAsync();
             StatusLabel.Text = "Подключение удалено." + keep;

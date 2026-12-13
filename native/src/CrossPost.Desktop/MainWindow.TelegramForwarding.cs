@@ -7,8 +7,11 @@ public partial class MainWindow
 {
     private void UpdateTelegramForwardTargets()
     {
-        var targets = _destinations.Where(profile => profile.Enabled && Store.IsTelegramForwardTarget(profile.Options) &&
-            _selected is { } post && profile.CredentialId == post.BotId && DestinationRouting.Accepts(profile.Options.RatingRule, post.Draft.ContentLabel)).ToArray();
+        var targets = SiteProfiles("telegram").Where(profile => profile.Enabled && Store.IsTelegramForwardTarget(profile.Options) &&
+            _selected is { } post && DestinationRouting.Accepts(profile.Options.RatingRule, post.Draft.ContentLabel) &&
+            (profile.Id.Length == 0
+                ? SecretVault.Load().StartsWith(post.BotId + ":", StringComparison.Ordinal)
+                : profile.CredentialId == post.BotId)).ToArray();
         TelegramForwardTarget.ItemsSource = targets;
         TelegramForwardPanel.Visibility = Store.CanForwardTelegramPost(_selected) && targets.Length > 0
             ? Visibility.Visible : Visibility.Collapsed;

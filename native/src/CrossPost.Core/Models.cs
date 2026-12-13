@@ -169,7 +169,7 @@ public record BlueskyOptions(bool Demo = true, string Handle = "", string Did = 
 public record DiscordOptions(bool Demo = true, string WebhookId = "", string ChannelId = "", string GuildId = "", string Name = "Discord",
     bool Spoiler = false, bool SuppressEmbeds = true, string RatingRule = "all", bool Disabled = false)
 {
-    public AppOptions PublishOptions => new(Demo, ChannelId, "discord", Spoiler, SuppressEmbeds, RatingRule: RatingRule, DestinationName: Name, Disabled: Disabled);
+    public AppOptions PublishOptions => new(Demo, ChannelId, "discord", Spoiler, SuppressEmbeds, RatingRule: RatingRule, DestinationName: Name == "Discord" ? "" : Name, Disabled: Disabled);
 }
 public record EditResult(bool Confirmed, bool Unknown = false, string Error = "", string[]? AttachmentIds = null);
 

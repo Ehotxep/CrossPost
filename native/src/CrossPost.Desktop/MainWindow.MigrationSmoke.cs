@@ -22,7 +22,7 @@ public partial class MainWindow
         {
             File.Copy(Path.Combine(App.DataFolder, "first.png"), Path.Combine(source, "uploads", "0123456789abcdef", "original.png"));
             await File.WriteAllTextAsync(Path.Combine(source, "publish.json"), """
-                {"telegram":{"bot_token":"123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","channels":[{"id":"-100123","title":"Imported demo","originals":"reply"},{"id":"-100124","title":"Second demo","rating":"nsfw"}],"group":{"id":"-100777","title":"Forum","sfw_topic":17}},"discord":{"webhooks":[{"name":"Imported art","url":"https://discord.com/api/webhooks/123456789/abcdefghijklmnopqrstuvwxyz123456789"},{"name":"Imported second","url":"https://discord.com/api/webhooks/987654321/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","rating":"nsfw"}]},"bluesky":{"handle":"imported.bsky.social"},"hashtags":{"constant":["Лиса"],"position":"end","use":{"discord":false}},"signatures":{"platforms":{"telegram":{"sfw":"Импортированная подпись"}}},"platform_texts_enabled":{"vk":true},"unknown_key":"archive-secret"}
+                {"telegram":{"bot_token":"123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","channels":[{"id":"-100123","title":"Галерея","originals":"reply"},{"id":"-100124","title":"Вечерний канал","rating":"nsfw"}],"group":{"id":"-100777","title":"Обсуждения","sfw_topic":17}},"discord":{"webhooks":[{"name":"Imported art","url":"https://discord.com/api/webhooks/123456789/abcdefghijklmnopqrstuvwxyz123456789"},{"name":"Imported second","url":"https://discord.com/api/webhooks/987654321/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","rating":"nsfw"}]},"bluesky":{"handle":"imported.bsky.social"},"hashtags":{"constant":["Лиса"],"position":"end","use":{"discord":false}},"signatures":{"platforms":{"telegram":{"sfw":"Импортированная подпись"}}},"platform_texts_enabled":{"vk":true},"unknown_key":"archive-secret"}
                 """);
             await File.WriteAllTextAsync(Path.Combine(source, "ui.json"), """
                 {"draft":{"title":"Из Python","text":"Проверка переноса","files":["0123456789abcdef"],"platform_texts":{"vk":{"enabled":true,"text":"VK override"}},"variants":{"en":{"title":"Imported","text":"English body"}}}}
@@ -80,15 +80,23 @@ public partial class MainWindow
             if (webhook.Options.RatingRule != "nsfw" || SecretVault.LoadDestination(webhook.Id) !=
                 "https://discord.com/api/webhooks/987654321/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
                 throw new InvalidOperationException("Additional Discord webhook did not receive its own protected credential");
+            // Direct smoke calls bypass RunOperation, which normally unlocks the form.
+            MainContent.IsEnabled = true;
             SelectSettingsCategory("telegram");
             if (DestinationSettingsList.Items.Count != 3 || _editingDestination != "" ||
                 DestinationAddress.Text != "-100123" || DestinationPngOriginals.IsChecked != true ||
                 DestinationSecret.Password.Length != 0 || !ReconnectHint.IsVisible)
                 throw new InvalidOperationException("Imported Telegram channels did not share one editor");
             await CaptureWindowAsync("09b-telegram-channels");
+            DestinationName.Text = "Галерея · SFW";
+            await SaveDestinationAsync(CancellationToken.None);
+            var edited = await _store.ReadDocumentAsync<AppOptions>("options");
+            if (edited is not { DestinationId: "", Chat: "-100123", DestinationName: "Галерея · SFW", Demo: true } ||
+                DestinationSettingsList.Items.Count != 3 || SecretVault.Load() != "123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+                throw new InvalidOperationException("Editing an old channel duplicated it or changed its bot");
             var topic = imported.Single(p => p.Options.TelegramTopicId == 17);
             DestinationSettingsList.SelectedItem = topic;
-            if (DestinationTopic.Text != "17" || DestinationEnabled.IsChecked != false)
+            if (!TopicDetails.IsExpanded || DestinationTopic.Text != "17" || DestinationEnabled.IsChecked != false)
                 throw new InvalidOperationException("Topic settings leaked from the first channel");
             NewDestination(this, new());
             if (DestinationAddress.Text.Length > 0 || DestinationTopic.Text.Length > 0 ||

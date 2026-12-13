@@ -45,6 +45,7 @@ public partial class MainWindow
             _ => ("Подключения", "Добавить подключение", "Сохранить подключение")
         };
         DestinationListTitle.Text = $"{section} · {profiles.Length}";
+        DestinationListTitle.Visibility = Visible(profiles.Length > 0);
         AddDestinationButton.Content = "+ " + add;
         SaveDestinationButton.Content = save;
         DestinationSettingsList.Visibility = AddDestinationButton.Visibility = Visible(profiles.Length > 0);
@@ -59,6 +60,7 @@ public partial class MainWindow
     private void NewDestination(object sender, RoutedEventArgs e)
     {
         if (_busy) return;
+        StatusLabel.Text = "";
         ResetDestinationEditor();
         if (_destinationShortcut == "telegram") DestinationAddress.Focus();
         else DestinationName.Focus();
