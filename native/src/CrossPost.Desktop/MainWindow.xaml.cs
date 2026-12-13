@@ -297,13 +297,14 @@ public partial class MainWindow : Window
         var options = CurrentOptions;
         RenderTargetSummary();
 
-        SendButton.Content = "Опубликовать сейчас";
+
         DestinationLabel.Text = options.Demo ? "Требуется настройка подключения" : "Основное подключение: " + options.Chat;
     }
     private void UpdatePreview()
     {
         UpdateResponsiveLayout();
         UpdateStudioPreview();
+        RefreshTagCount();
         PreviewHeading.Text = "Предпросмотр текста " + PublishLimits.Name(_variantPlatform);
         var source = CurrentDraft;
         try
@@ -321,8 +322,7 @@ public partial class MainWindow : Window
         catch (InvalidOperationException error) { CountLabel.Foreground = System.Windows.Media.Brushes.Salmon; PreviewText.Text = "Текст для этой площадки ещё не готов."; CountLabel.Text = error.Message; }
         var gifs = _images.Count(Draft.IsGif);
         var video = _images.FirstOrDefault(Draft.IsVideo);
-        ImageLabel.Text = video is not null ? $"Видео {(Draft.IsMp4(video) ? "MP4" : "WebM")}" : gifs > 0 ? $"Файлов: {_images.Count} · GIF: {gifs}" : _images.Count == 0 ? "Изображения не выбраны"
-            : $"{_images.Count} / {(CurrentOptions.Platform == "bluesky" ? 4 : 10)} • " + (CurrentOptions.Platform == "bluesky" ? "изображения Bluesky" : CurrentOptions.Platform == "discord" ? "вложения Discord" : _images.Count == 1 ? "одно фото" : "альбом, подпись под первым фото");
+        ImageLabel.Text = video is not null ? $"Видео {(Draft.IsMp4(video) ? "MP4" : "WebM")}" : gifs > 0 ? $"Файлов: {_images.Count} · GIF: {gifs}" : $"Файлы · {_images.Count} / 10";
     }
     private void RefreshImages(int selection = 0)
     {
@@ -339,39 +339,55 @@ public partial class MainWindow : Window
         foreach (var key in _thumbnails.Keys.Where(key=>!_images.Contains(key,StringComparer.OrdinalIgnoreCase)).ToArray()) _thumbnails.Remove(key);
         ImageList.ItemsSource = _images.Select(path => new ImageRow(path,ThumbnailFor(path))).ToArray();
         ImageList.SelectedIndex = _images.Count == 0 ? -1 : Math.Clamp(selection, 0, _images.Count - 1);
+        if (_images.Count == 0 && TagsView.Visibility == Visibility.Visible) ShowEditorText(this, new());
+        if (_images.Count == 0) UpdateImagePreview();
+        RefreshTagCount();
+    }
+
+    private Image PreviewImage => Gallery.Picture;
+
+    private void ExpandGallery(object sender, RoutedEventArgs e)
+    {
+        if (!_busy && FileIndex >= 0 && PreviewImage.Source != null)
+            Gallery.ShowAlbum(this, _images.ToArray(), FileIndex, SelectTagFile);
+    }
+
+    private void ImageSelected(object sender, SelectionChangedEventArgs e)
+    {
         UpdateImagePreview();
         UpdateStudioMedia();
+        UpdateAltInput();
+        UpdateBooruImageTagInput();
+        if (ImageList.SelectedItem is not ImageRow row) return;
+        ImageList.ScrollIntoView(row);
+        TagEntry.Clear();
+        if (TagsView.Visibility == Visibility.Visible) RenderTags();
     }
-    private void ImageSelected(object sender, SelectionChangedEventArgs e) { UpdateImagePreview(); UpdateStudioMedia(); UpdateAltInput(); UpdateBooruImageTagInput(); }
+
     private void UpdateImagePreview()
     {
-        if (PreviewImage is null) return;
-        PreviewImage.Source = null; PreviewImage.Visibility = Visibility.Collapsed;
-        GifPreviewLabel.Visibility = Visibility.Collapsed;
+        if (Gallery is null) return;
         CloseVideoPreview();
-        VideoPreviewPanel.Visibility = Visibility.Collapsed;
         var index = ImageList.SelectedIndex;
-        RemoveImageButton.IsEnabled = index >= 0;
-        ReplaceImageButton.IsEnabled = index >= 0;
+        RemoveImageButton.IsEnabled = ReplaceImageButton.IsEnabled = index >= 0;
         MoveImageUpButton.IsEnabled = index > 0;
         MoveImageDownButton.IsEnabled = index >= 0 && index < _images.Count - 1;
-        if (ImageList.SelectedItem is not ImageRow row || !File.Exists(row.Path)) return;
-        if (Draft.IsVideo(row.Path))
-        {
-            VideoPreviewPanel.Visibility = Visibility.Visible;
-            return;
-        }
-        try
-        {
-            var bitmap = new BitmapImage();
-            bitmap.BeginInit(); bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.DecodePixelWidth = 400; bitmap.UriSource = new Uri(Path.GetFullPath(row.Path)); bitmap.EndInit();
-            bitmap.Freeze(); PreviewImage.Source = bitmap; PreviewImage.Visibility = Visibility.Visible;
-            GifPreviewLabel.Visibility = Draft.IsGif(row.Path) ? Visibility.Visible : Visibility.Collapsed;
-        }
-        catch (Exception error) when (error is IOException or NotSupportedException or FileFormatException)
-        { StatusLabel.Text = "Предпросмотр выбранного изображения недоступен."; }
+        var path = (ImageList.SelectedItem as ImageRow)?.Path ?? "";
+        VideoPreviewPanel.Visibility = Visible(Draft.IsVideo(path));
+        GifPreviewLabel.Visibility = Visible(Draft.IsGif(path));
+        var source = path.Length == 0 ? null : AlbumViewer.LoadImage(path, 2560);
+        Gallery.Display(path, source, index, _images.Count);
+        PreviewImage.Visibility = Visible(source != null);
     }
+
+    private static void ValidateEditorMedia(Draft draft)
+    {
+        // Check the file container and editor limits only. Individual recipients are checked before queueing.
+        var media = new Draft(ImagePath: draft.ImagePath, AdditionalImagePaths: draft.AdditionalImagePaths);
+        media.Validate(media.Images.Any(Draft.IsMp4) ? "bluesky" : "floofgens");
+        ValidateDimensions(media, false);
+    }
+
     private void DraftChanged(object sender, TextChangedEventArgs e)
     {
         if (!_loaded) return;
@@ -384,11 +400,16 @@ public partial class MainWindow : Window
             : candidate.Images.Any(Draft.IsMp4) ? "bluesky"
             : candidate.Images.Any(Draft.IsGif) ? "floofgens" : CurrentOptions.Platform;
         candidate.Validate(platform, allowPreparation);
+        ValidateDimensions(candidate, platform == "telegram");
+    }
+
+    private static void ValidateDimensions(Draft candidate, bool telegram)
+    {
         foreach (var path in candidate.Images.Where(path => !Draft.IsVideo(path)))
         {
             using var stream = File.OpenRead(path);
             var frame = BitmapDecoder.Create(stream, BitmapCreateOptions.DelayCreation, BitmapCacheOption.None).Frames[0];
-            if (platform == "telegram" && (frame.PixelWidth + frame.PixelHeight > 10000 || (double)Math.Max(frame.PixelWidth, frame.PixelHeight) / Math.Min(frame.PixelWidth, frame.PixelHeight) > 20))
+            if (telegram && (frame.PixelWidth + frame.PixelHeight > 10000 || (double)Math.Max(frame.PixelWidth, frame.PixelHeight) / Math.Min(frame.PixelWidth, frame.PixelHeight) > 20))
                 throw new InvalidOperationException("Telegram: сумма сторон не больше 10000 пикселей, соотношение сторон не больше 20.");
         }
     }
@@ -414,7 +435,11 @@ public partial class MainWindow : Window
     private Task MoveImage(int offset) => MoveImageToAsync(ImageList.SelectedIndex, ImageList.SelectedIndex + offset);
     private async void MoveImageUp(object sender, RoutedEventArgs e) => await RunOperation(_ => MoveImage(-1));
     private async void MoveImageDown(object sender, RoutedEventArgs e) => await RunOperation(_ => MoveImage(1));
-    private void ShowCompose(object sender, RoutedEventArgs e) => SwitchView(ComposeView);
+    private void ShowCompose(object sender, RoutedEventArgs e)
+    {
+        SwitchView(ComposeView);
+        if (Feature("crosspost")) ShowEditorText(sender, e);
+    }
     private async void ShowHistory(object sender, RoutedEventArgs e)
     { SwitchView(HistoryView); await Guard(LoadHistoryAsync); }
     private void ShowSettings(object sender, RoutedEventArgs e)
@@ -426,7 +451,13 @@ public partial class MainWindow : Window
     private void SwitchView(UIElement view)
     {
         if (view == ComposeView) view = ComposeScreen;
-        if (view == ComposeScreen && !Feature("crosspost")) view = LibraryView;
+        if (view == ComposeScreen && !Feature("crosspost"))
+        {
+            view = SettingsView;
+            SettingsSearch.Clear();
+            SelectSettingsCategory("modules");
+            StatusLabel.Text = "Чтобы открыть редактор, включите «Редактор и отправка».";
+        }
         if (view != ComposeScreen && _focus) SetFocusMode(false);
         ComposeScreen.Visibility = view == ComposeScreen ? Visibility.Visible : Visibility.Collapsed;
         HistoryView.Visibility = view == HistoryView ? Visibility.Visible : Visibility.Collapsed;
@@ -476,7 +507,7 @@ public partial class MainWindow : Window
         {
             if (!_closing) MainContent.IsEnabled = true;
             _busy = false; _operation.Dispose(); _operation = null;
-            SendButton.IsEnabled = true; ComposeActions.IsEnabled = true;
+            ComposeActions.IsEnabled = true; RefreshTagCount();
             EditButton.IsEnabled = CanEdit(_selected);
             RefreshReplacePublishedButton();
             UpdateResendPngButton();

@@ -7,7 +7,7 @@ namespace CrossPost.Desktop;
 
 public partial class MainWindow
 {
-    private bool _focus, _compactPreview, _wideStudio, _compactStudio;
+    private bool _focus, _postPreview, _wideStudio, _dockRight;
 
     private void WorkspaceKey(object sender, KeyEventArgs e)
     {
@@ -35,18 +35,25 @@ public partial class MainWindow
 
     private void OpenEditorPreview(object sender, RoutedEventArgs e)
     {
-        if (TagsView.IsVisible) ShowEditorText(sender, e);
-        if (!_compactStudio) { ShowPublicationPreview(sender, e); return; }
-        _compactPreview = true;
+        TagsView.Visibility = Visibility.Collapsed;
+        _postPreview = true;
+        SyncStudioTargets();
+        UpdateStudioMedia();
         UpdateResponsiveLayout();
+    }
+
+    private void ResetWidths(object sender, MouseButtonEventArgs e)
+    {
+        _prefs.PreviewWidth = _prefs.SidebarWidth = 0;
+        UpdateResponsiveLayout();
+        SavePreferencesSoon();
     }
 
     private void RememberWidth(object sender, DragCompletedEventArgs e)
     {
         if (e.Canceled) return;
-        if (_studio) _prefs.PreviewWidth = PublicationColumn.ActualWidth;
+        _prefs.PreviewWidth = PublicationColumn.ActualWidth;
         if (_wideStudio) _prefs.SidebarWidth = ReceiverColumn.ActualWidth;
-        if (!_studio) _prefs.SidebarWidth = PublicationColumn.ActualWidth;
         UpdateResponsiveLayout();
         SavePreferencesSoon();
     }
@@ -55,45 +62,42 @@ public partial class MainWindow
     {
         if (ComposeColumns == null || width < 1 || FirstGrip.IsDragging || SecondGrip.IsDragging) return;
         var scale = Math.Max(1, _prefs.Font / 100d);
-        var available = width / scale;
-        var wide = _studio && available >= (_prefs.Layout == 3 ? 1250 : 1550) && _prefs.Layout is 0 or 3;
-        if (_wideStudio != wide)
+        var tags = TagsView.Visibility == Visibility.Visible;
+        var wide = _studio && _prefs.Layout == 3 && width >= 1320 * scale && !tags;
+        var side = wide ? Math.Clamp(_prefs.SidebarWidth > 0 ? _prefs.SidebarWidth : sidebar, 280 * scale, 390 * scale) : 0;
+        var space = width - side - (wide ? 32 : 16);
+        var minGallery = Math.Max(space * .35, 300 * scale);
+        var minTools = Math.Max(space * .35, 396 * scale);
+        var maxTools = Math.Max(minTools, space - minGallery);
+        var tools = Math.Clamp(_prefs.PreviewWidth > 0 ? _prefs.PreviewWidth : space * .45, minTools, maxTools);
+        GalleryColumn.MinWidth = minGallery;
+        PublicationColumn.MinWidth = minTools;
+        PublicationColumn.MaxWidth = maxTools;
+        PublicationColumn.Width = new(tools);
+        SecondGrip.Visibility = Visible(wide);
+        SecondGap.Width = new(wide ? 16 : 0);
+        ReceiverColumn.MinWidth = wide ? 280 * scale : 0;
+        ReceiverColumn.MaxWidth = wide ? 390 * scale : 0;
+        ReceiverColumn.Width = new(side);
+        var right = !wide && _prefs.Layout != 1 && tools >= 485 * scale && MainContent.ActualHeight >= 680 * scale;
+        if (_wideStudio != wide || _dockRight != right)
         {
             _wideStudio = wide;
-            ApplyComposerLayout(_studio);
-            return;
+            _dockRight = right;
+            ArrangeDestinations();
         }
-        _compactStudio = _studio && (_prefs.Layout == 1 || available < (_prefs.Layout == 0 ? 950 : 810));
-        if (!_compactStudio) _compactPreview = false;
-        var tags = TagsView.Visibility == Visibility.Visible;
+        PublicationSidebar.Visibility = Visible(!tags);
+        Grid.SetRowSpan(MediaCard, right || wide || tags ? 2 : 1);
+        Grid.SetRowSpan(FirstGrip, Grid.GetRowSpan(MediaCard));
+        StudioCard.Visibility = Visible(_postPreview && !tags);
+        ComposeView.Visibility = Visible(!_postPreview && !tags);
         foreach (var tab in new[] { TextTab, TagsTab, PreviewTab })
         {
-            var selected = tab == (tags ? TagsTab : _compactPreview ? PreviewTab : TextTab);
+            var selected = tab == (tags ? TagsTab : _postPreview ? PreviewTab : TextTab);
             tab.Style = (Style)FindResource(selected ? "SelectedNavigationStyle" : "NavigationStyle");
             tab.SetResourceReference(BackgroundProperty, selected ? "AccentFillBrush" : "CanvasBrush");
             if (selected) tab.Foreground = System.Windows.Media.Brushes.White;
             else tab.SetResourceReference(ForegroundProperty, "MutedBrush");
         }
-
-        if (_studio && !wide)
-        {
-            StudioActionsColumn.Width = new(254 * scale);
-            ScheduleDate.Width = 147 * scale;
-            ScheduleClock.Width = 78 * scale;
-        }
-        FirstGrip.Visibility = Visible(!_compactStudio);
-        FirstGap.Width = new(_compactStudio ? 0 : 16);
-        SecondGrip.Visibility = Visible(wide);
-        SecondGap.Width = new(wide ? 16 : 0);
-        var side = Math.Clamp(_prefs.SidebarWidth > 0 ? _prefs.SidebarWidth : sidebar, 268 * scale, 415 * scale);
-        ReceiverColumn.Width = new(wide ? side : 0);
-        var max = Math.Max(325 * scale, width - 440 * scale - (wide ? side + 32 : 16));
-        var preview = _prefs.PreviewWidth > 0 ? _prefs.PreviewWidth : Math.Min(width * .43, 560 * scale);
-        PublicationColumn.Width = new(_compactStudio ? 0 : _studio ? Math.Clamp(preview, 325 * scale, max) :
-            Math.Min(side, Math.Max(268 * scale, width - 460 * scale)));
-        Grid.SetColumn(StudioCard, _compactStudio ? 0 : 2);
-        StudioCard.Visibility = !_studio ? Visibility.Collapsed :
-            _compactStudio && !_compactPreview ? Visibility.Hidden : Visibility.Visible;
-        ComposeView.Visibility = _compactPreview ? Visibility.Hidden : Visibility.Visible;
     }
 }

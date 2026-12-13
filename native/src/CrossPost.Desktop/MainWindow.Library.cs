@@ -21,6 +21,7 @@ public record PublicationBadge(string Code,string Name,string Color)
 public record WorkRow(Guid Id, string Title, DateTimeOffset? Date, string Platforms, string GroupLabel, string StateLabel, bool Confirmed)
 {
     public string DateLabel => Date?.ToLocalTime().ToString("dd.MM.yyyy HH:mm") ?? "Дата неизвестна";
+    public string[] ImagePaths { get; init; } = [];
     public Func<BitmapSource?>? ThumbnailLoader { get; init; }
     public BitmapSource? Thumbnail => ThumbnailLoader?.Invoke();
     public PublicationBadge[] Badges { get; init; } = [];
@@ -56,7 +57,7 @@ public partial class MainWindow
     private DateTime? _libraryDay;
     private static readonly System.Globalization.CultureInfo LibraryCulture=System.Globalization.CultureInfo.GetCultureInfo("ru-RU");
     private bool _loadingLibrary, _renderingLibrary;
-    private readonly Dictionary<Guid,string> _libraryMedia = [];
+    private readonly Dictionary<Guid,string[]> _libraryMedia = [];
     private WorkRow[] _visibleLibraryWorks = [];
     private Guid[] _lastHiddenCalendarPosts = [];
     private static string StateLabel(DeliveryState state) => state switch
@@ -72,7 +73,7 @@ public partial class MainWindow
         {
             var loaded = await Task.Run(async () => (Data: await _store.LibraryAsync(), History: await _store.HistoryAsync()));
             _library=loaded.Data;_libraryMedia.Clear();
-            foreach(var post in loaded.History) if(post.Draft.Images.FirstOrDefault() is { } path) _libraryMedia[post.Id]=path;
+            foreach(var post in loaded.History) _libraryMedia[post.Id]=post.Draft.Images;
             RenderLibrary();
         }
         finally { _loadingLibrary = false; }
@@ -100,14 +101,14 @@ public partial class MainWindow
                 var views = values.Where(v=>v?.Views is not null).Select(v=>v!.Views!.Value).ToArray();
                 var reactions = values.Where(v=>v?.Reactions is not null).Select(v=>v!.Reactions!.Value).ToArray();
                 var imagePaths = group.OrderByDescending(p=>p.Published).Where(p=>p.NativeId.HasValue && _libraryMedia.ContainsKey(p.NativeId.Value))
-                    .Select(p=>_libraryMedia[p.NativeId!.Value]).Distinct().ToArray();
+                    .SelectMany(p=>_libraryMedia[p.NativeId!.Value]).Where(path=>!Draft.IsVideo(path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 var showThumbnail = first?.ToLocalTime().Date is { } date && date >= start && date < end;
                 return new WorkRow(group.Key, title.Length == 0 ? "Без заголовка" : title, first,
                     string.Join(", ", badges.Select(b=>b.Name)),
                     _library.ManualWorks.Contains(group.Key) && group.Count() > 1 ? "Объединено вручную" : group.Count() > 1 ? "Одна работа" : "",
                     string.Join(", ", group.Select(post => StateLabel(post.State)).Distinct()), group.Any(post => post.State == DeliveryState.Sent))
                 {
-                    ThumbnailLoader = showThumbnail ? () => imagePaths.Select(ThumbnailFor).FirstOrDefault(image=>image is not null) : null, Badges = badges,
+                    ImagePaths = imagePaths, ThumbnailLoader = showThumbnail ? () => imagePaths.Select(ThumbnailFor).FirstOrDefault(image=>image is not null) : null, Badges = badges,
                     ViewsLabel = views.Length > 0 ? $"Просмотры: {views.Sum():N0}" : "Просмотры: —",
                     ReactionsLabel = reactions.Length > 0 ? $"Реакции: {reactions.Sum():N0}" : "Реакции: —",
                     MeasurementHint = $"Данные просмотров: {views.Length} из {representatives.Length} назначений. Реакции: {reactions.Length} из {representatives.Length}. При объединении учитывается последняя успешная публикация в каждом назначении."
@@ -255,6 +256,16 @@ public partial class MainWindow
     }
     private void WorkSelected(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
     { if (!_renderingLibrary) UpdateWorkInspector(); }
+    private void ExpandWork(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        var row = (sender as FrameworkElement)?.DataContext as WorkRow ?? WorkList.SelectedItem as WorkRow;
+        if (row == null) return;
+        var paths = row.ImagePaths.Where(System.IO.File.Exists).ToArray();
+        if (paths.Length == 0) return;
+        e.Handled = true;
+        Gallery.ShowAlbum(this, paths, 0);
+    }
+
     private void UpdateWorkInspector()
     {
         var rows=WorkList.SelectedItems.Cast<WorkRow>().ToArray();var ids=rows.Select(row=>row.Id).ToHashSet();

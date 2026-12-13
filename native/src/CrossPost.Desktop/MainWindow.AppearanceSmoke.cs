@@ -43,7 +43,7 @@ public partial class MainWindow
             throw new InvalidOperationException("UI screenshot did not preserve the actual opaque window background");
         if (name=="01-compose-empty-1100x800")
         {
-            var sample=PublicationSidebar.TranslatePoint(new Point(-8,40),root);
+            var sample=ComposeView.TranslatePoint(new Point(-8,40),root);
             bitmap.CopyPixels(new Int32Rect((int)(sample.X+root.Margin.Left),(int)(sample.Y+root.Margin.Top),1,1),corner,4,0);
             if (corner[0]!=expected.B || corner[1]!=expected.G || corner[2]!=expected.R)
                 throw new InvalidOperationException("The gap between the editor and publication sidebar has the wrong background");
@@ -61,9 +61,10 @@ public partial class MainWindow
         var typeface=new Typeface(FontFamily,FontStyles.Normal,FontWeights.Normal,FontStretches.Normal);
         if (!typeface.TryGetGlyphTypeface(out var glyph) || !glyph.FamilyNames.Values.Any(name=>name.Contains("Inter",StringComparison.OrdinalIgnoreCase)))
             throw new InvalidOperationException("Embedded Inter font failed to load");
-        if (MediaCard.TranslatePoint(new Point(),this).Y>=TextCard.TranslatePoint(new Point(),this).Y
-            || PublicationSidebar.TranslatePoint(new Point(),this).X<=ComposeView.TranslatePoint(new Point(),this).X)
-            throw new InvalidOperationException("Files-first editor and adjacent publication panel layout changed");
+        if (!FileDropButton.IsVisible || LoadedMedia.IsVisible || !PublicationSidebar.IsVisible ||
+            MediaCard.TranslatePoint(new Point(),this).X + MediaCard.ActualWidth > ComposeView.TranslatePoint(new Point(),this).X ||
+            MediaCard.ActualWidth < 295 || ComposeView.ActualWidth < 390)
+            throw new InvalidOperationException("Upload zone must be on the left with room for the editor on the right");
         Readable(Foreground,Background,"window"); Readable(TitleInput.Foreground,TitleInput.Background,"title input");
         Readable(BodyInput.Foreground,BodyInput.Background,"body input");
         Readable(StatusLabel.Foreground,(Brush)FindResource("Panel"),"status footer");
@@ -76,8 +77,9 @@ public partial class MainWindow
             throw new InvalidOperationException("Empty media still reserves space or exposes active image actions");
         if (EnglishEditor.IsVisible || TitleInput.ActualWidth < TextCard.ActualWidth - 50)
             throw new InvalidOperationException("The empty Russian-only draft lost its full-width input");
-        if (SendButton.TranslatePoint(new Point(), this).Y >= TargetTelegram.TranslatePoint(new Point(), this).Y)
-            throw new InvalidOperationException("Publication actions must appear before the destinations");
+        if (!TargetTelegram.IsVisible || SendButton.IsEnabled ||
+            SendButton.TranslatePoint(new Point(), this).Y + SendButton.ActualHeight > ActualHeight)
+            throw new InvalidOperationException("Empty post must have visible recipients and disabled publish button");
         ScheduleToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); UpdateLayout();
         if (!ScheduleDate.IsVisible || !SendButton.IsVisible) throw new InvalidOperationException("Schedule action failed");
         ScheduleToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

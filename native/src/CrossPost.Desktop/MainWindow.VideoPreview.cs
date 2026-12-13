@@ -15,11 +15,6 @@ public partial class MainWindow
 
     private void StopVideoPreview(object sender, RoutedEventArgs e) => CloseVideoPreview();
 
-    private void CollapseMediaPreview(object sender, RoutedEventArgs e)
-    {
-        if (ReferenceEquals(e.Source, MediaPreviewExpander)) CloseVideoPreview();
-    }
-
     private void VideoPreviewVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (e.NewValue is false) CloseVideoPreview();

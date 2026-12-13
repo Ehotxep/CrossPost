@@ -2,6 +2,7 @@ namespace CrossPost.Core;
 
 public sealed record ImageTags(string Text, bool Reviewed = false, string Generated = "")
 {
+    public string? ReviewSnapshot { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public string[] Names => BooruClient.Tags("", Text);
     public ImageTags Add(string input, bool suggested = false)

@@ -14,7 +14,9 @@ public sealed record PublicationHashtags(bool Enabled = true, bool AtEnd = false
 
     internal string Apply(string platform, string rating, string? manual, string title, string body, string signature)
     {
-        if (!Enabled || !(platform switch { "telegram" => Telegram, "discord" => Discord, "bluesky" => Bluesky, _ => false }))
+        if (!Enabled || !(platform switch { "telegram" => Telegram, "discord" => Discord, "bluesky" => Bluesky,
+            "vk" or "vk-browser" or "x" or "reddit" or "joyreactor" or "deviantart" => manual != null,
+            _ => false }))
             return body;
 
         var ratingTag = rating switch { "sfw" => Safe, "erotic" => Erotic, "explicit" => Explicit, _ => "" };

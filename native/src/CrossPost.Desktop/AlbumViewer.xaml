@@ -1,0 +1,33 @@
+<UserControl x:Class="CrossPost.Desktop.AlbumViewer"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Focusable="True" PreviewKeyDown="Navigate">
+ <DockPanel>
+  <DockPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+    <StackPanel.Resources><Style TargetType="Button" BasedOn="{StaticResource CompactButtonStyle}"/></StackPanel.Resources>
+    <Button Content="−" Click="ZoomOut" ToolTip="Уменьшить"/>
+    <Button x:Name="ScaleLabel" Content="Вписать" Click="Fit" ToolTip="Вписать целиком"/>
+    <Button Content="+" Click="ZoomIn" ToolTip="Увеличить"/>
+    <Button x:Name="Expand" Content="⛶" Click="Toggle" ToolTip="На весь экран" Margin="0" FontFamily="Segoe UI Symbol"/>
+   </StackPanel>
+   <TextBlock x:Name="Counter" DockPanel.Dock="Right" Margin="8,0,12,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
+   <TextBlock x:Name="Filename" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+  </DockPanel>
+  <Grid Background="{DynamicResource CanvasBrush}">
+   <Canvas x:Name="Viewport" ClipToBounds="True" Background="Transparent" SizeChanged="Resized"
+           MouseWheel="Wheel" MouseLeftButtonDown="StartPan" MouseMove="Pan" MouseLeftButtonUp="EndPan">
+    <Image x:Name="Picture" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality" Cursor="Hand"/>
+   </Canvas>
+   <TextBlock x:Name="Missing" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Style="{StaticResource MutedTextStyle}"/>
+   <Button x:Name="Previous" Content="❮" ToolTip="Предыдущий файл (←)" HorizontalAlignment="Left" VerticalAlignment="Center" Click="Back" Margin="6" Width="36" Height="40" Padding="0"/>
+   <Button x:Name="Following" Content="❯" ToolTip="Следующий файл (→)" HorizontalAlignment="Right" VerticalAlignment="Center" Click="Forward" Margin="6" Width="36" Height="40" Padding="0"/>
+   <Border x:Name="Map" HorizontalAlignment="Right" VerticalAlignment="Bottom" BorderThickness="2"
+           BorderBrush="{DynamicResource LineBrush}" Visibility="Collapsed" Margin="10" Cursor="Cross">
+    <Canvas x:Name="Overview" MouseLeftButtonDown="MapDown" MouseMove="MapMove" MouseLeftButtonUp="MapUp" Background="Transparent">
+     <Image Source="{Binding Source, ElementName=Picture}" Width="{Binding Width, ElementName=Overview}" Height="{Binding Height, ElementName=Overview}" Stretch="Fill"/>
+     <Rectangle x:Name="Region" Stroke="White" StrokeThickness="2" Fill="#338973FF"/>
+    </Canvas>
+   </Border>
+  </Grid>
+ </DockPanel>
+</UserControl>

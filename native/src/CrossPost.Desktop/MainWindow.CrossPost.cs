@@ -88,6 +88,8 @@ public partial class MainWindow
 
             var preview = PublicationPreview.Build(draft, candidate.Options);
             var problems = new List<string>();
+            if (Reviews(draft).Any(r => r.Site == candidate.Options.Platform && !r.Approved))
+                problems.Add("Подтвердите теги каждого файла на вкладке «Разметка».");
             if (preview.Error is { } previewError) problems.Add(previewError);
             if (duplicates.Contains(candidate)) problems.Add("Это назначение выбрано несколько раз.");
             try { candidate.Resolve().ValidateConnection(); }
@@ -115,8 +117,15 @@ public partial class MainWindow
     {
         if (!Feature("crosspost") || !immediate && !Feature("schedule"))
             throw new InvalidOperationException("Включите отправку в настройках площадок и функций.");
-        var targets = SelectedTargets(); var draft = CurrentDraft;
+        var draft = CurrentDraft;
+        if (Reviews(draft).Any(r => !r.Approved))
+        {
+            OpenTags(SendButton, new());
+            return;
+        }
+        var targets = SelectedTargets();
         if (targets.Length == 0) throw new InvalidOperationException("Нет выбранных назначений, подходящих рейтингу поста.");
+        if (targets.Any(t => t.Options.Platform == "telegram")) ValidateDimensions(draft, true);
         foreach (var target in targets)
         {
             DestinationRouting.ValidateDraft(target.Options, draft);

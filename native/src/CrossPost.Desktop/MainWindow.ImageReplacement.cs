@@ -28,10 +28,7 @@ public partial class MainWindow
         var oldPath = draft.Images[index];
         if (StringComparer.OrdinalIgnoreCase.Equals(oldPath, path)) return;
         var updated = draft.ReplaceImage(index, path);
-        var media = updated.Images.Any(Draft.IsVideo)
-            ? new Draft(ImagePath: updated.ImagePath, AdditionalImagePaths: updated.AdditionalImagePaths)
-            : new Draft(ImagePath: path);
-        ValidateImages(media, allowPreparation: CurrentOptions.Platform == "bluesky");
+        ValidateEditorMedia(updated);
         await draft.CheckReplacementContentAsync(index, path, ct);
         ct.ThrowIfCancellationRequested();
         await CommitImageDraftAsync(draft, updated, index);

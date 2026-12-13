@@ -1,4 +1,4 @@
-<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="CrossPost.Desktop.MainWindow" Style="{StaticResource AppWindowStyle}" Icon="/Assets/CrossPost.ico" Title="CrossPost Native" Width="1360" Height="900" MinWidth="850" MinHeight="650">
+<Window xmlns:local="clr-namespace:CrossPost.Desktop" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="CrossPost.Desktop.MainWindow" Style="{StaticResource AppWindowStyle}" Icon="/Assets/CrossPost.ico" Title="CrossPost Native" Width="1360" Height="900" MinWidth="850" MinHeight="650">
  <Grid x:Name="Frame" SizeChanged="FitWorkspace">
   <ScrollViewer x:Name="WorkspaceScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" CanContentScroll="False" Focusable="False">
    <Grid x:Name="Workspace">
@@ -63,20 +63,110 @@
      <WrapPanel VerticalAlignment="Center">
       <Button x:Name="TextTab" Style="{StaticResource SelectedNavigationStyle}" Content="Текст и файлы" Click="ShowEditorText"/>
       <Button x:Name="TagsTab" Style="{StaticResource NavigationStyle}" Content="Теги" Click="OpenTags"/>
-      <Button x:Name="PreviewTab" Content="Предпросмотр" Click="OpenEditorPreview" Style="{StaticResource NavigationStyle}"/>
+      <Button x:Name="PreviewTab" Content="Вид поста" Click="OpenEditorPreview" Style="{StaticResource NavigationStyle}"/>
       <Button x:Name="FocusMode" Content="Фокус  F11" Click="ToggleFocus" Style="{StaticResource LinkButtonStyle}"/>
      </WrapPanel>
     </DockPanel>
-    <Grid x:Name="TagsView" Grid.Row="1" Visibility="Collapsed" SizeChanged="SizeTags">
+    <Grid x:Name="ComposeColumns" Grid.Row="1">
+     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <Grid.ColumnDefinitions>
+      <ColumnDefinition x:Name="GalleryColumn" Width="*" />
+      <ColumnDefinition x:Name="FirstGap" Width="16"/>
+      <ColumnDefinition x:Name="PublicationColumn" Width="380"/>
+      <ColumnDefinition x:Name="SecondGap" Width="0"/>
+      <ColumnDefinition x:Name="ReceiverColumn" Width="0"/>
+     </Grid.ColumnDefinitions>
+     <GridSplitter x:Name="FirstGrip" Grid.Column="1" Width="5" Height="58" VerticalAlignment="Center" HorizontalAlignment="Center" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="{DynamicResource LineBrush}" DragCompleted="RememberWidth" MouseDoubleClick="ResetWidths" ToolTip="Изменить ширину панелей"/>
+     <GridSplitter x:Name="SecondGrip" Grid.Column="3" Width="5" Height="58" VerticalAlignment="Center" HorizontalAlignment="Center" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="{DynamicResource LineBrush}" DragCompleted="RememberWidth" MouseDoubleClick="ResetWidths" Visibility="Collapsed"/>
+     <Border x:Name="MediaCard" Style="{StaticResource CardStyle}" Margin="0" Padding="12" Grid.RowSpan="2"
+             AllowDrop="True" DragOver="ImageFilesDragOver" Drop="ImageFilesDrop">
+      <Grid>
+       <Grid x:Name="FileDropButton">
+        <Rectangle Stroke="{DynamicResource AccentInkBrush}" StrokeThickness="1.5" StrokeDashArray="5,4" RadiusX="14" RadiusY="14" Opacity=".75"/>
+        <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+         <Viewbox Height="90" Margin="0,0,0,16">
+          <Canvas Width="156" Height="108">
+           <Rectangle Width="118" Height="78" Canvas.Left="7" Canvas.Top="19" Fill="{DynamicResource FieldBrush}" Stroke="{DynamicResource AccentInkBrush}" StrokeThickness="3" RadiusX="7" RadiusY="7" RenderTransformOrigin=".5,.5"><Rectangle.RenderTransform><RotateTransform Angle="-10"/></Rectangle.RenderTransform></Rectangle>
+           <Grid Width="120" Height="84" Canvas.Left="28" Canvas.Top="12" RenderTransformOrigin=".5,.5">
+            <Grid.RenderTransform><RotateTransform Angle="7"/></Grid.RenderTransform>
+            <Border CornerRadius="7" BorderThickness="3" BorderBrush="#DDCBFF">
+             <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#312064" Offset="0"/><GradientStop Color="#9263ED" Offset=".55"/><GradientStop Color="#FFC78F" Offset="1"/></LinearGradientBrush></Border.Background>
+             <Grid>
+              <Path Fill="#FFE6B5" Data="M83,9 A12,12 0 1 1 69,25 A14,14 0 0 0 83,9"/>
+              <Path Fill="#714DAB" Data="M0,58 L28,29 56,54 72,43 114,62 114,76 0,76Z"/>
+              <Path Fill="#271C46" Data="M0,50 L42,66 93,39 114,56 114,78 0,78Z"/>
+             </Grid>
+            </Border>
+           </Grid>
+          </Canvas>
+         </Viewbox>
+         <TextBlock Text="Перетащите файлы сюда" TextAlignment="Center" TextWrapping="Wrap" Style="{StaticResource SectionTitleStyle}"/>
+         <WrapPanel HorizontalAlignment="Center" Margin="0,16,0,8">
+          <Button Style="{StaticResource PrimaryButtonStyle}" Click="PickImage" Content="Выбрать файлы"/>
+          <Button Click="PasteFromClipboard" Content="Вставить  Ctrl+V" Margin="6,0,0,0"/>
+         </WrapPanel>
+         <TextBlock Text="JPG · PNG · GIF · MP4 · WebM" HorizontalAlignment="Center" Style="{StaticResource MutedTextStyle}"/>
+        </StackPanel>
+       </Grid>
+       <DockPanel>
+        <StackPanel DockPanel.Dock="Bottom">
+         <WrapPanel x:Name="MediaManageBar" Margin="0,6,0,2">
+          <WrapPanel.Resources><Style TargetType="Button" BasedOn="{StaticResource CompactButtonStyle}"/></WrapPanel.Resources>
+          <Button x:Name="AddFiles" Content="Добавить файлы" Click="PickImage" />
+          <Button x:Name="RemoveImageButton" Content="Убрать" Click="RemoveImage" />
+          <Button x:Name="ReplaceImageButton" Content="Заменить…" Click="ReplaceImage" IsEnabled="False" />
+          <Button x:Name="UndoImageReplacementButton" Content="Отменить замену" Click="UndoImageReplacement" Visibility="Collapsed" />
+          <Button x:Name="MoveImageUpButton" Content="←" ToolTip="Переместить влево (Alt+← в списке)" Click="MoveImageUp" />
+          <Button x:Name="MoveImageDownButton" Content="→" ToolTip="Переместить вправо (Alt+→ в списке)" Click="MoveImageDown" />
+         </WrapPanel>
+         <Button x:Name="UndoAttachmentEditButton" Click="UndoAttachmentEdit" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,8,0,0" />
+         <ListBox x:Name="ImageList" MaxHeight="220" Background="Transparent" BorderThickness="0" SelectionChanged="ImageSelected" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled" AllowDrop="True"
+                  PreviewMouseLeftButtonDown="ImageDragStart" PreviewMouseMove="ImageDragMove" PreviewMouseLeftButtonUp="ImageDragRelease"
+                  PreviewKeyDown="ImageOrderKeyDown" DragOver="ImageOrderDragOver" DragLeave="ImageOrderDragLeave" Drop="ImageOrderDrop">
+          <ListBox.ItemsPanel>
+           <ItemsPanelTemplate>
+            <StackPanel Orientation="Horizontal" />
+           </ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <ListBox.ItemTemplate>
+           <DataTemplate>
+            <StackPanel Margin="2" ToolTip="{Binding Label}">
+             <Border Background="{DynamicResource FieldBrush}" CornerRadius="7" ClipToBounds="True">
+              <Grid Width="96" Height="66">
+               <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+               <Border Background="#CF12131B" VerticalAlignment="Bottom" HorizontalAlignment="Left" CornerRadius="5" Padding="5,2">
+                <TextBlock Foreground="White" Text="{Binding Label}" MaxWidth="86" TextTrimming="CharacterEllipsis" FontSize="{DynamicResource Type100}"/>
+               </Border>
+              </Grid>
+             </Border>
+            </StackPanel>
+           </DataTemplate>
+          </ListBox.ItemTemplate>
+         </ListBox>
+        </StackPanel>
+        <Grid x:Name="LoadedMedia" Visibility="Collapsed">
+         <local:AlbumViewer x:Name="Gallery"/>
+         <TextBlock x:Name="GifPreviewLabel" Text="Первый кадр GIF" Visibility="Collapsed" Style="{StaticResource MutedTextStyle}" VerticalAlignment="Bottom" HorizontalAlignment="Left" Background="{DynamicResource Panel}" Padding="5"/>
+           <StackPanel x:Name="VideoPreviewPanel" VerticalAlignment="Center" Background="{DynamicResource Panel}" Visibility="Collapsed" IsVisibleChanged="VideoPreviewVisibilityChanged">
+            <WrapPanel>
+             <Button Content="Воспроизвести" Click="PlayVideoPreview" />
+             <Button Content="Остановить" Click="StopVideoPreview" />
+            </WrapPanel>
+            <MediaElement x:Name="VideoPreview" Height="180" LoadedBehavior="Manual" UnloadedBehavior="Close"
+                          Stretch="Uniform" MediaFailed="VideoPreviewFailed" />
+           </StackPanel>
+        </Grid>
+       </DockPanel>
+      </Grid>
+     </Border>
+    <Grid x:Name="TagsView" Grid.Column="2" Grid.RowSpan="2" Visibility="Collapsed" SizeChanged="SizeTags">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-     <DockPanel Margin="0,0,0,12">
+     <DockPanel LastChildFill="False" Margin="0,0,0,12">
       <StackPanel DockPanel.Dock="Right" Width="172" Margin="12,0,0,0" VerticalAlignment="Center">
        <TextBlock Text="Площадка" Style="{StaticResource MutedTextStyle}"/>
        <ComboBox x:Name="TagSite" SelectedValuePath="Tag" SelectionChanged="TagSiteChanged" Margin="0,4,0,0"/>
       </StackPanel>
-      <ScrollViewer x:Name="AlbumStrip" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Auto">
-       <StackPanel x:Name="TagFilmstrip" Orientation="Horizontal"/>
-      </ScrollViewer>
+      <TextBlock Text="Разметка" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center"/>
      </DockPanel>
      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
       <Grid>
@@ -108,7 +198,10 @@
          <Button x:Name="PasteEmpty" Click="PasteTags" Margin="0,4,0,4" Style="{StaticResource PrimaryButtonStyle}"/>
          <Button x:Name="UndoTags" Content="Отменить вставку" Click="UndoPaste" ToolTip="Ctrl+Z" Margin="0,4,0,4"/>
          <TextBlock x:Name="TagHint" TextWrapping="Wrap" Style="{StaticResource MutedTextStyle}" Margin="0,8"/>
-         <CheckBox x:Name="TagChecked" Content="Всё верно" Click="ReviewTags"/>
+         <WrapPanel>
+          <CheckBox x:Name="TagChecked" Content="Всё верно" Click="ReviewTags"/>
+          <Button x:Name="ApproveAlbum" Content="Подтвердить альбом" Click="ApproveAll" Style="{StaticResource CompactButtonStyle}" Margin="12,0,0,0"/>
+         </WrapPanel>
          <TextBlock x:Name="FinalTags" TextWrapping="Wrap" Style="{StaticResource MutedTextStyle}" Margin="0,8"/>
         </StackPanel>
        </Border>
@@ -139,120 +232,12 @@
      </ScrollViewer>
      <DockPanel Grid.Row="2" Margin="0,8,0,0">
       <Button DockPanel.Dock="Right" x:Name="NextFileButton" Content="Следующий файл →" Style="{StaticResource PrimaryButtonStyle}" Click="NextFile"/>
-      <Button DockPanel.Dock="Right" Content="Проверить пост" Click="ShowPublicationPreview"/>
+      <Button DockPanel.Dock="Right" Content="К посту" Click="ShowEditorText" Style="{StaticResource CompactButtonStyle}"/>
       <TextBlock x:Name="ReviewCount" VerticalAlignment="Center" TextWrapping="Wrap"/>
      </DockPanel>
     </Grid>
-    <Grid x:Name="ComposeColumns" Grid.Row="1">
-     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-     <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="*" />
-      <ColumnDefinition x:Name="FirstGap" Width="16"/>
-      <ColumnDefinition x:Name="PublicationColumn" Width="380"/>
-      <ColumnDefinition x:Name="SecondGap" Width="0"/>
-      <ColumnDefinition x:Name="ReceiverColumn" Width="0"/>
-     </Grid.ColumnDefinitions>
-     <GridSplitter x:Name="FirstGrip" Grid.Column="1" Width="5" Height="58" VerticalAlignment="Center" HorizontalAlignment="Center" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="{DynamicResource LineBrush}" DragCompleted="RememberWidth" ToolTip="Изменить ширину панелей"/>
-     <GridSplitter x:Name="SecondGrip" Grid.Column="3" Width="5" Height="58" VerticalAlignment="Center" HorizontalAlignment="Center" ResizeDirection="Columns" ResizeBehavior="PreviousAndNext" Background="{DynamicResource LineBrush}" DragCompleted="RememberWidth" Visibility="Collapsed"/>
-     <ScrollViewer x:Name="ComposeView" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0">
+     <ScrollViewer Grid.Column="2" x:Name="ComposeView" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0">
       <StackPanel>
-       <Border x:Name="MediaCard" Style="{StaticResource CardStyle}" AllowDrop="True" DragOver="ImageFilesDragOver" Drop="ImageFilesDrop">
-        <StackPanel>
-         <DockPanel x:Name="MediaTitleBar" Margin="0,0,0,14">
-          <TextBlock x:Name="MediaFormats" Text="JPEG, PNG, GIF, MP4 и WebM" Style="{StaticResource MutedTextStyle}" FontSize="{DynamicResource Type120}" DockPanel.Dock="Right" VerticalAlignment="Center" HorizontalAlignment="Right" />
-          <Button DockPanel.Dock="Right" Content="Подготовить видео…" Style="{StaticResource LinkButtonStyle}" Click="PrepareVideo" Margin="0,0,14,0"/>
-          <TextBlock x:Name="MediaTitle" ToolTip="{Binding Text, ElementName=ImageLabel}" Text="Файлы" Style="{StaticResource SectionTitleStyle}" />
-         </DockPanel>
-         <Button x:Name="FileDropButton" Style="{StaticResource DropAreaStyle}" Click="PickImage">
-          <StackPanel HorizontalAlignment="Center">
-           <TextBlock Text="Перетащите картинки, GIF или видео" Foreground="{DynamicResource MutedBrush}" FontWeight="SemiBold" HorizontalAlignment="Center" />
-           <TextBlock Text="или нажмите, чтобы выбрать. Ctrl+V вставит из буфера. До 10 файлов." TextAlignment="Center" MaxWidth="450" Style="{StaticResource MutedTextStyle}" FontSize="{DynamicResource Type120}" Margin="0,6,0,0" HorizontalAlignment="Center" />
-          </StackPanel>
-         </Button>
-         <ListBox x:Name="ImageList" MaxHeight="220" Background="Transparent" BorderThickness="0" SelectionChanged="ImageSelected" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled" AllowDrop="True"
-                  PreviewMouseLeftButtonDown="ImageDragStart" PreviewMouseMove="ImageDragMove" PreviewMouseLeftButtonUp="ImageDragRelease"
-                  PreviewKeyDown="ImageOrderKeyDown" DragOver="ImageOrderDragOver" DragLeave="ImageOrderDragLeave" Drop="ImageOrderDrop">
-          <ListBox.ItemsPanel>
-           <ItemsPanelTemplate>
-            <StackPanel Orientation="Horizontal" />
-           </ItemsPanelTemplate>
-          </ListBox.ItemsPanel>
-          <ListBox.ItemTemplate>
-           <DataTemplate>
-            <StackPanel Margin="2" ToolTip="{Binding Label}">
-             <StackPanel.Style>
-              <Style TargetType="StackPanel">
-               <Setter Property="Width" Value="136"/>
-               <Style.Triggers>
-                <DataTrigger Binding="{Binding Visibility,ElementName=StudioCard}" Value="Visible">
-                 <Setter Property="Width" Value="83"/>
-                </DataTrigger>
-               </Style.Triggers>
-              </Style>
-             </StackPanel.Style>
-             <Border Background="{DynamicResource FieldBrush}" CornerRadius="8" ClipToBounds="True">
-              <Image Source="{Binding Thumbnail}" Stretch="UniformToFill">
-               <Image.Style><Style TargetType="Image">
-                <Setter Property="Height" Value="105"/>
-                <Style.Triggers>
-                 <DataTrigger Binding="{Binding Visibility,ElementName=StudioCard}" Value="Visible"><Setter Property="Height" Value="56"/></DataTrigger>
-                </Style.Triggers>
-               </Style></Image.Style>
-              </Image>
-             </Border>
-             <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" FontSize="{DynamicResource Type110}" Margin="0,6,0,0" />
-            </StackPanel>
-           </DataTemplate>
-          </ListBox.ItemTemplate>
-         </ListBox>
-         <WrapPanel x:Name="MediaManageBar" Margin="0,8,0,0">
-          <WrapPanel.Resources><Style TargetType="Button" BasedOn="{StaticResource CompactButtonStyle}"/></WrapPanel.Resources>
-          <Button x:Name="AddFiles" Content="Добавить файлы" Click="PickImage" />
-          <Button x:Name="RemoveImageButton" Content="Убрать" Click="RemoveImage" />
-          <Button x:Name="ReplaceImageButton" Content="Заменить…" Click="ReplaceImage" IsEnabled="False" />
-          <Button x:Name="UndoImageReplacementButton" Content="Отменить замену" Click="UndoImageReplacement" Visibility="Collapsed" />
-          <Button x:Name="MoveImageUpButton" Content="←" ToolTip="Переместить влево (Alt+← в списке)" Click="MoveImageUp" />
-          <Button x:Name="MoveImageDownButton" Content="→" ToolTip="Переместить вправо (Alt+→ в списке)" Click="MoveImageDown" />
-         </WrapPanel>
-         <Button x:Name="UndoAttachmentEditButton" Click="UndoAttachmentEdit" Visibility="Collapsed" HorizontalAlignment="Left" Margin="0,8,0,0" />
-         <TextBlock x:Name="ImageLabel" Visibility="Collapsed" Style="{StaticResource MutedTextStyle}" FontSize="{DynamicResource Type120}" TextWrapping="Wrap" Margin="0,8,0,0" />
-         <Expander x:Name="MediaPreviewExpander" Header="Посмотреть выбранное вложение" Collapsed="CollapseMediaPreview" Margin="0,10,0,0">
-          <StackPanel>
-           <TextBlock x:Name="GifPreviewLabel" Text="Первый кадр GIF" Visibility="Collapsed" Style="{StaticResource MutedTextStyle}" />
-           <Image x:Name="PreviewImage" Visibility="Collapsed" Height="180" Stretch="Uniform" HorizontalAlignment="Left" Margin="0,10,0,0" />
-           <StackPanel x:Name="VideoPreviewPanel" Visibility="Collapsed" IsVisibleChanged="VideoPreviewVisibilityChanged">
-            <WrapPanel>
-             <Button Content="Воспроизвести" Click="PlayVideoPreview" />
-             <Button Content="Остановить" Click="StopVideoPreview" />
-            </WrapPanel>
-            <MediaElement x:Name="VideoPreview" Height="180" LoadedBehavior="Manual" UnloadedBehavior="Close"
-                          Stretch="Uniform" MediaFailed="VideoPreviewFailed" />
-           </StackPanel>
-          </StackPanel>
-         </Expander>
-
-          <WrapPanel x:Name="RatingPanel" Margin="0,14,0,0" VerticalAlignment="Center">
-           <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="9" Padding="3"><StackPanel Orientation="Horizontal">
-            <RadioButton x:Name="RatingSafe" GroupName="ContentRating" Style="{StaticResource SegmentRadioStyle}" Tag="0" IsChecked="True" Checked="RatingSegmentChanged"><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#4CD69B" Margin="0,0,7,0"/><TextBlock Text="SFW"/></StackPanel></RadioButton>
-            <RadioButton x:Name="RatingErotic" GroupName="ContentRating" Style="{StaticResource SegmentRadioStyle}" Tag="1" Checked="RatingSegmentChanged"><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#F3BE55" Margin="0,0,7,0"/><TextBlock Text="Эротика"/></StackPanel></RadioButton>
-            <RadioButton x:Name="RatingExplicit" GroupName="ContentRating" Style="{StaticResource SegmentRadioStyle}" Tag="2" Checked="RatingSegmentChanged"><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#FF7B72" Margin="0,0,7,0"/><TextBlock Text="Откровенное"/></StackPanel></RadioButton>
-           </StackPanel></Border>
-           <TextBlock x:Name="RatingHint" Text="От рейтинга зависит, куда уйдёт пост" Style="{StaticResource MutedTextStyle}" FontSize="{DynamicResource Type115}" VerticalAlignment="Center" Margin="12,0,0,0"/>
-           <TextBlock Visibility="Collapsed" Text="Рейтинг публикации" VerticalAlignment="Center" Margin="0,0,10,0" />
-           <ComboBox x:Name="BlueskyRating" Visibility="Collapsed" Width="180" SelectedIndex="0" SelectionChanged="BlueskyRatingChanged">
-            <ComboBoxItem Content="SFW" />
-            <ComboBoxItem Content="Эротика • nudity" />
-            <ComboBoxItem Content="Откровенное • porn" />
-           </ComboBox>
-          </WrapPanel>
-         <StackPanel x:Name="BlueskyComposer" Visibility="Collapsed" Margin="0,8,0,8">
-          <TextBlock Text="ALT выбранного изображения" Margin="0,8,0,0" />
-          <TextBox x:Name="ImageAltInput" TextChanged="ImageAltChanged" TextWrapping="Wrap" AcceptsReturn="True" Height="65" />
-          <Button Content="Подготовить копии для Bluesky" Click="PrepareBlueskyImages" HorizontalAlignment="Left" />
-          <TextBlock Text="До 4 изображений по 2 000 000 байт. Подготовка сохраняет PNG с прозрачностью, если он помещается; иначе создаёт JPEG на белом фоне. Оригиналы сохраняются. Результат появится в предпросмотре." TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" />
-         </StackPanel>
-        </StackPanel>
-       </Border>
        <Border x:Name="TextCard" Style="{StaticResource CardStyle}">
         <StackPanel>
          <DockPanel Margin="0,0,0,16">
@@ -261,7 +246,7 @@
            <RadioButton x:Name="MainLanguageBoth" Style="{StaticResource SegmentRadioStyle}" GroupName="MainTextLanguage" Content="Оба" Checked="TextLanguageChanged" />
            <RadioButton x:Name="MainLanguageEnglish" Style="{StaticResource SegmentRadioStyle}" GroupName="MainTextLanguage" Content="English" Checked="TextLanguageChanged" />
           </WrapPanel>
-          <TextBlock Text="Текст" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" />
+          <TextBlock Text="Оформление" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center" />
          </DockPanel>
          <Grid x:Name="BilingualGrid">
           <Grid.RowDefinitions>
@@ -292,6 +277,30 @@
          <WrapPanel x:Name="SignatureBar" Margin="0,0,0,4">
           <CheckBox x:Name="AddSignature" IsChecked="True" Content="Подпись со ссылками" Click="DraftSignatureChanged" Margin="0,4,6,4"/>
           <Button Content="задать" Tag="signatures" Click="OpenSettingsSection" Style="{StaticResource LinkButtonStyle}" VerticalAlignment="Center"/>
+         </WrapPanel>
+          <WrapPanel x:Name="RatingPanel" Margin="0,14,0,0" VerticalAlignment="Center">
+           <Border Background="{DynamicResource FieldBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1" CornerRadius="9" Padding="3"><StackPanel Orientation="Horizontal">
+            <RadioButton x:Name="RatingSafe" GroupName="ContentRating" Style="{StaticResource SegmentRadioStyle}" Tag="0" IsChecked="True" Checked="RatingSegmentChanged"><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#4CD69B" Margin="0,0,7,0"/><TextBlock Text="SFW"/></StackPanel></RadioButton>
+            <RadioButton x:Name="RatingErotic" GroupName="ContentRating" Style="{StaticResource SegmentRadioStyle}" Tag="1" Checked="RatingSegmentChanged"><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#F3BE55" Margin="0,0,7,0"/><TextBlock Text="Эротика"/></StackPanel></RadioButton>
+            <RadioButton x:Name="RatingExplicit" GroupName="ContentRating" Style="{StaticResource SegmentRadioStyle}" Tag="2" Checked="RatingSegmentChanged"><StackPanel Orientation="Horizontal"><Ellipse Width="7" Height="7" Fill="#FF7B72" Margin="0,0,7,0"/><TextBlock Text="Откровенное"/></StackPanel></RadioButton>
+           </StackPanel></Border>
+           <TextBlock x:Name="RatingHint" Text="От рейтинга зависит, куда уйдёт пост" Style="{StaticResource MutedTextStyle}" FontSize="{DynamicResource Type115}" VerticalAlignment="Center" Margin="12,0,0,0"/>
+           <TextBlock Visibility="Collapsed" Text="Рейтинг публикации" VerticalAlignment="Center" Margin="0,0,10,0" />
+           <ComboBox x:Name="BlueskyRating" Visibility="Collapsed" Width="180" SelectedIndex="0" SelectionChanged="BlueskyRatingChanged">
+            <ComboBoxItem Content="SFW" />
+            <ComboBoxItem Content="Эротика • nudity" />
+            <ComboBoxItem Content="Откровенное • porn" />
+           </ComboBox>
+          </WrapPanel>
+         <StackPanel x:Name="BlueskyComposer" Visibility="Collapsed" Margin="0,8,0,8">
+          <TextBlock Text="ALT выбранного изображения" Margin="0,8,0,0" />
+          <TextBox x:Name="ImageAltInput" TextChanged="ImageAltChanged" TextWrapping="Wrap" AcceptsReturn="True" Height="65" />
+          <Button Content="Подготовить копии для Bluesky" Click="PrepareBlueskyImages" HorizontalAlignment="Left" />
+          <TextBlock Text="До 4 изображений по 2 000 000 байт. Подготовка сохраняет PNG с прозрачностью, если он помещается; иначе создаёт JPEG на белом фоне. Оригиналы сохраняются. Результат появится в предпросмотре." TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" />
+         </StackPanel>
+         <WrapPanel Margin="0,6,0,0">
+          <Button Content="Подготовить видео…" Style="{StaticResource LinkButtonStyle}" Click="PrepareVideo"/>
+          <TextBlock x:Name="ImageLabel" Visibility="Collapsed" Style="{StaticResource MutedTextStyle}" FontSize="{DynamicResource Type115}" Margin="12,0,0,0" VerticalAlignment="Center"/>
          </WrapPanel>
          <Expander x:Name="TextOptions" Header="Перевод и текст для площадки" Margin="0,6,0,0"><StackPanel Margin="0,8,0,0">
          <WrapPanel x:Name="TranslationActions" Margin="0,0,0,6">
@@ -342,11 +351,12 @@
        <Border x:Name="HashtagsCard" Style="{StaticResource CardStyle}">
         <StackPanel>
          <DockPanel><Button DockPanel.Dock="Right" Content="Настроить хэштеги" Click="OpenSettingsSection" Tag="hashtags" Style="{StaticResource LinkButtonStyle}"/>
-          <TextBlock Text="Теги" Style="{StaticResource SectionTitleStyle}"/>
+          <TextBlock Text="Общие теги" Style="{StaticResource SectionTitleStyle}"/>
          </DockPanel>
-        <CheckBox x:Name="ManualHashtags" Content="Указать хэштеги вручную" Click="DraftHashtagsModeChanged" Margin="0,8,0,4" />
-        <Button x:Name="SuggestHashButton" Content="Подобрать хэштеги JTP…" Click="SuggestHashtags" HorizontalAlignment="Left" />
-        <TextBox x:Name="DraftHashtags" Visibility="Collapsed" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42"
+        <CheckBox x:Name="ManualHashtags" Content="Заменить теги из настроек" Click="DraftHashtagsModeChanged" Margin="0,8,0,4" />
+        <Button x:Name="SuggestHashButton" Content="Подобрать с JTP…" Style="{StaticResource LinkButtonStyle}" Click="SuggestHashtags" HorizontalAlignment="Left" />
+        <WrapPanel x:Name="CommonChips" Margin="0,6,0,0"/>
+        <TextBox x:Name="DraftHashtags" Tag="Добавьте теги через пробел" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="42"
                  AutomationProperties.Name="Хэштеги поста" TextChanged="DraftHashtagsChanged"
                  ToolTip="Разделяйте пробелами или запятыми. Пустое поле отключает добавление хэштегов для поста." />
          <StackPanel x:Name="BooruTagPanel" Visibility="Collapsed" Margin="0,8,0,8">
@@ -403,7 +413,7 @@
            </DockPanel>
            <Grid x:Name="StudioMedia" Visibility="Collapsed" Margin="0,0,0,10">
             <Border Background="{DynamicResource CanvasBrush}" CornerRadius="8">
-             <Image x:Name="StudioImage" Source="{Binding Source, ElementName=PreviewImage}" Stretch="Uniform" MaxHeight="254" RenderOptions.BitmapScalingMode="HighQuality"/>
+             <Image x:Name="StudioImage" Cursor="Hand" MouseLeftButtonUp="ExpandGallery" Stretch="Uniform" MaxHeight="254" RenderOptions.BitmapScalingMode="HighQuality"/>
             </Border>
             <TextBlock x:Name="StudioFile" Margin="12" TextWrapping="Wrap" HorizontalAlignment="Center"/>
             <Border x:Name="StudioIndexBadge" HorizontalAlignment="Right" VerticalAlignment="Top" Background="#D9111318" CornerRadius="9" Padding="7,3" Margin="6">
@@ -439,10 +449,11 @@
         <TextBlock x:Name="StudioMode" Visibility="Collapsed" FontSize="{DynamicResource Type120}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="12,0,4,0"/>
        </DockPanel>
        <StackPanel x:Name="ComposeActions" Grid.Row="1">
+        <TextBlock x:Name="ReviewHint" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" FontSize="{DynamicResource Type115}" Margin="0,0,0,5"/>
         <Grid MinHeight="46">
          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="ScheduleColumn" Width="46"/></Grid.ColumnDefinitions>
-         <Button x:Name="SendButton" Border.CornerRadius="10,0,0,10" Style="{StaticResource PrimaryButtonStyle}" Content="Опубликовать сейчас" Click="SendPost" Margin="0" Padding="3"/>
-         <Button x:Name="ScheduleToggle" Border.CornerRadius="0,10,10,0" Grid.Column="1" Background="{DynamicResource AccentFillBrush}" BorderBrush="{DynamicResource AccentFillBrush}" Margin="2,0,0,0" ToolTip="Запланировать" AutomationProperties.Name="Запланировать" Click="ToggleSchedule">
+         <Button x:Name="SendButton" Style="{StaticResource PrimaryButtonStyle}" Content="Опубликовать сейчас" Click="SendPost" Margin="0" Padding="3"/>
+         <Button x:Name="ScheduleToggle" Grid.Column="1" Background="{DynamicResource AccentFillBrush}" BorderBrush="{DynamicResource AccentFillBrush}" Margin="2,0,0,0" ToolTip="Запланировать" AutomationProperties.Name="Запланировать" Click="ToggleSchedule">
           <Grid Width="16" Height="16"><Ellipse Stroke="White" StrokeThickness="1.4"/><Path Data="M8,3 L8,8 L11,10" Stroke="White" StrokeThickness="1.4"/></Grid>
          </Button>
         </Grid>
@@ -724,7 +735,7 @@
               <ItemsControl.ItemTemplate><DataTemplate>
                <Button Tag="{Binding Id}" Click="SelectCalendarWork" Style="{StaticResource CalendarWorkStyle}" ToolTip="{Binding Title}">
                 <Grid><Border Background="{DynamicResource SelectedBrush}" CornerRadius="6"/><Path Style="{StaticResource PhotoPlaceholderStyle}"/>
-                 <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                 <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" Cursor="Hand" PreviewMouseLeftButtonUp="ExpandWork"/>
                  <Border Background="#D9111318" VerticalAlignment="Bottom" Padding="3,1"><TextBlock Text="{Binding ShortPlatforms}" Foreground="White" FontSize="{DynamicResource Type90}" TextTrimming="CharacterEllipsis"/></Border>
                 </Grid>
                </Button>
@@ -748,7 +759,7 @@
          <ListView x:Name="WorkList" SelectionMode="Extended" SelectionChanged="WorkSelected" BorderThickness="0" Background="Transparent" MaxHeight="440" ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemContainerStyle="{StaticResource PublicationItemStyle}">
           <ListView.ItemTemplate><DataTemplate>
            <Grid Margin="0,2" ToolTip="{Binding MeasurementHint}"><Grid.ColumnDefinitions><ColumnDefinition Width="56"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <Border Width="56" Height="56" CornerRadius="8" Background="{DynamicResource FieldBrush}" ClipToBounds="True"><Grid><Path Style="{StaticResource PhotoPlaceholderStyle}"/><Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/></Grid></Border>
+            <Border Width="56" Height="56" CornerRadius="8" Background="{DynamicResource FieldBrush}" ClipToBounds="True"><Grid><Path Style="{StaticResource PhotoPlaceholderStyle}"/><Image Source="{Binding Thumbnail}" Stretch="UniformToFill" Cursor="Hand" MouseLeftButtonUp="ExpandWork"/></Grid></Border>
             <StackPanel Grid.Column="1" Margin="14,0" VerticalAlignment="Center">
              <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
              <TextBlock Text="{Binding DateLabel}" Style="{StaticResource MutedTextStyle}" FontSize="{DynamicResource Type115}" Margin="0,3,0,3"/>
@@ -770,7 +781,7 @@
      <Border x:Name="WorkInspector" Grid.Column="1" Width="300" Margin="12,0,0,0" Visibility="Collapsed" Style="{StaticResource CardStyle}">
       <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel>
        <DockPanel Margin="0,0,0,12"><Button Content="✕" Click="CloseWorkInspector" DockPanel.Dock="Right" Style="{StaticResource LinkButtonStyle}" ToolTip="Закрыть сведения"/><TextBlock Text="Публикация" Style="{StaticResource SectionTitleStyle}"/></DockPanel>
-       <Image x:Name="WorkInspectorImage" Height="150" Stretch="Uniform" Margin="0,0,0,12"/>
+       <Image x:Name="WorkInspectorImage" Cursor="Hand" MouseLeftButtonUp="ExpandWork" Height="150" Stretch="Uniform" Margin="0,0,0,12"/>
        <TextBlock x:Name="WorkInspectorTitle" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,12"/>
        <TextBlock x:Name="WorkDetails" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}"/>
        <WrapPanel Margin="0,12,0,0"><Button x:Name="OpenLibraryButton" Content="Открыть на площадке" Click="OpenLibraryPost"/><Button x:Name="SplitWorksButton" Content="Разъединить" Click="SplitWorks"/><Button x:Name="HideCalendarWorkButton" Content="Скрыть из календаря" Click="HideCalendarWork"/></WrapPanel>

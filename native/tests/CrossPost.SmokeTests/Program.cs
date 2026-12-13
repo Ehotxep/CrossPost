@@ -57,6 +57,34 @@ await Run("Album tag overrides, bulk paste, queue and remapping", () =>
     return Task.CompletedTask;
 });
 
+await Run("Per-file consent follows each selected site and its outgoing tags", () =>
+{
+    var draft = new Draft("Album", ImagePath: "a.png", AdditionalImagePaths: ["b.png"], Hashtags: "fox moon");
+    var e621 = new AppOptions(Platform:"e621", BooruTags:"night forest");
+    var blep = e621 with { Platform = "blep.art" };
+    var floof = e621 with { Platform = "floofgens", RatingRule = "nsfw" };
+    AppOptions[] selected = [new(), e621, blep, floof];
+    Check(TagReview.For(draft, [new(), floof]).Length == 0, "ordinary or excluded destinations need review");
+    var checks = TagReview.For(draft, selected);
+    Check(checks.Length == 4 && checks.All(r => r.Valid && !r.Approved), "four tags bypassed consent");
+    draft = checks[0].Confirm(draft, true);
+    Check(TagReview.For(draft, selected).Count(r => r.Approved) == 1, "approval leaked across files or sites");
+    foreach (var review in checks) draft = review.Confirm(draft, true);
+    draft = JsonSerializer.Deserialize<Draft>(JsonSerializer.Serialize(draft))!.MoveImage(0, 1);
+    Check(TagReview.For(draft, selected).All(r => r.Approved), "move or restore lost reviews");
+    Check(TagReview.For(draft with { Hashtags = "fox lake" }, selected).All(r => !r.Approved), "common tags changed");
+    Check(TagReview.For(draft, [e621 with { BooruTags = "night sunrise" }]).All(r => !r.Approved), "settings changed");
+    Check(TagReview.For(draft, [e621, e621 with { BooruTags = "tree" }]).All(r => !r.Valid), "missing fourth tag");
+    Check(TagReview.For(draft.EditTags("e621", 1, t => t.Add("eyes")), selected).Count(r => r.Approved) == 3,
+        "editing one file affected other reviews");
+    Check(TagReview.For(draft with { ContentLabel = "explicit" }, selected).Count(r => !r.Approved) == 2,
+        "newly eligible site skipped");
+    foreach (var platform in new[] { "vk", "vk-browser", "deviantart", "x", "reddit", "joyreactor" })
+        Check(draft.ForPlatform(platform).Text == "#fox #moon", "missing common tags for " + platform);
+    Check(draft.ForPlatform("e621").Text == "" && draft.ForPlatform("e621").Hashtags == "fox moon", "booru double tags");
+    return Task.CompletedTask;
+});
+
 await Run("Tag catalogs check dates, aliases, partial downloads and atomic fallback", async () =>
 {
     var dir = Directory.CreateTempSubdirectory();

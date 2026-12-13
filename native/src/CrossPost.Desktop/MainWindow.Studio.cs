@@ -51,48 +51,53 @@ public partial class MainWindow
         _studio = studio;
         SelectLayoutChoice();
         LayoutHint.Text = studio
-            ? "Предпросмотр и получатели подстраиваются под ширину окна. Раскладку можно выбрать в персонализации."
-            : "Справа находятся получатели и отправка. Предпросмотр текста — под редактором.";
-        ClassicPreviewCard.Visibility = ClassicLinks.Visibility = RatingHint.Visibility = MediaFormats.Visibility =
-            studio ? Visibility.Collapsed : Visibility.Visible;
-        StudioCard.Visibility = StudioLinks.Visibility = StudioMode.Visibility =
-            studio ? Visibility.Visible : Visibility.Collapsed;
-        var bottom = studio && !_wideStudio;
+            ? "Галерея слева, инструменты справа. В персонализации можно вынести получателей в третью колонку."
+            : "Галерея слева, текст с кратким предпросмотром справа.";
+        ClassicPreviewCard.Visibility = RatingHint.Visibility = Visible(!studio);
+        _postPreview = false;
+        TextCard.Padding = new Thickness(14,12,14,12);
+        UpdateMediaLayout();
+        ArrangeDestinations();
+        UpdateResponsiveLayout();
+        RenderTargetSummary();
+        UpdateStudioMedia();
+    }
+
+    private void ArrangeDestinations()
+    {
+        var scale = Math.Max(1, _prefs.Font / 100d);
+        var bottom = !_wideStudio;
+        var horizontal = bottom && !_dockRight;
         StudioLinks.Visibility = Visible(bottom);
         ClassicLinks.Visibility = Visible(!bottom);
+        StudioMode.Visibility = Visible(!_dockRight);
         Grid.SetRow(PublicationSidebar, bottom ? 1 : 0);
-        Grid.SetColumn(PublicationSidebar, bottom ? 0 : _wideStudio ? 4 : 2);
-        Grid.SetColumnSpan(PublicationSidebar, bottom ? 3 : 1);
-        PublicationSidebar.Padding = bottom ? new Thickness(14,10,14,10) : new Thickness(20,18,20,18);
+        Grid.SetColumn(PublicationSidebar, _dockRight ? 2 : bottom ? 0 : 4);
+        Grid.SetColumnSpan(PublicationSidebar, horizontal ? 3 : 1);
+        PublicationSidebar.Padding = new Thickness(14,12,14,12);
         PublicationSidebar.Margin = bottom ? new Thickness(0,12,0,0) : new Thickness(0);
         PublishHeading.Margin = new Thickness(0,0,0,bottom ? 2 : 14);
         PublishTitle.Text = bottom ? "Получатели" : "Публикация";
-        DockPanel.SetDock(SelectedDestinationCount, bottom ? Dock.Left : Dock.Right);
-        SelectedDestinationCount.Margin = new Thickness(bottom ? 5 : 0,0,0,0);
-        MediaCard.Padding = TextCard.Padding = bottom ? new Thickness(14,12,14,12) : new Thickness(20,18,20,18);
-        MediaCard.Margin = new Thickness(0,0,0,bottom ? 10 : 16);
-        MediaTitleBar.Margin = new Thickness(0,0,0,bottom ? 5 : 14);
-        RatingPanel.Margin = new Thickness(0,bottom ? 7 : 14,0,0);
-        AddFiles.Content = bottom ? "Добавить" : "Добавить файлы";
-        FileDropButton.Height = bottom ? 110 : 150;
-        UpdateMediaLayout();
+        DockPanel.SetDock(SelectedDestinationCount, Dock.Left);
+        SelectedDestinationCount.Margin = new Thickness(5,0,0,0);
         MainTargets.Columns = bottom ? 3 : 1;
-        StudioActionsColumn.Width = new GridLength(bottom ? 254 : 0);
-        Grid.SetColumn(ComposeActions, bottom ? 1 : 0);
-        Grid.SetRow(ComposeActions, bottom ? 0 : 1);
-        Grid.SetRowSpan(ComposeActions, bottom ? 3 : 1);
-        ComposeActions.Margin = new Thickness(bottom ? 16 : 0,0,0,0);
+        StudioActionsColumn.Width = new GridLength(horizontal ? 256 * scale : 0);
+        Grid.SetColumn(ComposeActions, horizontal ? 1 : 0);
+        Grid.SetRow(ComposeActions, horizontal ? 0 : _dockRight ? 2 : 1);
+        Grid.SetRowSpan(ComposeActions, horizontal ? 3 : 1);
+        Grid.SetRow(DestinationScroll, _dockRight ? 1 : 2);
+        var rows = ((Grid)ComposeActions.Parent).RowDefinitions;
+        rows[1].Height = _dockRight ? new(1,GridUnitType.Star) : GridLength.Auto;
+        rows[2].Height = _dockRight ? GridLength.Auto : new(1,GridUnitType.Star);
+        ComposeActions.Margin = new Thickness(horizontal ? 14 : 0,0,0,0);
         ComposeActions.VerticalAlignment = VerticalAlignment.Center;
-        ScheduleFields.Orientation = bottom ? Orientation.Horizontal : Orientation.Vertical;
-        ScheduleDate.Width = bottom ? 147 : double.NaN;
-        ScheduleClock.Width = bottom ? 78 : double.NaN;
-        ScheduleClock.Margin = bottom ? new Thickness(8,0,8,0) : new Thickness(0,0,0,8);
+        ScheduleFields.Orientation = bottom && !_dockRight ? Orientation.Horizontal : Orientation.Vertical;
+        ScheduleDate.Width = horizontal ? 135 * scale : double.NaN;
+        ScheduleClock.Width = horizontal ? 75 * scale : double.NaN;
+        ScheduleClock.Margin = horizontal ? new Thickness(8,0,8,0) : new Thickness(0,0,0,8);
         ScheduleSubmit.VerticalAlignment = VerticalAlignment.Center;
         UpdateStudioBarHeight();
         DestinationScroll.ScrollToTop();
-        UpdateResponsiveLayout();
-        RenderTargetSummary();
-        if (studio) UpdateStudioMedia();
     }
 
     private void StudioSizeChanged(object sender, SizeChangedEventArgs e)
@@ -104,10 +109,9 @@ public partial class MainWindow
     private void UpdateMediaLayout()
     {
         var hasFiles = _images.Count > 0;
-        MediaTitle.Text = _studio && hasFiles ? $"Файлы · {_images.Count}" : "Файлы";
-        ImageLabel.Visibility = !_studio && hasFiles ? Visibility.Visible : Visibility.Collapsed;
-        MediaPreviewExpander.Visibility = hasFiles && (!_studio || _images.Any(Draft.IsVideo))
-            ? Visibility.Visible : Visibility.Collapsed;
+        LoadedMedia.Visibility = Visible(hasFiles);
+        Gallery.Visibility = Visible(hasFiles && !_images.Any(Draft.IsVideo));
+        ImageLabel.Visibility = Visible(!_studio && hasFiles);
     }
 
     private bool _showAdditional;
@@ -120,7 +124,7 @@ public partial class MainWindow
 
     private void UpdateStudioBarHeight()
     {
-        var bottom = _studio && !_wideStudio;
+        var bottom = !_wideStudio;
         var expanded = bottom && ExtraDestinations.Items.Count > 0 && _showAdditional;
         var scheduled = SchedulePanel.Visibility == Visibility.Visible;
         MoreStudioTargets.Visibility = ExtraDestinations.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -128,7 +132,7 @@ public partial class MainWindow
         MoreStudioTargets.ToolTip = "Дополнительные каналы публикации";
         ExtraGroup.Visibility = !bottom || expanded ? Visibility.Visible : Visibility.Collapsed;
         TargetSummary.Visibility = !bottom || expanded ? Visibility.Visible : Visibility.Collapsed;
-        PublicationSidebar.Height = !bottom ? double.NaN : (expanded ? 244 : scheduled ? 202 : 118) * Math.Max(1, _prefs.Font / 100d);
+        PublicationSidebar.Height = !bottom ? double.NaN : (_dockRight ? (expanded || scheduled ? 342 : 232) : expanded ? 244 : scheduled ? 202 : ReviewHint.Visibility == Visibility.Visible ? 152 : 128) * Math.Max(1, _prefs.Font / 100d);
     }
 
     private sealed record StudioTarget(AppOptions Options, bool Enabled)
@@ -141,7 +145,6 @@ public partial class MainWindow
 
     private void SyncStudioTargets()
     {
-        if (!_studio) return;
         UpdateStudioBarHeight();
         var previous = StudioPicker.SelectedItem as StudioTarget;
         var choices = SelectedDestinationCandidates(all: true)
@@ -175,7 +178,7 @@ public partial class MainWindow
 
     private void UpdateStudioMedia()
     {
-        if (!_studio) return;
+        StudioImage.Source = PreviewImage.Source;
         var file = ImageList.SelectedItem as ImageRow;
         StudioMedia.Visibility = file == null ? Visibility.Collapsed : Visibility.Visible;
         if (file == null) return;
@@ -188,7 +191,7 @@ public partial class MainWindow
 
     private void UpdateStudioPreview()
     {
-        if (!_studio || StudioPicker.SelectedItem is not StudioTarget target) return;
+        if (StudioPicker.SelectedItem is not StudioTarget target) return;
         var options = target.Options;
         var draft = CurrentDraft;
         var preview = PublicationPreview.ForEditor(draft, options);

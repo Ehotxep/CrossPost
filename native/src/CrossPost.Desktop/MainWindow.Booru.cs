@@ -22,9 +22,7 @@ public partial class MainWindow
     {
         if (BooruImageTagsInput is null || ImageList is null) return;
         var index = ImageList.SelectedIndex;
-        BooruTagPanel.Visibility = Feature("tags") && index >= 0 && _destinations.Any(profile => profile.Enabled && PlatformOn(profile.Options.Platform) && (App.SmokeTest || !profile.Options.Demo) &&
-            _extraSelected.Contains(profile.Id) && BooruClient.Supports(profile.Options.Platform))
-            ? Visibility.Visible : Visibility.Collapsed;
+        BooruTagPanel.Visibility = Visible(Feature("tags") && index >= 0 && Reviews(CurrentDraft).Length > 0);
         RefreshTagCount();
         _loadingBooruTags = true;
         try { BooruImageTagsInput.Text = index >= 0 && index < _booruImageTags.Count ? _booruImageTags[index] : ""; }
@@ -36,6 +34,7 @@ public partial class MainWindow
         if (_loadingBooruTags || !_loaded || ImageList.SelectedIndex < 0) return;
         while (_booruImageTags.Count < _images.Count) _booruImageTags.Add("");
         _booruImageTags[ImageList.SelectedIndex] = BooruImageTagsInput.Text;
+        RefreshTagCount();
         _draftTimer.Stop();
         _draftTimer.Start();
     }

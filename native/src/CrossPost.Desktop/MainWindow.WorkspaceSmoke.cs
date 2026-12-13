@@ -11,6 +11,7 @@ public partial class MainWindow
         App.TraceSmoke("per-image tag cloud, adaptive layout, module filtering and themes");
         var draft = CurrentDraft;
         var index = ImageList.SelectedIndex;
+        var selected = _extraSelected.ToHashSet();
         // Hosted Windows runners may cap HWNDs at 1024 pixels. Measure and render the
         // actual WPF content at the requested workspace size inside the scroll viewer.
         async Task CaptureDesktop(string name, int width = 1400)
@@ -24,7 +25,22 @@ public partial class MainWindow
         {
             LoadBooruImageTags(draft with { BooruImageTags = null, SiteTags = null });
             ImageList.SelectedIndex = 0;
-            OpenTags(TagsTab, new());
+            _extraSelected.Clear();
+            RenderTargetSummary();
+            if (TagsTab.IsVisible || Reviews(CurrentDraft).Length != 0)
+                throw new InvalidOperationException("Unselected sites requested tag review");
+            foreach (var profile in _destinations.Where(p => p.Options.Platform is "floofgens" or "e621"))
+                _extraSelected.Add(profile.Id);
+            RenderTargetSummary();
+            var queued = (await _store.QueueAsync()).Count();
+            await EnqueueTargetsAsync(DateTimeOffset.UtcNow, true);
+            if (!TagsView.IsVisible || !Gallery.IsVisible || ComposeView.IsVisible ||
+                TagSite.Items.Count != 2 || (await _store.QueueAsync()).Count() != queued)
+                throw new InvalidOperationException("Mixed batch bypassed the review screen");
+            ShowEditorText(this, new());
+            await EnqueueAsync(DateTimeOffset.UtcNow.AddHours(1));
+            if (!TagsView.IsVisible || (await _store.QueueAsync()).Count() != queued)
+                throw new InvalidOperationException("Schedule bypassed tag review");
             TagSite.SelectedValue = "floofgens";
             _scores[_images[0]] =
             [
@@ -48,6 +64,18 @@ public partial class MainWindow
             TagSite.SelectedValue = "e621";
             if (ChosenTags.Children.Count != 0 || CurrentDraft.TagsAt("floofgens",1).Names.Length > 0)
                 throw new InvalidOperationException("Undo or platform isolation failed");
+            Gallery.Following.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (ImageList.SelectedIndex != 1 || Gallery.Picture.Source == null)
+                throw new InvalidOperationException("Tagging navigation did not move the gallery");
+            Gallery.Previous.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (ImageList.SelectedIndex != 0) throw new InvalidOperationException("Previous file unavailable");
+            ShowEditorText(this, new());
+            _extraSelected = selected;
+            TargetTelegram.IsChecked = false;
+            OpenEditorPreview(PreviewTab, new());
+            if (!StudioCard.IsVisible || StudioPicker.Items.Count == 0 || !Gallery.IsVisible)
+                throw new InvalidOperationException("Preview without recipients failed");
+            TargetTelegram.IsChecked = true;
             ShowEditorText(this, new());
             ApplyComposerLayout(true);
             _prefs.Layout = 3;
@@ -55,6 +83,12 @@ public partial class MainWindow
             await CaptureDesktop("25-studio-wide", 1700);
             if (!_wideStudio || Grid.GetColumn(PublicationSidebar) != 4)
                 throw new InvalidOperationException("Wide studio did not dock the destinations");
+            _prefs.PreviewWidth = 99999;
+            UpdateResponsiveLayout();
+            UpdateLayout();
+            if (MediaCard.ActualWidth < GalleryColumn.MinWidth - 1 || ComposeView.ActualWidth > PublicationColumn.MaxWidth + 1)
+                throw new InvalidOperationException("Saved splitter width hid a panel");
+            _prefs.PreviewWidth = 0;
             ResizeWorkspace();
             SwitchView(SettingsView);
             StatusLabel.Text = "Настройки сохраняются автоматически.";
@@ -77,6 +111,7 @@ public partial class MainWindow
         }
         finally
         {
+            _extraSelected = selected;
             _prefs.Disabled.Clear();
             _prefs.Pinned.Clear();
             _prefs.Theme = "Тёмная";

@@ -31,9 +31,13 @@ public partial class MainWindow
         ComposeView.ScrollToTop();
         ImageList.SelectedIndex = 0;
         await CaptureWindowAsync("19-studio");
+        if (!Gallery.IsVisible || !ComposeView.IsVisible || StudioCard.IsVisible || Gallery.Picture.Source == null)
+            throw new InvalidOperationException("Studio did not keep gallery beside the text");
+        OpenEditorPreview(PreviewTab, new());
+        await CaptureWindowAsync("19b-studio-preview");
         if (!_studio || !StudioCard.IsVisible || ClassicPreviewCard.IsVisible || StudioImage.Source == null ||
-            StudioCard.TranslatePoint(new Point(), this).X <= ComposeView.TranslatePoint(new Point(), this).X ||
-            PublicationSidebar.TranslatePoint(new Point(), this).Y < StudioCard.TranslatePoint(new Point(), this).Y + StudioCard.ActualHeight)
+            StudioCard.TranslatePoint(new Point(), this).X <= MediaCard.TranslatePoint(new Point(), this).X ||
+            PublicationSidebar.TranslatePoint(new Point(), this).Y + 1 < StudioCard.TranslatePoint(new Point(), this).Y + StudioCard.ActualHeight)
             throw new InvalidOperationException("Studio panels did not restore beside and below the draft");
         var title = TitleInput.Text;
         TitleInput.Text = "Студия · живое обновление";
@@ -67,7 +71,7 @@ public partial class MainWindow
         SwitchView(ComposeView);
         Width = 1400; Height = 1000;
         await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
-        if (_studio || StudioCard.IsVisible || !ClassicPreviewCard.IsVisible || Grid.GetColumn(PublicationSidebar) != 2 ||
+        if (_studio || StudioCard.IsVisible || !ClassicPreviewCard.IsVisible || Grid.GetRow(PublicationSidebar) != 1 || !ComposeView.IsVisible || !MediaCard.IsVisible ||
             await _store.ReadDocumentAsync<string>(ComposerLayoutKey) != "classic" ||
             System.Text.Json.JsonSerializer.Serialize(ReadEditorDraft()) != draft)
             throw new InvalidOperationException("Classic did not restore the same draft and recipients");

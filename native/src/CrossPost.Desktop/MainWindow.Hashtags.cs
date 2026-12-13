@@ -26,19 +26,32 @@ public partial class MainWindow
     {
         ManualHashtags.IsChecked = tags is not null;
         DraftHashtags.Text = tags ?? "";
-        DraftHashtags.Visibility = tags is not null ? Visibility.Visible : Visibility.Collapsed;
+        DrawCommonTags();
     }
 
     private void DraftHashtagsModeChanged(object sender, RoutedEventArgs e)
     {
-        DraftHashtags.Visibility = ManualHashtags.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        DrawCommonTags();
         if (ManualHashtags.IsChecked == true) DraftHashtags.Focus();
         if (_loaded) TextsChanged();
     }
 
     private void DraftHashtagsChanged(object sender, TextChangedEventArgs e)
     {
-        if (_loaded && !_settingTexts) TextsChanged();
+        if (!_loaded || _settingTexts) return;
+        ManualHashtags.IsChecked = true;
+        DrawCommonTags();
+        TextsChanged();
+    }
+
+    private void DrawCommonTags()
+    {
+        CommonChips.Children.Clear();
+        if (ManualHashtags.IsChecked != true) return;
+        var names = BooruClient.Tags("", DraftHashtags.Text);
+        foreach (var name in names)
+            CommonChips.Children.Add(TagPill(name + "  ×", "Удалить общий тег",
+                () => DraftHashtags.Text = string.Join(" ", names.Where(n => n != name)), .24));
     }
 
     private async void SuggestHashtags(object sender, RoutedEventArgs e) => await RunOperation(async ct =>

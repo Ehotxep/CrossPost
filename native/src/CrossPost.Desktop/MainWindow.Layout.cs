@@ -12,6 +12,9 @@ public partial class MainWindow
     private void InitializePythonLayout()
     {
         PreviewKeyDown += PasteMedia;
+        Gallery.Selected += SelectTagFile;
+        Gallery.ExpandRequested += () => ExpandGallery(this, new());
+        MainContent.SizeChanged += (_,_) => UpdateResponsiveLayout();
         SizeChanged += (_,_) => UpdateResponsiveLayout();
         TextCard.SizeChanged += (_,_) => UpdateResponsiveLayout();
         SelectSettingsCategory("general"); UpdateResponsiveLayout(); RefreshWorkerBadge();
@@ -106,9 +109,7 @@ public partial class MainWindow
         if (paths.Length > 0)
         {
             var candidate = before.AppendImages(paths);
-            // File selection validates media independently of an unfinished translation.
-            ValidateImages(candidate with { Title = "", Text = "", EnglishTitle = "", EnglishText = "", Language = "ru", PlatformTexts = null },
-                allowPreparation: CurrentOptions.Platform == "bluesky");
+            ValidateEditorMedia(candidate);
             ct.ThrowIfCancellationRequested();
             await CommitImageDraftAsync(before, candidate, candidate.Images.Length - 1);
         }

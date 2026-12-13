@@ -28,22 +28,32 @@ public partial class MainWindow
     private async void PasteMedia(object sender, KeyEventArgs e)
     {
         if (!ComposeScreen.IsVisible || TagsView.IsVisible || _busy || e.Key != Key.V || Keyboard.Modifiers != ModifierKeys.Control) return;
+        await PasteClipboardAsync(e);
+    }
+
+    private async void PasteFromClipboard(object sender, RoutedEventArgs e)
+    {
+        if (!_busy) await PasteClipboardAsync(null);
+    }
+
+    private async Task PasteClipboardAsync(KeyEventArgs? e)
+    {
         try
         {
-            // Leave normal paste in text fields alone.
-            if (Clipboard.ContainsText() && Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase) return;
+            if (e != null && Clipboard.ContainsText() && Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase) return;
             if (Clipboard.ContainsFileDropList())
             {
                 var paths = Clipboard.GetFileDropList().Cast<string>().ToArray();
                 if (paths.Length == 0 || !paths.All(Draft.IsEditorMedia)) return;
-                e.Handled = true;
+                if (e != null) e.Handled = true;
                 await RunOperation(ct => AddImagePathsAsync(paths, ct));
             }
             else if (Clipboard.ContainsImage() && Clipboard.GetImage() is { } bitmap)
             {
-                e.Handled = true;
+                if (e != null) e.Handled = true;
                 await RunOperation(ct => AddPastedImageAsync(bitmap, ct));
             }
+            else if (e == null) StatusLabel.Text = "В буфере нет изображения или файлов.";
         }
         catch (Exception error) when (error is System.Runtime.InteropServices.ExternalException or InvalidOperationException)
         { StatusLabel.Text = "Не удалось прочитать буфер обмена. Повторите вставку."; }

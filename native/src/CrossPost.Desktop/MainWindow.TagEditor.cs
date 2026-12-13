@@ -20,8 +20,7 @@ public partial class MainWindow
     private void ShowEditorText(object sender, RoutedEventArgs e)
     {
         TagsView.Visibility = Visibility.Collapsed;
-        ComposeColumns.Visibility = Visibility.Visible;
-        _compactPreview = false;
+        _postPreview = false;
         UpdateResponsiveLayout();
         UpdatePreview();
         RenderTargetSummary();
@@ -30,21 +29,23 @@ public partial class MainWindow
     private void OpenTags(object sender, RoutedEventArgs e)
     {
         if (_images.Count == 0) { StatusLabel.Text = "Сначала добавьте файл."; return; }
-        var sites = TagSites.Where(PlatformOn).ToArray();
-        if (sites.Length == 0) { StatusLabel.Text = "Включите booru-площадку в «Площадки и функции»."; return; }
-        var preferred = SelectedDestinationCandidates().Select(c => c.Options.Platform).FirstOrDefault(sites.Contains);
-        var previous = Site;
+        if (!Feature("tags"))
+        {
+            SwitchView(SettingsView);
+            SelectSettingsCategory("modules");
+            StatusLabel.Text = "Для этой публикации включите «Разметка» в блоках редактора.";
+            return;
+        }
+        var reviews = Reviews(CurrentDraft);
+        var sites = reviews.Select(r => r.Site).Distinct().ToArray();
+        if (sites.Length == 0) return;
+        var pending = reviews.FirstOrDefault(r => !r.Approved);
+        TagsView.Visibility = Visibility.Collapsed;
         TagSite.Items.Clear();
         foreach (var site in sites) TagSite.Items.Add(new ComboBoxItem { Content = PublishLimits.Name(site), Tag = site });
-        TagSite.SelectedValue = preferred ?? (sites.Contains(previous) ? previous : sites[0]);
-        if (FileIndex < 0) ImageList.SelectedIndex = 0;
-        if (sender == TagsTab && CurrentDraft.TagsAt(Site, FileIndex).Reviewed)
-        {
-            var draft = CurrentDraft;
-            var first = Enumerable.Range(0, _images.Count).FirstOrDefault(i => !draft.TagsAt(Site, i).Reviewed, FileIndex);
-            ImageList.SelectedIndex = first;
-        }
-        ComposeColumns.Visibility = Visibility.Collapsed;
+        TagSite.SelectedValue = pending?.Site ?? sites[0];
+        ImageList.SelectedIndex = pending?.Index ?? Math.Max(0, FileIndex);
+        _postPreview = false;
         TagsView.Visibility = Visibility.Visible;
         TagEntry.Clear();
         RenderTags();
@@ -54,8 +55,6 @@ public partial class MainWindow
     private void SizeTags(object sender, SizeChangedEventArgs e) => FitTags();
     private void FitTags()
     {
-        var tileWidth = Math.Clamp((AlbumStrip.ActualWidth - 4) / Math.Max(1,_images.Count) - 7, 157, 345);
-        foreach (Button tile in TagFilmstrip.Children) tile.Width = tileWidth;
         var narrow = TagsView.ActualWidth < 950 * Math.Max(1, _prefs.Font / 100d) || !Feature("tagger");
         TagRight.Width = new GridLength(narrow ? 0 : 1, GridUnitType.Star);
         Grid.SetColumn(ChosenCard, narrow ? 0 : 1);
@@ -73,24 +72,40 @@ public partial class MainWindow
 
     private void SelectTagFile(int index)
     {
-        ImageList.SelectedIndex = index;
-        TagEntry.Clear();
-        RenderTags();
+        if (index >= 0 && index < _images.Count) ImageList.SelectedIndex = index;
     }
 
     private void NextFile(object sender, RoutedEventArgs e)
     {
-        if (FileIndex + 1 >= _images.Count) ShowEditorText(sender, e);
-        else SelectTagFile(FileIndex + 1);
+        var pending = Reviews(CurrentDraft).FirstOrDefault(r => !r.Approved);
+        if (pending == null) { ShowEditorText(sender, e); return; }
+        TagSite.SelectedValue = pending.Site;
+        SelectTagFile(pending.Index);
     }
+
+    private TagReview[] Reviews(Draft draft) => TagReview.For(draft, SelectedDestinationCandidates()
+        .Where(c => c.Matches(draft)).Select(c => c.Options));
 
     private void RefreshTagCount()
     {
-        if (TagsTab == null) return;
-        var count = _siteTags?.GetValueOrDefault(Site)?.Count(t => t?.Reviewed == true) ?? 0;
-        TagsTab.Content = _images.Count == 0 ? "Теги" : $"Теги · {count}/{_images.Count}";
-        TagsTab.ToolTip = $"Проверено файлов для {PublishLimits.Name(Site)}";
-        ReviewCount.Text = $"Проверено · {count} из {_images.Count}";
+        if (SendButton == null || !_loaded) return;
+        var draft = CurrentDraft;
+        var reviews = Reviews(draft);
+        var pending = reviews.Where(r => !r.Approved).ToArray();
+        var count = reviews.Length - pending.Length;
+        TagsTab.Visibility = Visible(Feature("tags") && reviews.Length > 0);
+        TagsTab.Content = $"Разметка · {count}/{reviews.Length}";
+        TagsTab.ToolTip = "Проверенные файлы по всем выбранным площадкам";
+        ReviewCount.Text = $"Проверено · {count} из {reviews.Length}";
+        ReviewHint.Visibility = Visible(pending.Length > 0);
+        ReviewHint.Text = pending.Length == 0 ? "" :
+            $"{PublishLimits.Name(pending[0].Site)} · Осталось проверить {pending.Length}";
+        SendButton.Content = pending.Length > 0 ? "Перейти к разметке →" : "Опубликовать";
+        SendButton.IsEnabled = !_busy && SelectedDestinationCandidates().Any(c => c.Matches(draft)) &&
+            (_images.Count > 0 || !string.IsNullOrWhiteSpace(draft.PlainText) ||
+             !string.IsNullOrWhiteSpace(draft.EnglishTitle + draft.EnglishText) ||
+             draft.PlatformTexts?.Values.Any(t => t.Enabled) == true);
+        UpdateStudioBarHeight();
     }
 
     private Button Chip(string title, string hint, Action action, string color = "FieldBrush")
@@ -129,35 +144,11 @@ public partial class MainWindow
         FitTags();
         RefreshTagCount();
         var draft = CurrentDraft;
-        TagFilmstrip.Children.Clear();
-        var empty = new List<int>();
-        for (var i = 0; i < _images.Count; i++)
-        {
-            var position = i;
-            var tags = draft.TagsAt(Site, i);
-            var n = tags.Names.Length;
-            if (n == 0) empty.Add(i + 1);
-            var file = _images[i];
-            var item = Chip("", Path.GetFileName(file), () => SelectTagFile(position));
-            item.BorderBrush = (Brush)FindResource(FileIndex == i ? "AccentBrush" : "LineBrush");
-            item.BorderThickness = new Thickness(2);
-            item.Padding = new Thickness(4);
-            var content = new Grid { Height = 100, ClipToBounds = true };
-            item.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            var thumb = ThumbnailFor(file);
-            if (thumb != null) content.Background = new ImageBrush(thumb) { Stretch = Stretch.UniformToFill };
-            else content.Children.Add(new TextBlock { Text = Path.GetFileName(file), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new(8) });
-            var label = n == 0 ? "Без тегов" : $"Тегов · {n}";
-            var badge = new TextBlock { Text = $"{i+1}   {label}" + (tags.Reviewed ? "  ✓" : ""), Foreground = Brushes.White };
-            badge.SetResourceReference(FontSizeProperty, "Type120");
-            content.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(220,18,19,28)),
-                CornerRadius = new(12), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
-                Padding = new(9,4,9,4), Margin = new(6), Child = badge });
-            item.Content = content;
-            TagFilmstrip.Children.Add(item);
-        }
-        FitTags();
-        ((Button)TagFilmstrip.Children[FileIndex]).BringIntoView();
+        var reviews = Reviews(draft);
+        var here = reviews.Where(r => r.Site == Site).ToArray();
+        var review = here.FirstOrDefault(r => r.Index == FileIndex);
+        var empty = Enumerable.Range(0, _images.Count).Where(i => draft.TagsAt(Site, i).Names.Length == 0)
+            .Select(i => i + 1).ToArray();
         var current = draft.TagsAt(Site, FileIndex);
         ChosenHeading.Text = $"Теги рисунка · {current.Names.Length}";
         ChosenTags.Children.Clear();
@@ -169,13 +160,16 @@ public partial class MainWindow
                 () => EditTags(t => t.Remove(name)), ai ? .41 : .20);
             ChosenTags.Children.Add(chip);
         }
-        TagChecked.IsChecked = current.Reviewed;
-        TagChecked.IsEnabled = current.Names.Length > 0;
-        PasteEmpty.IsEnabled = empty.Count > 0;
-        PasteEmpty.Content = $"Вставить всем без тегов ({empty.Count})";
-        TagHint.Text = empty.Count == 0 ? "Все файлы размечены." : "Без тегов · " + string.Join(", ", empty);
+        TagChecked.IsChecked = review?.Approved == true;
+        TagChecked.IsEnabled = review?.Valid == true;
+        ApproveAlbum.IsEnabled = here.Length > 1 && here.All(r => r.Valid) && here.Any(r => !r.Approved);
+        PasteEmpty.IsEnabled = empty.Length > 0;
+        PasteEmpty.Content = $"Вставить всем без тегов ({empty.Length})";
+        TagHint.Text = empty.Length == 0 ? "Все файлы размечены." : "Без тегов · " + string.Join(", ", empty);
         UndoTags.Visibility = Visible(_beforePaste != null);
-        NextFileButton.Content = FileIndex + 1 < _images.Count ? "Следующий файл →" : "К посту →";
+        if (review?.Valid != true) TagHint.Text = "Для каждого назначения нужно минимум четыре разных тега.";
+        NextFileButton.IsEnabled = review?.Approved == true;
+        NextFileButton.Content = reviews.Any(r => !r.Approved) ? "Далее →" : "К публикации →";
         var destinations = SelectedDestinationCandidates().Where(c => c.Options.Platform == Site && c.Matches(draft));
         FinalTags.Text = string.Join("\n", destinations.Select(c => DestinationHeading(c.Options) + "\n" +
             string.Join(" ", BooruClient.FileTags(Site, c.Options.BooruTags, draft, FileIndex))));
@@ -200,7 +194,41 @@ public partial class MainWindow
         RenderTags();
     }
 
-    private void ReviewTags(object sender, RoutedEventArgs e) => EditTags(t => t with { Reviewed = TagChecked.IsChecked == true });
+    private void ReviewTags(object sender, RoutedEventArgs e)
+    {
+        var draft = CurrentDraft;
+        var review = Reviews(draft).FirstOrDefault(r => r.Site == Site && r.Index == FileIndex);
+        if (review == null) return;
+        _siteTags = review.Confirm(draft, TagChecked.IsChecked == true).SiteTags;
+        _beforePaste = null;
+        TagsChanged();
+    }
+
+    private void ApproveAll(object sender, RoutedEventArgs e)
+    {
+        var draft = CurrentDraft;
+        var reviews = Reviews(draft).Where(r => r.Site == Site).ToArray();
+        if (reviews.Length == 0 || reviews.Any(r => !r.Valid)) return;
+        var rows = string.Join("\n\n", reviews.Select(r =>
+            $"{Path.GetFileName(_images[r.Index])}\n{string.Join("\n", r.Labels)}"));
+        var dialog = new Window { Owner = this, Title = "Проверка альбома · " + PublishLimits.Name(Site),
+            Style = (Style)FindResource("AppWindowStyle"), Width = 590, Height = 480,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner };
+        var panel = new DockPanel { Margin = new(16) };
+        var accept = new Button { Content = "Подтвердить все файлы", Style = (Style)FindResource("PrimaryButtonStyle") };
+        DockPanel.SetDock(accept, Dock.Bottom);
+        accept.Click += (_, _) => dialog.DialogResult = true;
+        panel.Children.Add(accept);
+        panel.Children.Add(new TextBox { Text = rows, IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        dialog.Content = panel;
+        if (dialog.ShowDialog() != true) return;
+        foreach (var review in reviews) draft = review.Confirm(draft, true);
+        _siteTags = draft.SiteTags;
+        _beforePaste = null;
+        TagsChanged();
+    }
+
     private void UndoPaste(object sender, RoutedEventArgs e)
     {
         if (_beforePaste == null) return;
