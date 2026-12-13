@@ -75,6 +75,12 @@ public partial class MainWindow
             else tab.SetResourceReference(ForegroundProperty, "MutedBrush");
         }
 
+        if (_studio && !wide)
+        {
+            StudioActionsColumn.Width = new(254 * scale);
+            ScheduleDate.Width = 147 * scale;
+            ScheduleClock.Width = 78 * scale;
+        }
         FirstGrip.Visibility = Visible(!_compactStudio);
         FirstGap.Width = new(_compactStudio ? 0 : 16);
         SecondGrip.Visibility = Visible(wide);

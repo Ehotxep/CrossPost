@@ -129,6 +129,8 @@ public partial class MainWindow
         NavStats.Visibility = Visible(Feature("statistics"));
         if (!Feature("crosspost") && ComposeScreen.IsVisible) SwitchView(LibraryView);
         ScheduleToggle.Visibility = QueueButton.Visibility = Visible(Feature("schedule"));
+        ScheduleColumn.Width = new GridLength(Feature("schedule") ? 46 : 0);
+        SendButton.SetValue(Border.CornerRadiusProperty, Feature("schedule") ? new CornerRadius(10,0,0,10) : new CornerRadius(10));
         if (!Feature("schedule")) SchedulePanel.Visibility = Visibility.Collapsed;
         TagsTab.Visibility = Visible(Feature("tags") && TagSites.Any(PlatformOn));
         SignatureBar.Visibility = Visible(Feature("signature"));

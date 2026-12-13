@@ -37,7 +37,10 @@ public partial class MainWindow
             ((Button)Cloud.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if (ChosenTags.Children.Count != 4 || Cloud.Children.Count != 10)
                 throw new InvalidOperationException("Tag cloud failed to filter assigned or low confidence tags");
+            StatusLabel.Text = "Тестовый альбом · Предложения JTP заданы для проверки интерфейса.";
             await CaptureDesktop("24-tags");
+            if (!DesignChildren<TextBlock>(Cloud).Any(label => label.Text.Contains("orange_sky")))
+                throw new InvalidOperationException("The WPF suggestion label lost a literal underscore");
             AddInput("water water", true, true);
             if (CurrentDraft.TagsAt(Site,1).Text != "water" || CurrentDraft.TagsAt(Site,0).Names.Length != 4)
                 throw new InvalidOperationException("Paste changed an existing set");
@@ -48,11 +51,13 @@ public partial class MainWindow
             ShowEditorText(this, new());
             ApplyComposerLayout(true);
             _prefs.Layout = 3;
+            StatusLabel.Text = "Тестовый альбом · Студия";
             await CaptureDesktop("25-studio-wide", 1700);
             if (!_wideStudio || Grid.GetColumn(PublicationSidebar) != 4)
                 throw new InvalidOperationException("Wide studio did not dock the destinations");
             ResizeWorkspace();
             SwitchView(SettingsView);
+            StatusLabel.Text = "Настройки сохраняются автоматически.";
             SelectSettingsCategory("modules");
             _prefs.Disabled.Add("discord");
             _prefs.Pinned.Add("telegram");

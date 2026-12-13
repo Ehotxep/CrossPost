@@ -112,7 +112,7 @@ public partial class MainWindow
             RefreshDestinations();
             SelectSettingsCategory("vk");
             if (DestinationPlatformKey != "vk-browser" || _editingDestination != "browser-test" ||
-                SettingsVkNav.Content is not SettingsPlatform { Configured: false, Status: "Режим демо" })
+                SettingsVkNav.Content is not SettingsPlatform { Configured: false, Status: "Требуется настройка" })
                 throw new InvalidOperationException("VK navigation lost the browser profile or mislabelled a demonstration");
         }
         finally

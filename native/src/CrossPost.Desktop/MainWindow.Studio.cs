@@ -51,7 +51,7 @@ public partial class MainWindow
         _studio = studio;
         SelectLayoutChoice();
         LayoutHint.Text = studio
-            ? "Справа виден пост для выбранного канала. Получатели и отправка находятся внизу."
+            ? "Предпросмотр и получатели подстраиваются под ширину окна. Раскладку можно выбрать в персонализации."
             : "Справа находятся получатели и отправка. Предпросмотр текста — под редактором.";
         ClassicPreviewCard.Visibility = ClassicLinks.Visibility = RatingHint.Visibility = MediaFormats.Visibility =
             studio ? Visibility.Collapsed : Visibility.Visible;
@@ -156,6 +156,7 @@ public partial class MainWindow
         {
             StudioPicker.ItemsSource = choices;
             StudioAccount.Text = "Нет активных площадок";
+            StudioCount.Text = "";
             StudioState.Text = StudioText.Text = StudioNote.Text = StudioCode.Text = "";
             return;
         }

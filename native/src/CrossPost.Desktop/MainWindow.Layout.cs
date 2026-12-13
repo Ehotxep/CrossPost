@@ -23,10 +23,11 @@ public partial class MainWindow
         if (MainContent is null || TextCard is null) return;
         var width=MainContent.ActualWidth;
         var sidebar = Math.Clamp(width * .28, 280, 360);
-        SettingsRail.Width = width < 950 ? 192 : 230;
+        var scale = Math.Max(1, _prefs.Font / 100d);
+        SettingsRail.Width = (width / scale < 950 ? 192 : 230) * scale;
         TaggerBadge.Visibility = !Feature("tagger") || width < 890 ? Visibility.Collapsed : Visibility.Visible;
         FitColumns(width, sidebar); HistoryDetailsColumn.Width = new(sidebar);
-        var narrow = TextCard.ActualWidth > 0 && TextCard.ActualWidth < BilingualMinWidth;
+        var narrow = TextCard.ActualWidth > 0 && TextCard.ActualWidth < BilingualMinWidth * scale;
         var bilingual = SelectedTextLanguage != "ru" || _platformTexts.Values.Any(t => !t.Enabled && t.Language is "en" or "both")
             || EnglishTitleInput.Text.Length > 0 || EnglishBodyInput.Text.Length > 0;
         EnglishEditor.Visibility = RussianHeading.Visibility = bilingual ? Visibility.Visible : Visibility.Collapsed;

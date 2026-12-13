@@ -32,7 +32,7 @@ public partial class MainWindow
             var configured = saved.Count(p => p.Enabled && !p.Options.Demo) + (main is { Demo: false } ? 1 : 0);
             var status = configured > 0 ? $"Настроено: {configured}" :
                 saved.Any(p => !p.Options.Demo) ? "Отключено" :
-                main != null || saved.Length > 0 ? (App.SmokeTest ? "Режим демо" : "Требуется настройка") : "Не настроено";
+                main != null || saved.Length > 0 ? "Требуется настройка" : "Не настроено";
             var label = new SettingsPlatform(button.Content.ToString()!, status, configured > 0);
             if (label.Equals(button.Content)) continue;
             button.Content = label;

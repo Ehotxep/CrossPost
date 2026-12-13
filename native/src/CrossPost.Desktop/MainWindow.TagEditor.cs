@@ -97,7 +97,8 @@ public partial class MainWindow
     {
         var chip = new Button
         {
-            Style = (Style)FindResource("CompactButtonStyle"), Content = title, ToolTip = hint,
+            // A string in a WPF button treats the first underscore as an access key.
+            Style = (Style)FindResource("CompactButtonStyle"), Content = new TextBlock { Text = title }, ToolTip = hint,
             Margin = new Thickness(0, 0, 6, 6), MinHeight = 32
         };
         chip.SetResourceReference(BackgroundProperty, color);
@@ -305,7 +306,8 @@ public partial class MainWindow
         }
         var existing = CurrentDraft.TagsAt(Site, FileIndex).Names;
         var info = ReadTags(raw.Select(t => t.Name).Concat(existing).ToArray());
-        var excluded = existing.SelectMany(n => info.GetValueOrDefault(n)?.Implied ?? []).Concat(existing).ToHashSet();
+        var excluded = existing.SelectMany(n => info.GetValueOrDefault(n)?.Implied ?? [])
+            .Concat(existing.Select(n => info.GetValueOrDefault(n)?.Name ?? n)).ToHashSet();
         var items = raw.Where(t => t.Score >= Threshold.Value / 100f)
             .Select(t => (Score: t, Info: info.GetValueOrDefault(t.Name) ?? new CatalogTag(t.Name, -1, [])))
             .Where(t => !excluded.Contains(t.Info.Name) && !_prefs.HiddenTags.Contains(t.Info.Name))
