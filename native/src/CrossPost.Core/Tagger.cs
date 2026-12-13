@@ -12,6 +12,8 @@ public sealed record TaggerSettings(string Data, bool AllowCpu = true, bool UseG
     internal string Folder => Path.Combine(Data, "models", "jtp_pilot2");
 }
 
+public record TagScore(string Name, float Score);
+
 public static class Tagger
 {
     public static async Task<string> CheckAsync(TaggerSettings settings, CancellationToken ct)
@@ -24,6 +26,17 @@ public static class Tagger
     {
         var result = await PredictAsync(settings, [await PrepareAsync(path, ct)], ct);
         return Ranked(result.Labels, result.Scores.Single());
+    }
+
+    public static async Task<TagScore[][]> ScoreFilesAsync(TaggerSettings settings, string[] paths, CancellationToken ct)
+    {
+        var inputs = new List<float[]>();
+        foreach (var path in paths) inputs.Add(await PrepareAsync(path, ct));
+        var output = await PredictAsync(settings, inputs.ToArray(), ct);
+        return output.Scores.Select(scores => scores.Select((score, i) =>
+                new TagScore(output.Labels[i].Replace(' ', '_').ToLowerInvariant(), score))
+            .Where(t => t.Score >= .2f && t.Name.Length > 0)
+            .OrderByDescending(t => t.Score).DistinctBy(t => t.Name).Take(40).ToArray()).ToArray();
     }
 
     public static async Task<string> SuggestHashtagsAsync(TaggerSettings settings, Draft draft, CancellationToken ct)

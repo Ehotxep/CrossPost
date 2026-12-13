@@ -16,7 +16,7 @@ public partial class MainWindow
         _discord = await _store.ReadDocumentAsync<DiscordOptions>("discord-options") ?? new();
         if (App.SmokeTest) _discord = _discord with { Demo = true };
         PrimaryDiscordRating.SelectedIndex = RatingIndex(_discord.RatingRule);
-        DiscordDemoInput.IsChecked = _discord.Demo; DiscordWebhookInput.Password = SecretVault.Load("discord");
+        DiscordWebhookInput.Password = SecretVault.Load("discord");
         DiscordSpoilerInput.IsChecked = _discord.Spoiler; DiscordEmbedsInput.IsChecked = _discord.SuppressEmbeds;
         DiscordTargetLabel.Text = _discord.ChannelId.Length > 0 ? $"{_discord.Name} • канал {_discord.ChannelId}" : "Канал пока не проверен";
     }
@@ -28,7 +28,7 @@ public partial class MainWindow
     }
     private async void SaveDiscordSettings(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
-        var demo = DiscordDemoInput.IsChecked != false;
+        var demo = App.SmokeTest;
         var secret = DiscordWebhookInput.Password.Trim();
         DiscordWebhookInfo? info = null;
         if (secret.Length > 0)
@@ -46,7 +46,7 @@ public partial class MainWindow
     });
     private async void CheckDiscord(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
-        if (DiscordDemoInput.IsChecked != false) { StatusLabel.Text = "ДЕМО Discord: сетевые запросы отключены."; return; }
+        if (App.SmokeTest) { StatusLabel.Text = "ДЕМО Discord: сетевые запросы отключены."; return; }
         var endpoint = DiscordEndpoint.Parse(DiscordWebhookInput.Password.Trim());
         var info = await new DiscordClient(_http, endpoint, "").InspectAsync(ct);
         DiscordTargetLabel.Text = $"{info.Name} • канал {info.ChannelId}";

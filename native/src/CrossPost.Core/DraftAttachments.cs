@@ -24,13 +24,13 @@ public sealed partial record Draft
     internal Draft WithImages(IEnumerable<(string Path, string Alt, string Tags)> attachments)
     {
         var items = attachments.ToArray();
-        return this with
+        return (this with
         {
             ImagePath = items.Length == 0 ? null : items[0].Path,
             AdditionalImagePaths = items.Skip(1).Select(item => item.Path).ToArray(),
             AltTexts = items.Select(item => item.Alt).ToArray(),
             BooruImageTags = items.Select(item => item.Tags).ToArray()
-        };
+        }).ReattachTags(this);
     }
     public Draft ReplaceImage(int index, string path, string alt = "", string booruTags = "")
     {
@@ -44,7 +44,7 @@ public sealed partial record Draft
         descriptions[index] = alt;
         var tags = Enumerable.Range(0, images.Length).Select(BooruTagsFor).ToArray();
         tags[index] = booruTags;
-        return this with { ImagePath = images[0], AdditionalImagePaths = images[1..], AltTexts = descriptions, BooruImageTags = tags };
+        return (this with { ImagePath = images[0], AdditionalImagePaths = images[1..], AltTexts = descriptions, BooruImageTags = tags }).ReattachTags(this);
     }
 
     public async Task CheckReplacementContentAsync(int index, string path, CancellationToken ct)
@@ -67,6 +67,6 @@ public sealed record AttachmentUndo(Draft Before, Draft After)
         {
             var item = descriptions.GetValueOrDefault(path, (Alt: Before.AltFor(index), Tags: Before.BooruTagsFor(index)));
             return (path, item.Alt, item.Tags);
-        }));
+        })).ReattachTags(current, Before);
     }
 }

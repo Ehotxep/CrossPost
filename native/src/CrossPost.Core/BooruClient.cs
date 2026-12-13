@@ -45,15 +45,15 @@ public sealed class BooruClient(HttpClient http, string platform, string usernam
     internal static void ValidateTags(string platform, string configured, Draft draft)
     {
         for (var index = 0; index < draft.Images.Length; index++)
-            if (FileTags(configured, draft, index).Length < 4)
+            if (FileTags(platform, configured, draft, index).Length < 4)
                 throw new InvalidOperationException($"{PublishLimits.Name(platform)}: для файла {index + 1} нужно минимум четыре разных тега.");
     }
 
-    private static string[] FileTags(string configured, Draft draft, int index)
+    public static string[] FileTags(string platform, string configured, Draft draft, int index)
     {
         var path = draft.Images[index];
         var animated = Draft.IsGif(path) || Draft.IsVideo(path);
-        return Tags(configured, draft.Hashtags + " " + draft.BooruTagsFor(index) + (animated ? " animated" : ""));
+        return Tags(configured, draft.Hashtags + " " + draft.TagsAt(platform, index).Text + (animated ? " animated" : ""));
     }
 
     private HttpRequestMessage Request(HttpMethod method, string path)
@@ -100,7 +100,7 @@ public sealed class BooruClient(HttpClient http, string platform, string usernam
         var paths = draft.Images;
         for (var index = 0; index < paths.Length; index++)
         {
-            var tags = FileTags(configuredTags, draft, index);
+            var tags = FileTags(platform, configuredTags, draft, index);
             var note = $"Файл {index + 1} из {paths.Length}";
             FileStream file;
             try { file = File.OpenRead(paths[index]); }

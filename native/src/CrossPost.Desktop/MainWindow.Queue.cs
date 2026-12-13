@@ -54,7 +54,7 @@ public partial class MainWindow
     {
         if (!QueueView.IsVisible) return;
         var job = SelectedJob ?? Queue.FirstOrDefault(row => row.Record.State == QueueState.Running)?.Record;
-        SendRoute.ShowBatch(Queue, job, SystemParameters.ClientAreaAnimation, added);
+        SendRoute.ShowBatch(Queue, job, FullMotion, added, _prefs.Motion == 1 && SystemParameters.ClientAreaAnimation);
     }
 
     private Task _queueLoad = Task.CompletedTask;

@@ -105,7 +105,7 @@ public partial class MainWindow
             await InitializeSignaturesAsync();
             await _store.SaveDocumentAsync("publication-hashtags", originalHashtags);
             await InitializeHashtagsAsync();
-            _options = originalTelegram; DemoInput.IsChecked = _options.Demo; ChatInput.Text = _options.Chat;
+            _options = originalTelegram; ChatInput.Text = _options.Chat;
             PrimaryTelegramSpoiler.IsChecked = _options.Spoiler;
             PrimaryTelegramPngOriginals.IsChecked = _options.SendTelegramPngOriginals; PrimaryTelegramPngDiscussion.IsChecked = _options.TelegramPngInDiscussion; TokenInput.Password = SecretVault.Load();
             await InitializeDestinationsAsync();

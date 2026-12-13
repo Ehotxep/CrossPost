@@ -66,7 +66,7 @@ public sealed partial record Draft(string Title = "", string Text = "", string? 
     }
     public bool SameContent(Draft other) => Title == other.Title && Text == other.Text
         && Images.SequenceEqual(other.Images, StringComparer.OrdinalIgnoreCase) && Enumerable.Range(0, Images.Length).All(index => AltFor(index) == other.AltFor(index)) && Enumerable.Range(0, Images.Length).All(index => BooruTagsFor(index) == other.BooruTagsFor(index))
-        && ContentLabel == other.ContentLabel && SameTextVariants(other);
+        && SameTags(other) && ContentLabel == other.ContentLabel && SameTextVariants(other);
     public string AltFor(int index) => AltTexts is { } descriptions && index >= 0 && index < descriptions.Length ? descriptions[index] ?? "" : "";
     public string BooruTagsFor(int index) => BooruImageTags is { } tags && index >= 0 && index < tags.Length ? tags[index] ?? "" : "";
     public string PlainText => string.Join("\n\n", new[] { Title.Trim(), Text.Trim() }.Where(x => x.Length > 0));

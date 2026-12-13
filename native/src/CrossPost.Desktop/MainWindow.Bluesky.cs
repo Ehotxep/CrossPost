@@ -15,7 +15,7 @@ public partial class MainWindow
     {
         _bluesky = await _store.ReadDocumentAsync<BlueskyOptions>("bluesky-options") ?? new();
         if (App.SmokeTest) _bluesky = _bluesky with { Demo = true };
-        BlueskyDemoInput.IsChecked = _bluesky.Demo; BlueskyHandleInput.Text = _bluesky.Handle;
+        BlueskyHandleInput.Text = _bluesky.Handle;
         BlueskyPasswordInput.Password = SecretVault.Load("bluesky");
         BlueskyLanguagesInput.Text = string.Join(" ", _bluesky.Languages ?? []);
         LoadDraftRating(draft);
@@ -70,7 +70,7 @@ public partial class MainWindow
     }
     private async void SaveBlueskySettings(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
-        var demo = BlueskyDemoInput.IsChecked != false;
+        var demo = App.SmokeTest;
         var handle = BlueskyHandleInput.Text.Trim(); var password = BlueskyPasswordInput.Password;
         var languages = BlueskyLanguagesInput.Text.Split([' ', ',', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -90,7 +90,7 @@ public partial class MainWindow
     });
     private async void CheckBluesky(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
-        if (BlueskyDemoInput.IsChecked != false) { StatusLabel.Text = "ДЕМО Bluesky: вход и сетевые запросы отключены."; return; }
+        if (App.SmokeTest) { StatusLabel.Text = "ДЕМО Bluesky: вход и сетевые запросы отключены."; return; }
         var info = await new BlueskyClient(_http, BlueskyHandleInput.Text, BlueskyPasswordInput.Password, "").InspectAsync(ct);
         BlueskyAccountLabel.Text = $"{info.Handle} • {info.Did}";
         StatusLabel.Text = "Вход подтверждён без создания поста. Сохраните настройки для публикации.";

@@ -57,7 +57,7 @@ public partial class MainWindow
 
     private async void LoadDeviantArtGalleries(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
-        if (DestinationDemo.IsChecked != false || _editingDestination is not { } id)
+        if (App.SmokeTest || _editingDestination is not { } id)
             throw new InvalidOperationException("Сохраните подключённое назначение DeviantArt, затем обновите список папок.");
         using var credentialLock = SecretVault.LockDestination(id);
         var saved = WorkerProcess.ReadDeviantArtSession(id) ?? throw new InvalidOperationException("Подключите аккаунт DeviantArt.");
@@ -97,6 +97,6 @@ public partial class MainWindow
         }
         if (previous is not null && previous.ClientId == clientId && previous.ClientSecret == secret)
             return previous;
-        throw new InvalidOperationException("Войдите через DeviantArt и вставьте адрес возврата или включите деморежим.");
+        throw new InvalidOperationException("Войдите через DeviantArt и вставьте адрес возврата.");
     }
 }

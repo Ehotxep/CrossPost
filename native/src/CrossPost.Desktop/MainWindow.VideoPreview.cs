@@ -42,7 +42,7 @@ public partial class MainWindow
     private async Task<(Draft Telegram, Draft Discord)> RunVideoPreviewSmokeAsync()
     {
         var before = CurrentDraft;
-        await CommitImageDraftAsync(before, before with { ImagePath = null, AdditionalImagePaths = [], AltTexts = [], BooruImageTags = [] }, -1);
+        await CommitImageDraftAsync(before, before with { ImagePath = null, AdditionalImagePaths = [], AltTexts = [], BooruImageTags = [], SiteTags = null }, -1);
         var clip = Path.Combine(App.DataFolder, "telegram-preview.mp4");
         // One generated black H.264 frame in a local MP4 container.
         await File.WriteAllBytesAsync(clip, Convert.FromBase64String("""

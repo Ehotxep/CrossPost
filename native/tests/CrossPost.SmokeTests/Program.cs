@@ -39,6 +39,69 @@ async Task Run(string name, Func<Task> test)
     try { await test(); Console.WriteLine("PASS " + name); }
     catch (Exception error) { failures++; Console.Error.WriteLine("FAIL " + name + ": " + error); }
 }
+await Run("Album tag overrides, bulk paste, queue and remapping", () =>
+{
+    var draft = new Draft(ImagePath:"a.png", AdditionalImagePaths:["b.png","c.png"], BooruImageTags:["old","",""]);
+    var edited = draft.EditTags("e621", 0, t => t.Add("old first"))
+        .EditTags("e621", 0, t => t.Add("SKY, sky #red rating:e", true), onlyEmpty:true)
+        .EditTags("e621", 1, t => t with { Reviewed = true });
+    Check(!edited.SameContent(draft) && edited.TagsAt("e621",0).Text == "old first", "existing tags overwritten");
+    Check(edited.TagsAt("e621",2).Text == "sky red" && edited.TagsAt("e621",1).Reviewed, "bulk tagging");
+    Check(edited.ForPlatform("e621").BooruTagsFor(1) == "sky red" &&
+        edited.ForPlatform("blep.art").BooruTagsFor(1) == "" && edited.ForPlatform("discord").SiteTags == null, "site isolation");
+    var restored = JsonSerializer.Deserialize<Draft>(JsonSerializer.Serialize(edited))!;
+    var moved = restored.MoveImage(1,0).RemoveImage(2);
+    Check(restored.SameContent(edited) && moved.TagsAt("e621",0).Reviewed &&
+        moved.TagsAt("e621",1).Text == "old first" && moved.ReplaceImage(0,"d.png").TagsAt("e621",0).Text == "", "file affinity");
+    Check(draft.TagsAt("e621",1).Text == "", "source mutated");
+    return Task.CompletedTask;
+});
+
+await Run("Tag catalogs check dates, aliases, partial downloads and atomic fallback", async () =>
+{
+    var dir = Directory.CreateTempSubdirectory();
+    try
+    {
+        var catalog = new TagCatalog(dir.FullName, "floofgens");
+        var now = DateTimeOffset.UtcNow;
+        Check(!catalog.State().Due(0, now), "manual mode");
+        Func<HttpRequestMessage,CancellationToken,Task<HttpResponseMessage>> Index(int version) => (request, _) =>
+        {
+            Check(request.RequestUri!.AbsolutePath == "/db_exports.json", "unexpected discovery request");
+            var manifest = new[] {"tags","tag_aliases","tag_implications"}.Select(name => new {
+                name, url = "/" + name + ".csv.gz", updated_at = name == "tag_aliases" ? version : 1
+            });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(JsonSerializer.Serialize(manifest)) });
+        };
+        Func<HttpRequestMessage,CancellationToken,Task<HttpResponseMessage>> Part(string name, string csv) => (request, _) =>
+        {
+            Check(request.RequestUri!.AbsolutePath == "/" + name + ".csv.gz", "wrong part");
+            using var data = new MemoryStream();
+            using (var gzip = new System.IO.Compression.GZipStream(data, System.IO.Compression.CompressionMode.Compress, true))
+                gzip.Write(Encoding.UTF8.GetBytes(csv));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(data.ToArray()) });
+        };
+        const string header = "antecedent_name,consequent_name,status\n";
+        var handler = new ScriptedHandler(Index(1), Part("tags","name,category\nsunset,2\nsky,0\n"),
+            Part("tag_aliases",header+"evening,sunset,active\ndusk,sunset,deleted\n"),
+            Part("tag_implications",header+"sunset,sky,active\n"), Index(1),
+            Index(2), Part("tag_aliases",header+"eve,sunset,active\n"), Index(3), Part("tag_aliases","broken\n"));
+        using var client = new HttpClient(handler);
+        Check(await catalog.RefreshAsync(client,now,default), "initial install");
+        var meta = catalog.State();
+        Check(!meta.Due(7, now.AddDays(6)) && meta.Due(7,now.AddDays(7)), "date boundary");
+        var lookup = catalog.Lookup(["evening","dusk"]);
+        Check(lookup["evening"] is {Name:"sunset", Category:2, Implied:["sky"]} && lookup["dusk"].Name == "dusk" &&
+            catalog.Search("su") is ["sunset"], "alias/category/implication");
+        Check(!await catalog.RefreshAsync(client,now.AddDays(7),default) && handler.Calls == 5, "unchanged redownload");
+        Check(await catalog.RefreshAsync(client,now.AddDays(14),default) && handler.Calls == 7, "incremental update");
+        try { await catalog.RefreshAsync(client,now.AddDays(21),default); throw new Exception("bad update accepted"); }
+        catch (InvalidDataException) { }
+        Check(catalog.State().Updated == now.AddDays(14) && catalog.Lookup(["eve"])["eve"].Category == 2, "lost last valid snapshot");
+    }
+    finally { dir.Delete(true); }
+});
+
 static HttpResponseMessage Message(long id) => new(HttpStatusCode.OK)
 {
     Content = new StringContent(JsonSerializer.Serialize(new { ok = true, result = new { message_id = id, chat = new { id = -100777L, username = "test_channel" } } }))

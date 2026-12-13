@@ -182,7 +182,7 @@ public partial class MainWindow
         {
             _options = await _store.ReadDocumentAsync<AppOptions>("options") ?? new();
             await InitializeDestinationsAsync();
-            DemoInput.IsChecked = _options.Demo; ChatInput.Text = _options.Chat;
+            ChatInput.Text = _options.Chat;
             PrimaryTelegramSpoiler.IsChecked = _options.Spoiler;
             PrimaryTelegramPngOriginals.IsChecked = _options.SendTelegramPngOriginals; PrimaryTelegramPngDiscussion.IsChecked = _options.TelegramPngInDiscussion; TokenInput.Password = SecretVault.Load();
             await InitializeDiscordAsync(); await InitializeBlueskyAsync(CurrentDraft);
@@ -202,7 +202,7 @@ public partial class MainWindow
         MigrationMt.IsChecked = MigrationSignatures.IsChecked = MigrationHashtags.IsChecked = MigrationTranslation.IsChecked = false;
         MigrationReplace.IsChecked = false;
         StatusLabel.Text = mt && !connections ? "Параметры MTProto перенесены. Для статистики войдите заново." : connections
-            ? "Выбранные подключения перенесены в деморежиме. Проверьте их перед реальной отправкой."
+            ? "Подключения перенесены. Проверьте и сохраните их перед отправкой."
             : "Настройки текста перенесены. Уже запланированные публикации сохраняют прежний текст.";
     }
     private async void ImportMigrationJob(object sender, RoutedEventArgs e) => await RunOperation(async ct =>

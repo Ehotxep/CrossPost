@@ -27,7 +27,7 @@ public partial class MainWindow
 
     private async void PasteMedia(object sender, KeyEventArgs e)
     {
-        if (!ComposeScreen.IsVisible || _busy || e.Key != Key.V || Keyboard.Modifiers != ModifierKeys.Control) return;
+        if (!ComposeScreen.IsVisible || TagsView.IsVisible || _busy || e.Key != Key.V || Keyboard.Modifiers != ModifierKeys.Control) return;
         try
         {
             // Leave normal paste in text fields alone.

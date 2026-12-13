@@ -10,7 +10,7 @@ public sealed record PublicationTemplate(Guid Id, string Name, DateTimeOffset Up
         ImagePath = null,
         AdditionalImagePaths = null,
         AltTexts = null,
-        BooruImageTags = null,
+        BooruImageTags = null, SiteTags = null,
         PlatformTexts = draft.PlatformTexts is null ? null : new(draft.PlatformTexts),
         Signatures = null,
         HashtagSettings = null
@@ -23,7 +23,7 @@ public sealed record PublicationTemplate(Guid Id, string Name, DateTimeOffset Up
             ImagePath = editor.Draft.ImagePath,
             AdditionalImagePaths = editor.Draft.AdditionalImagePaths,
             AltTexts = editor.Draft.AltTexts,
-            BooruImageTags = editor.Draft.BooruImageTags
+            BooruImageTags = editor.Draft.BooruImageTags, SiteTags = editor.Draft.SiteTags
         },
         Platforms = [.. Platforms],
         Destinations = [.. Destinations]

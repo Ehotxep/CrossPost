@@ -51,7 +51,7 @@ public partial class MainWindow
         {
             if (picker.SelectedItem is not PerformanceRow row) return;
             summary.Text = $"{row.Metric} · {row.Score:N0}     Медиана · {row.Baseline?.ToString("N0") ?? "—"}     Индекс · {row.Index?.ToString("0.00×") ?? "—"}" +
-                (row.Estimate is double estimate ? $"\nПрогноз за неделю · {estimate:N0}. Индекс предварительный." : "");
+                (Feature("forecast") && row.Estimate is double estimate ? $"\nПрогноз за неделю · {estimate:N0}. Индекс предварительный." : "");
             graph.Children.Clear();
             var line = new Polyline { Stroke = Brushes.DeepSkyBlue, StrokeThickness = 2 };
             foreach (var p in row.Curve)

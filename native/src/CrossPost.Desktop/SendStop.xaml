@@ -38,8 +38,8 @@
   <Grid Width="34" Height="34" VerticalAlignment="Top" Margin="0,25,0,0">
    <Grid.RenderTransform><TranslateTransform x:Name="Nudge"/></Grid.RenderTransform>
    <Border x:Name="Halo" Margin="-4" BorderThickness="4" CornerRadius="13" BorderBrush="{Binding Foreground, ElementName=Code}" Opacity="0"/>
-   <Border Background="{StaticResource FieldBrush}" CornerRadius="9" BorderThickness="1.5" BorderBrush="{Binding Foreground, ElementName=Code}">
-    <TextBlock x:Name="Code" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+   <Border Background="{DynamicResource FieldBrush}" CornerRadius="9" BorderThickness="1.5" BorderBrush="{Binding Foreground, ElementName=Code}">
+    <TextBlock x:Name="Code" FontWeight="SemiBold" FontSize="{DynamicResource Type120}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
    </Border>
    <Border x:Name="Ring" BorderThickness="2" CornerRadius="10" BorderBrush="{Binding Foreground, ElementName=Code}" Opacity="0" RenderTransformOrigin=".5,.5">
     <Border.RenderTransform><ScaleTransform x:Name="Expansion"/></Border.RenderTransform>
@@ -47,14 +47,14 @@
    <Border x:Name="Mark" Width="17" Height="17" CornerRadius="9" HorizontalAlignment="Right" VerticalAlignment="Bottom"
            Margin="0,0,-6,-4" Background="{Binding Foreground, ElementName=Code}" RenderTransformOrigin=".5,.5">
     <Border.RenderTransform><ScaleTransform x:Name="Pop"/></Border.RenderTransform>
-    <TextBlock x:Name="Symbol" FontFamily="Segoe UI Symbol" FontWeight="Bold" FontSize="12" Foreground="{StaticResource CanvasBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    <TextBlock x:Name="Symbol" FontFamily="Segoe UI Symbol" FontWeight="Bold" FontSize="{DynamicResource Type120}" Foreground="{DynamicResource CanvasBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
    </Border>
-   <Path x:Name="Spark" Data="M6,0 Q7,5 12,6 Q7,7 6,12 Q5,7 0,6 Q5,5 6,0Z" Fill="{StaticResource GoodBrush}"
+   <Path x:Name="Spark" Data="M6,0 Q7,5 12,6 Q7,7 6,12 Q5,7 0,6 Q5,5 6,0Z" Fill="{DynamicResource GoodBrush}"
          HorizontalAlignment="Right" VerticalAlignment="Top" Opacity="0" Margin="0,-6,-6,0">
     <Path.RenderTransform><TranslateTransform x:Name="Drift"/></Path.RenderTransform>
    </Path>
   </Grid>
-  <TextBlock x:Name="Caption" TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="4,0,4,4" VerticalAlignment="Bottom" FontSize="12">
+  <TextBlock x:Name="Caption" TextAlignment="Center" TextTrimming="CharacterEllipsis" Margin="4,0,4,4" VerticalAlignment="Bottom" FontSize="{DynamicResource Type120}">
    <TextBlock.Style>
     <Style TargetType="TextBlock">
      <Style.Triggers>

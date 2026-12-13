@@ -32,7 +32,7 @@ public partial class MainWindow
             var configured = saved.Count(p => p.Enabled && !p.Options.Demo) + (main is { Demo: false } ? 1 : 0);
             var status = configured > 0 ? $"Настроено: {configured}" :
                 saved.Any(p => !p.Options.Demo) ? "Отключено" :
-                main != null || saved.Length > 0 ? "Режим демо" : "Не настроено";
+                main != null || saved.Length > 0 ? (App.SmokeTest ? "Режим демо" : "Требуется настройка") : "Не настроено";
             var label = new SettingsPlatform(button.Content.ToString()!, status, configured > 0);
             if (label.Equals(button.Content)) continue;
             button.Content = label;
@@ -46,10 +46,12 @@ public partial class MainWindow
 
     private void SelectSettingsCategory(string category)
     {
+        if (!NavigationOn(category)) category = "modules";
         var shortcut = IsDestinationShortcut(category);
         _destinationShortcut = shortcut ? category : null;
         var page = (shortcut ? "destinations" : category) switch
         {
+            "personal" => PersonalPanel, "modules" => ModulesPanel, "catalog" => CatalogPanel,
             "general" => SettingsGeneralPanel, "start" => SettingsStartPanel, "worker" => SettingsWorkerPanel,
             "journal" => SettingsJournalPanel, "migration" => SettingsMigrationPanel,
             "destinations" => SettingsDestinationsPanel, "texts" => SettingsTextsPanel,
@@ -72,6 +74,7 @@ public partial class MainWindow
             if (saved != null) DestinationSettingsList.SelectedItem = saved;
             else ResetDestinationEditor();
         }
+        if (category == "catalog") RenderCatalogSettings();
         SettingsContentScroll.ScrollToTop();
     }
 
@@ -111,6 +114,9 @@ public partial class MainWindow
             var keywords = key switch
             {
                 "general" => "дизайн оформление вид интерфейс редактор классика студия studio classic автозапуск вход windows обновления zip папка данные",
+                "personal" => "цвет тема размер масштаб шрифт текст интерфейс плотность анимации фокус",
+                "catalog" => "алиасы теги словари обновление частота",
+                "modules" => "включить отключить видимость функции модули",
                 "worker" => "очередь расписание процесс",
                 "journal" => "ошибки диагностика история отчёт",
                 "migration" => "импорт перенос профиль архив расписание база",
@@ -126,7 +132,7 @@ public partial class MainWindow
                 _ => ""
             };
             var text = $"{heading?.Text} {button.Content} {key} {keywords}";
-            var matches = words.All(word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
+            var matches = NavigationOn(key) && words.All(word => text.Contains(word, StringComparison.OrdinalIgnoreCase));
             button.Visibility = matches ? Visibility.Visible : Visibility.Collapsed;
             if (!matches) continue;
             found++;

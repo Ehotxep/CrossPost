@@ -39,7 +39,7 @@ public partial class SendProgress : UserControl
     }
 
     internal void ShowBatch(IReadOnlyList<QueueRow> queue, ScheduledPost? selected, bool motion,
-        IReadOnlySet<Guid>? added = null)
+        IReadOnlySet<Guid>? added = null, bool reduced = false)
     {
         // Use the work identity even for a single destination. Old jobs without a work ID stand alone.
         var work = selected?.WorkId ?? selected?.Id;
@@ -104,7 +104,7 @@ public partial class SendProgress : UserControl
             var from = Fraction.ScaleX;
             _fraction = Fraction.ScaleX = fraction;
             Fraction.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            if (_motion && arrival >= 0 && fraction > from)
+            if ((_motion || reduced && IsVisible) && arrival >= 0 && fraction > from)
                 Fraction.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(from, fraction,
                     TimeSpan.FromMilliseconds(350)) { FillBehavior = FillBehavior.Stop });
         }

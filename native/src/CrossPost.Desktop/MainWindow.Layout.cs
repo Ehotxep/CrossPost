@@ -24,8 +24,8 @@ public partial class MainWindow
         var width=MainContent.ActualWidth;
         var sidebar = Math.Clamp(width * .28, 280, 360);
         SettingsRail.Width = width < 950 ? 192 : 230;
-        TaggerBadge.Visibility = width < 890 ? Visibility.Collapsed : Visibility.Visible;
-        PublicationColumn.Width = new(_studio ? Math.Clamp(width * .45, 337, 560) : sidebar); HistoryDetailsColumn.Width = new(sidebar);
+        TaggerBadge.Visibility = !Feature("tagger") || width < 890 ? Visibility.Collapsed : Visibility.Visible;
+        FitColumns(width, sidebar); HistoryDetailsColumn.Width = new(sidebar);
         var narrow = TextCard.ActualWidth > 0 && TextCard.ActualWidth < BilingualMinWidth;
         var bilingual = SelectedTextLanguage != "ru" || _platformTexts.Values.Any(t => !t.Enabled && t.Language is "en" or "both")
             || EnglishTitleInput.Text.Length > 0 || EnglishBodyInput.Text.Length > 0;
@@ -48,13 +48,15 @@ public partial class MainWindow
     private void UpdateDestinationRows()
     {
         var rows = new[] { (TargetTelegram,TargetTelegramInfo,_options), (TargetDiscord,TargetDiscordInfo,_discord.PublishOptions), (TargetBluesky,TargetBlueskyInfo,_bluesky.PublishOptions) };
-        var count = rows.Count(row=>row.Item1.IsChecked==true && DestinationRouting.Accepts(row.Item3.RatingRule, SelectedBlueskyLabel))
-            + DestinationRouting.Select(_destinations, _extraSelected, SelectedBlueskyLabel).Length;
+        var draft = CurrentDraft;
+        var modes = SelectedDestinationCandidates().Where(c => c.Matches(draft)).Select(c => c.Options.Demo).ToArray();
+        var count = modes.Length;
         var selected = rows.Count(row=>row.Item1.IsChecked==true) + _extraSelected.Count;
         SelectedDestinationCount.Text = _studio ? $"({count})" : count==0 ? "Не выбраны" : $"{count} " + (count % 100 is >= 11 and <= 14 ? "мест" : (count % 10) switch { 1 => "место", 2 or 3 or 4 => "места", _ => "мест" });
-        foreach (var (_,label,options) in rows)
+        foreach (var (toggle,label,options) in rows)
         {
-            var destination = options.Demo ? "ДЕМО" : options.Chat.Length>0 ? options.Chat : "Не настроено";
+            toggle.IsEnabled = App.SmokeTest || !options.Demo;
+            var destination = options.Demo ? (App.SmokeTest ? "ДЕМО" : "Требуется настройка") : options.Chat.Length>0 ? options.Chat : "Не настроено";
             var language = CurrentDraft.LanguageFor(options.Platform);
             var compactLanguage = language switch { "both" => "RU+EN", "ru" => "RU", _ => "EN" };
             label.Text = destination+" · "+(_studio || language == "both" ? compactLanguage : Draft.LanguageName(language))
@@ -63,8 +65,6 @@ public partial class MainWindow
         }
         TargetSummary.Text = count==0 ? "Выберите, куда отправить пост." : "У каждого назначения будет свой результат в истории.";
         if (selected > count) TargetSummary.Text += $" Исключено по рейтингу или отключено: {selected-count}.";
-        var modes = rows.Where(r => r.Item1.IsChecked == true && DestinationRouting.Accepts(r.Item3.RatingRule, SelectedBlueskyLabel)).Select(r => r.Item3.Demo)
-            .Concat(DestinationRouting.Select(_destinations, _extraSelected, SelectedBlueskyLabel).Select(t => t.Options.Demo)).ToArray();
         StudioMode.Text = modes.Length == 0 ? "Нет получателей" : modes.All(d => d) ? "ДЕМО" :
             modes.All(d => !d) ? "Реальная отправка" : "Реальные + ДЕМО";
         StudioMode.Foreground = modes.Any(d => !d) ? Brushes.Orange : (Brush)FindResource("MutedBrush");

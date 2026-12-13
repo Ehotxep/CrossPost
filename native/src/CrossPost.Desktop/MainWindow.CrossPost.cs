@@ -26,7 +26,11 @@ public partial class MainWindow
         public PublishTarget Resolve() => new(Options, Options.Demo ? "demo" : Credential());
     }
 
-    private IEnumerable<DestinationCandidate> SelectedDestinationCandidates(bool all = false)
+    private IEnumerable<DestinationCandidate> SelectedDestinationCandidates(bool all = false) =>
+        AllCandidates(all).Where(c => PlatformOn(c.Options.Platform) && (all || App.SmokeTest || !c.Options.Demo))
+            .OrderBy(c => Rank(c.Options.Platform));
+
+    private IEnumerable<DestinationCandidate> AllCandidates(bool all)
     {
         if (all || TargetTelegram.IsChecked == true)
             yield return new(_options, true, () => TelegramClient.BotId(SecretVault.Load()));
@@ -60,6 +64,7 @@ public partial class MainWindow
 
     private static string DestinationHeading(AppOptions options)
     {
+        if (options.Demo && !App.SmokeTest) return PublishLimits.Name(options.Platform) + " • Требуется настройка";
         var name = options.DestinationName.Length > 0 ? $" • {options.DestinationName}" : "";
         return $"{PublishLimits.Name(options.Platform)}{name} • {DestinationRouting.Address(options)}";
     }
@@ -89,6 +94,9 @@ public partial class MainWindow
             catch (Exception error) when (error is InvalidOperationException or IOException or UnauthorizedAccessException)
             { problems.Add(error is InvalidOperationException ? error.Message : "Не удалось прочитать настройки подключения."); }
             var summary = $"{preview.Language} • {preview.TextCount} / {preview.TextLimit} символов • Файлы: {preview.ImageCount}";
+            if (TagSites.Contains(candidate.Options.Platform))
+                foreach (var i in Enumerable.Range(0, draft.Images.Length))
+                    summary += $"\n#{i+1} · " + string.Join(" ", BooruClient.FileTags(candidate.Options.Platform, candidate.Options.BooruTags, draft, i));
             rows.Add(new(heading, problems.Count > 0 ? "Требуется исправление" : "Локальная проверка пройдена",
                 preview.Text, summary, preview.Media, string.Join("\n", problems)));
         }
@@ -105,6 +113,8 @@ public partial class MainWindow
 
     private async Task EnqueueTargetsAsync(DateTimeOffset due, bool immediate) => await RunOperation(async ct =>
     {
+        if (!Feature("crosspost") || !immediate && !Feature("schedule"))
+            throw new InvalidOperationException("Включите отправку в настройках площадок и функций.");
         var targets = SelectedTargets(); var draft = CurrentDraft;
         if (targets.Length == 0) throw new InvalidOperationException("Нет выбранных назначений, подходящих рейтингу поста.");
         foreach (var target in targets)

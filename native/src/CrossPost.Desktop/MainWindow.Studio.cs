@@ -57,33 +57,36 @@ public partial class MainWindow
             studio ? Visibility.Collapsed : Visibility.Visible;
         StudioCard.Visibility = StudioLinks.Visibility = StudioMode.Visibility =
             studio ? Visibility.Visible : Visibility.Collapsed;
-        Grid.SetRow(PublicationSidebar, studio ? 1 : 0);
-        Grid.SetColumn(PublicationSidebar, studio ? 0 : 2);
-        Grid.SetColumnSpan(PublicationSidebar, studio ? 3 : 1);
-        PublicationSidebar.Padding = studio ? new Thickness(14,10,14,10) : new Thickness(20,18,20,18);
-        PublicationSidebar.Margin = studio ? new Thickness(0,12,0,0) : new Thickness(0);
-        PublishHeading.Margin = new Thickness(0,0,0,studio ? 2 : 14);
-        PublishTitle.Text = studio ? "Получатели" : "Публикация";
-        DockPanel.SetDock(SelectedDestinationCount, studio ? Dock.Left : Dock.Right);
-        SelectedDestinationCount.Margin = new Thickness(studio ? 5 : 0,0,0,0);
-        MediaCard.Padding = TextCard.Padding = studio ? new Thickness(14,12,14,12) : new Thickness(20,18,20,18);
-        MediaCard.Margin = new Thickness(0,0,0,studio ? 10 : 16);
-        MediaTitleBar.Margin = new Thickness(0,0,0,studio ? 5 : 14);
-        RatingPanel.Margin = new Thickness(0,studio ? 7 : 14,0,0);
-        AddFiles.Content = studio ? "Добавить" : "Добавить файлы";
-        FileDropButton.Height = studio ? 110 : 150;
+        var bottom = studio && !_wideStudio;
+        StudioLinks.Visibility = Visible(bottom);
+        ClassicLinks.Visibility = Visible(!bottom);
+        Grid.SetRow(PublicationSidebar, bottom ? 1 : 0);
+        Grid.SetColumn(PublicationSidebar, bottom ? 0 : _wideStudio ? 4 : 2);
+        Grid.SetColumnSpan(PublicationSidebar, bottom ? 3 : 1);
+        PublicationSidebar.Padding = bottom ? new Thickness(14,10,14,10) : new Thickness(20,18,20,18);
+        PublicationSidebar.Margin = bottom ? new Thickness(0,12,0,0) : new Thickness(0);
+        PublishHeading.Margin = new Thickness(0,0,0,bottom ? 2 : 14);
+        PublishTitle.Text = bottom ? "Получатели" : "Публикация";
+        DockPanel.SetDock(SelectedDestinationCount, bottom ? Dock.Left : Dock.Right);
+        SelectedDestinationCount.Margin = new Thickness(bottom ? 5 : 0,0,0,0);
+        MediaCard.Padding = TextCard.Padding = bottom ? new Thickness(14,12,14,12) : new Thickness(20,18,20,18);
+        MediaCard.Margin = new Thickness(0,0,0,bottom ? 10 : 16);
+        MediaTitleBar.Margin = new Thickness(0,0,0,bottom ? 5 : 14);
+        RatingPanel.Margin = new Thickness(0,bottom ? 7 : 14,0,0);
+        AddFiles.Content = bottom ? "Добавить" : "Добавить файлы";
+        FileDropButton.Height = bottom ? 110 : 150;
         UpdateMediaLayout();
-        MainTargets.Columns = studio ? 3 : 1;
-        StudioActionsColumn.Width = new GridLength(studio ? 254 : 0);
-        Grid.SetColumn(ComposeActions, studio ? 1 : 0);
-        Grid.SetRow(ComposeActions, studio ? 0 : 1);
-        Grid.SetRowSpan(ComposeActions, studio ? 3 : 1);
-        ComposeActions.Margin = new Thickness(studio ? 16 : 0,0,0,0);
+        MainTargets.Columns = bottom ? 3 : 1;
+        StudioActionsColumn.Width = new GridLength(bottom ? 254 : 0);
+        Grid.SetColumn(ComposeActions, bottom ? 1 : 0);
+        Grid.SetRow(ComposeActions, bottom ? 0 : 1);
+        Grid.SetRowSpan(ComposeActions, bottom ? 3 : 1);
+        ComposeActions.Margin = new Thickness(bottom ? 16 : 0,0,0,0);
         ComposeActions.VerticalAlignment = VerticalAlignment.Center;
-        ScheduleFields.Orientation = studio ? Orientation.Horizontal : Orientation.Vertical;
-        ScheduleDate.Width = studio ? 147 : double.NaN;
-        ScheduleClock.Width = studio ? 78 : double.NaN;
-        ScheduleClock.Margin = studio ? new Thickness(8,0,8,0) : new Thickness(0,0,0,8);
+        ScheduleFields.Orientation = bottom ? Orientation.Horizontal : Orientation.Vertical;
+        ScheduleDate.Width = bottom ? 147 : double.NaN;
+        ScheduleClock.Width = bottom ? 78 : double.NaN;
+        ScheduleClock.Margin = bottom ? new Thickness(8,0,8,0) : new Thickness(0,0,0,8);
         ScheduleSubmit.VerticalAlignment = VerticalAlignment.Center;
         UpdateStudioBarHeight();
         DestinationScroll.ScrollToTop();
@@ -117,14 +120,15 @@ public partial class MainWindow
 
     private void UpdateStudioBarHeight()
     {
-        var expanded = _studio && _destinations.Length > 0 && _showAdditional;
+        var bottom = _studio && !_wideStudio;
+        var expanded = bottom && ExtraDestinations.Items.Count > 0 && _showAdditional;
         var scheduled = SchedulePanel.Visibility == Visibility.Visible;
-        MoreStudioTargets.Visibility = _destinations.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        MoreStudioTargets.Content = expanded ? "Свернуть ↑" : $"Ещё {_destinations.Length} ↓";
+        MoreStudioTargets.Visibility = ExtraDestinations.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        MoreStudioTargets.Content = expanded ? "Свернуть ↑" : $"Ещё {ExtraDestinations.Items.Count} ↓";
         MoreStudioTargets.ToolTip = "Дополнительные каналы публикации";
-        ExtraGroup.Visibility = !_studio || expanded ? Visibility.Visible : Visibility.Collapsed;
-        TargetSummary.Visibility = !_studio || expanded ? Visibility.Visible : Visibility.Collapsed;
-        PublicationSidebar.Height = !_studio ? double.NaN : expanded ? 244 : scheduled ? 202 : 118;
+        ExtraGroup.Visibility = !bottom || expanded ? Visibility.Visible : Visibility.Collapsed;
+        TargetSummary.Visibility = !bottom || expanded ? Visibility.Visible : Visibility.Collapsed;
+        PublicationSidebar.Height = !bottom ? double.NaN : (expanded ? 244 : scheduled ? 202 : 118) * Math.Max(1, _prefs.Font / 100d);
     }
 
     private sealed record StudioTarget(AppOptions Options, bool Enabled)
@@ -148,6 +152,13 @@ public partial class MainWindow
             return;
         }
         var selected = SelectedDestinationCandidates().Select(c => c.Options).ToArray();
+        if (choices.Length == 0)
+        {
+            StudioPicker.ItemsSource = choices;
+            StudioAccount.Text = "Нет активных площадок";
+            StudioState.Text = StudioText.Text = StudioNote.Text = StudioCode.Text = "";
+            return;
+        }
         var preferred = choices.FirstOrDefault(t => previous != null && t.SameAs(previous.Options))
             ?? choices.FirstOrDefault(t => selected.Any(t.SameAs)) ?? choices[0];
         StudioPicker.ItemsSource = choices;

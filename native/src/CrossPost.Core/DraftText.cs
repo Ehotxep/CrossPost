@@ -43,7 +43,9 @@ public sealed partial record Draft
         return this with
         {
             Title = title.Trim(), Text = body.Trim(), EnglishTitle = "", EnglishText = "",
-            PlatformTexts = null, Language = "ru", Signatures = null, Hashtags = BooruClient.Supports(platform) ? Hashtags : null, HashtagSettings = null, BooruImageTags = BooruClient.Supports(platform) ? BooruImageTags : null
+            PlatformTexts = null, Language = "ru", Signatures = null, Hashtags = BooruClient.Supports(platform) ? Hashtags : null, HashtagSettings = null, SiteTags = null,
+            BooruImageTags = !BooruClient.Supports(platform) ? null : SiteTags?.ContainsKey(platform) == true
+                ? Enumerable.Range(0, Images.Length).Select(i => TagsAt(platform, i).Text).ToArray() : BooruImageTags
         };
     }
     private bool SameTextVariants(Draft other) => IncludeSignature == other.IncludeSignature && Hashtags == other.Hashtags && EnglishTitle == other.EnglishTitle && EnglishText == other.EnglishText && Language == other.Language

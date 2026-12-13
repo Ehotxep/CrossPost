@@ -32,9 +32,10 @@ public partial class MainWindow
         _refreshingDestinations = true;
         try
         {
-            ExtraDestinations.ItemsSource = _destinations.Select(p => new DestinationChoice(p, _extraSelected.Contains(p.Id), p.Enabled && DestinationRouting.Accepts(p.Options, SelectedBlueskyLabel))).ToArray();
+            ExtraDestinations.ItemsSource = _destinations.Where(p => PlatformOn(p.Options.Platform) && (App.SmokeTest || !p.Options.Demo))
+                .OrderBy(p => Rank(p.Options.Platform)).Select(p => new DestinationChoice(p, _extraSelected.Contains(p.Id), p.Enabled && DestinationRouting.Accepts(p.Options, SelectedBlueskyLabel))).ToArray();
             DestinationSettingsList.ItemsSource = _destinations;
-            ExtraDestinationHeading.Visibility = _destinations.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            ExtraDestinationHeading.Visibility = ExtraDestinations.Items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         finally { _refreshingDestinations = false; }
         RefreshSettingsConnections();
@@ -58,7 +59,7 @@ public partial class MainWindow
         LoadVkIdDestination(null);
         LoadBrowserDestination(null);
         DestinationBooruUser.Clear(); DestinationBooruTags.Clear(); DestinationBooruSources.IsChecked = false;
-        DestinationPlatform.SelectedValue = _destinationShortcut ?? "telegram"; DestinationDemo.IsChecked = DestinationEnabled.IsChecked = true;
+        DestinationPlatform.SelectedValue = _destinationShortcut ?? "telegram"; DestinationEnabled.IsChecked = true;
         DestinationPngOriginals.IsChecked = DestinationPngDiscussion.IsChecked = DestinationTelegramSpoiler.IsChecked = false;
         DestinationSpoiler.IsChecked = false; DestinationEmbeds.IsChecked = true; DestinationRating.SelectedIndex = 0;
         DestinationEditorHeading.Text = "Новое назначение"; UpdateDestinationEditorVisibility();
@@ -99,7 +100,7 @@ public partial class MainWindow
         DestinationSecret.Password = profile.Options.Platform is "discord" or "vk" or "floofgens" or "blep.art" or "e621" ? SecretVault.LoadDestination(profile.Id) : "";
         LoadDeviantArtDestination(profile.Options.Platform == "deviantart" ? profile : null);
         LoadVkIdDestination(profile.Options.Platform == "vk" ? profile : null);
-        DestinationDemo.IsChecked = profile.Options.Demo; DestinationEnabled.IsChecked = profile.Enabled;
+        DestinationEnabled.IsChecked = profile.Enabled;
         DestinationSpoiler.IsChecked = profile.Options.Spoiler; DestinationEmbeds.IsChecked = profile.Options.SuppressEmbeds;
         DestinationRating.SelectedIndex = RatingIndex(profile.Options.RatingRule); UpdateDestinationEditorVisibility();
     }
@@ -114,7 +115,7 @@ public partial class MainWindow
 
     private async void CheckAdditionalTelegramDestination(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
-        if (DestinationDemo.IsChecked != false)
+        if (App.SmokeTest)
         {
             StatusLabel.Text = "ДЕМО: проверку Telegram можно запустить после отключения деморежима в форме.";
             return;
@@ -130,7 +131,7 @@ public partial class MainWindow
         var name = DestinationName.Text.Trim(); if (name.Length is 0 or > 100) throw new InvalidOperationException("Введите название назначения до 100 символов.");
         var platform = DestinationPlatformKey;
         using var credentialLock = SecretVault.LockDestination(id);
-        var demo = DestinationDemo.IsChecked != false; var rating = RatingRule(DestinationRating);
+        var demo = App.SmokeTest; var rating = RatingRule(DestinationRating);
         var chat = DestinationAddress.Text.Trim(); var credential = ""; var secret = DestinationSecret.Password.Trim();
         DeviantArtAccess? paid = null;
         int? topicId = null;
