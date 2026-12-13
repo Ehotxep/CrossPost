@@ -39,7 +39,9 @@ public partial class MainWindow
         TitleInput.Text = "Студия · живое обновление";
         if (!StudioText.Text.Contains(TitleInput.Text)) throw new InvalidOperationException("Studio text did not follow typing");
         TitleInput.Text = title;
-        StudioPicker.SelectedIndex = 1;
+        // Additional Telegram channels can precede Discord in the user-defined site order.
+        StudioPicker.SelectedItem = StudioPicker.Items.Cast<StudioTarget>()
+            .Single(t => t.Options.Platform == "discord" && t.Options.DestinationId.Length == 0);
         ImageList.SelectedIndex = 1;
         await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
         if (StudioCode.Text != "DS" || StudioIndex.Text != "2 / 2" || StudioImage.Source != PreviewImage.Source ||

@@ -181,6 +181,7 @@ public partial class MainWindow
         ResizeWorkspace();
         UpdateResponsiveLayout();
         if (IsLoaded) NativeWindowTheme.Apply(this, !light);
+        if (TagsView.Visibility == Visibility.Visible) RenderTags();
     }
 
     private void FitWorkspace(object sender, SizeChangedEventArgs e) => ResizeWorkspace();
@@ -194,7 +195,10 @@ public partial class MainWindow
         // At extreme magnification retain access to every control via the outer scroll viewer.
         var w = Frame.ActualWidth / zoom;
         var h = Frame.ActualHeight / zoom;
-        if (w < minWidth || h < minHeight) { w -= 20 / zoom; h -= 20 / zoom; }
+        var overflow = w < minWidth || h < minHeight;
+        WorkspaceScroll.HorizontalScrollBarVisibility = WorkspaceScroll.VerticalScrollBarVisibility =
+            overflow ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled;
+        if (overflow) { w -= 20 / zoom; h -= 20 / zoom; }
         Workspace.Width = Math.Max(minWidth, Math.Floor(w));
         Workspace.Height = Math.Max(minHeight, Math.Floor(h));
     }

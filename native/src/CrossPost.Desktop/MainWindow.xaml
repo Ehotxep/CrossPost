@@ -1,6 +1,6 @@
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" x:Class="CrossPost.Desktop.MainWindow" Style="{StaticResource AppWindowStyle}" Icon="/Assets/CrossPost.ico" Title="CrossPost Native" Width="1360" Height="900" MinWidth="850" MinHeight="650">
  <Grid x:Name="Frame" SizeChanged="FitWorkspace">
-  <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" CanContentScroll="False" Focusable="False">
+  <ScrollViewer x:Name="WorkspaceScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" CanContentScroll="False" Focusable="False">
    <Grid x:Name="Workspace">
   <Grid.RowDefinitions>
    <RowDefinition Height="Auto" />
@@ -61,7 +61,7 @@
       </Button>
      </WrapPanel>
      <WrapPanel VerticalAlignment="Center">
-      <Button x:Name="TextTab" Style="{StaticResource SelectedNavigationStyle}" Content="Новый пост" Click="ShowEditorText"/>
+      <Button x:Name="TextTab" Style="{StaticResource SelectedNavigationStyle}" Content="Текст и файлы" Click="ShowEditorText"/>
       <Button x:Name="TagsTab" Style="{StaticResource NavigationStyle}" Content="Теги" Click="OpenTags"/>
       <Button x:Name="PreviewTab" Content="Предпросмотр" Click="OpenEditorPreview" Style="{StaticResource NavigationStyle}"/>
       <Button x:Name="FocusMode" Content="Фокус  F11" Click="ToggleFocus" Style="{StaticResource LinkButtonStyle}"/>
@@ -74,7 +74,7 @@
        <TextBlock Text="Площадка" Style="{StaticResource MutedTextStyle}"/>
        <ComboBox x:Name="TagSite" SelectedValuePath="Tag" SelectionChanged="TagSiteChanged" Margin="0,4,0,0"/>
       </StackPanel>
-      <ScrollViewer VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Auto">
+      <ScrollViewer x:Name="AlbumStrip" VerticalScrollBarVisibility="Disabled" HorizontalScrollBarVisibility="Auto">
        <StackPanel x:Name="TagFilmstrip" Orientation="Horizontal"/>
       </ScrollViewer>
      </DockPanel>
@@ -91,12 +91,22 @@
           <TextBox x:Name="TagEntry" Tag="Тег или список через пробел" TextChanged="CompleteTag" KeyDown="EnterTag" Margin="0" AutomationProperties.Name="Добавить теги вручную"/>
          </DockPanel>
          <WrapPanel x:Name="MatchesPanel" Margin="0,6"/>
-         <WrapPanel>
-          <Button Content="Копировать теги" Click="CopyTags"/>
-          <Button Content="Вставить" Click="PasteTags"/>
-          <Button x:Name="PasteEmpty" Click="PasteTags" Style="{StaticResource PrimaryButtonStyle}"/>
-          <Button x:Name="UndoTags" Content="Отменить вставку" Click="UndoPaste" ToolTip="Ctrl+Z"/>
-         </WrapPanel>
+         <UniformGrid Columns="2">
+          <Button Click="CopyTags" Margin="0,4,4,4" AutomationProperties.Name="Копировать теги">
+           <StackPanel Orientation="Horizontal">
+            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8C8;" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBlock Text="Копировать теги"/>
+           </StackPanel>
+          </Button>
+          <Button Click="PasteTags" Margin="4,4,0,4" AutomationProperties.Name="Вставить">
+           <StackPanel Orientation="Horizontal">
+            <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE77F;" VerticalAlignment="Center" Margin="0,0,8,0"/>
+            <TextBlock Text="Вставить"/>
+           </StackPanel>
+          </Button>
+         </UniformGrid>
+         <Button x:Name="PasteEmpty" Click="PasteTags" Margin="0,4,0,4" Style="{StaticResource PrimaryButtonStyle}"/>
+         <Button x:Name="UndoTags" Content="Отменить вставку" Click="UndoPaste" ToolTip="Ctrl+Z" Margin="0,4,0,4"/>
          <TextBlock x:Name="TagHint" TextWrapping="Wrap" Style="{StaticResource MutedTextStyle}" Margin="0,8"/>
          <CheckBox x:Name="TagChecked" Content="Всё верно" Click="ReviewTags"/>
          <TextBlock x:Name="FinalTags" TextWrapping="Wrap" Style="{StaticResource MutedTextStyle}" Margin="0,8"/>
@@ -617,7 +627,7 @@
     <StackPanel Grid.Row="1">
      <DockPanel Margin="0,6,0,12">
       <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-       <Button Style="{StaticResource CompactButtonStyle}" x:Name="StartQueueButton" Content="Запустить очередь" Click="StartWorker"/>
+       <Button Style="{StaticResource CompactButtonStyle}" Content="Запустить очередь" Click="StartWorker"/>
        <Button Style="{StaticResource CompactButtonStyle}" Content="Остановить очередь" Click="StopWorker"/>
        <Button Style="{StaticResource CompactButtonStyle}" Content="Обновить" Click="RefreshQueue" Margin="0"/>
       </StackPanel>

@@ -105,6 +105,7 @@ public partial class MainWindow
             finally { _loaded = wasLoaded; }
         }
         finally { _draftLock.Release(); }
+        if (TagsView.Visibility == Visibility.Visible) ShowEditorText(this, new());
         ApplyMode(); UpdatePreview(); SwitchView(ComposeView);
     }
 

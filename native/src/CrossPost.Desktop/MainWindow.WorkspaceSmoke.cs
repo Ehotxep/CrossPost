@@ -11,6 +11,15 @@ public partial class MainWindow
         App.TraceSmoke("per-image tag cloud, adaptive layout, module filtering and themes");
         var draft = CurrentDraft;
         var index = ImageList.SelectedIndex;
+        // Hosted Windows runners may cap HWNDs at 1024 pixels. Measure and render the
+        // actual WPF content at the requested workspace size inside the scroll viewer.
+        async Task CaptureDesktop(string name, int width = 1400)
+        {
+            WorkspaceScroll.HorizontalScrollBarVisibility = WorkspaceScroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+            Workspace.Width = width;
+            Workspace.Height = 950;
+            await CaptureWindowAsync(name, fullWorkspace:true);
+        }
         try
         {
             LoadBooruImageTags(draft with { BooruImageTags = null, SiteTags = null });
@@ -28,7 +37,7 @@ public partial class MainWindow
             ((Button)Cloud.Children[0]).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if (ChosenTags.Children.Count != 4 || Cloud.Children.Count != 10)
                 throw new InvalidOperationException("Tag cloud failed to filter assigned or low confidence tags");
-            await CaptureWindowAsync("24-tags");
+            await CaptureDesktop("24-tags");
             AddInput("water water", true, true);
             if (CurrentDraft.TagsAt(Site,1).Text != "water" || CurrentDraft.TagsAt(Site,0).Names.Length != 4)
                 throw new InvalidOperationException("Paste changed an existing set");
@@ -39,11 +48,10 @@ public partial class MainWindow
             ShowEditorText(this, new());
             ApplyComposerLayout(true);
             _prefs.Layout = 3;
-            Width = 1700;
-            await CaptureWindowAsync("25-studio-wide");
+            await CaptureDesktop("25-studio-wide", 1700);
             if (!_wideStudio || Grid.GetColumn(PublicationSidebar) != 4)
                 throw new InvalidOperationException("Wide studio did not dock the destinations");
-            Width = 1400;
+            ResizeWorkspace();
             SwitchView(SettingsView);
             SelectSettingsCategory("modules");
             _prefs.Disabled.Add("discord");
@@ -51,14 +59,14 @@ public partial class MainWindow
             ChangedModules();
             if (SelectedDestinationCandidates(true).Any(c => c.Options.Platform == "discord") || TargetDiscord.Visibility != Visibility.Collapsed ||
                 SettingsDiscordNav.IsVisible) throw new InvalidOperationException("Disabled recipient is still visible");
-            await CaptureWindowAsync("26-modules");
+            await CaptureDesktop("26-modules");
             SelectSettingsCategory("catalog");
-            await CaptureWindowAsync("27-catalogs");
+            await CaptureDesktop("27-catalogs");
             SelectSettingsCategory("personal");
             _prefs.Theme = "Светлая";
             _prefs.Font = 110;
             LoadLook();
-            await CaptureWindowAsync("28-personal");
+            await CaptureDesktop("28-personal");
             Readable(TitleInput.Foreground,TitleInput.Background,"light editor");
             if (FontSize < 15) throw new InvalidOperationException("Font scale did not apply");
         }

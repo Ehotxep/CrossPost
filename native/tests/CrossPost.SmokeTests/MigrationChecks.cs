@@ -278,6 +278,9 @@ internal static class MigrationChecks
                 var item = profile.Items.Single();
                 Check(item.Draft.Title == "Valid" && item.Draft.Images.Length == 1 && item.Draft.AltFor(0) == "Keep ALT"
                     && item.Draft.BooruTagsFor(0) == "common" && Directory.GetFiles(media).Length == 1, "Corrupt attachment displaced ALT or tags");
+                Check(item.Draft.TagsAt("blep.art", 0).Text == "common only_here" &&
+                    item.Draft.TagsAt("e621", 0).Text == "common" && item.Draft.TagsAt("floofgens", 0).Text == "common",
+                    "Imported attachment lost or shared private tags");
                 Check(profile.SkippedAttachments == 1 && item.Warnings.Any(w => w.Contains("Контрольная сумма"))
                     && profile.Notes.Any(n => n.Contains("templates.json")) && profile.Notes.Any(n => n.Contains("posts.db")),
                     "Incomplete migration was not reported");

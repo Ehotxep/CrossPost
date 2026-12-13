@@ -54,7 +54,9 @@ public partial class MainWindow
     private void SizeTags(object sender, SizeChangedEventArgs e) => FitTags();
     private void FitTags()
     {
-        var narrow = TagsView.ActualWidth < 950 || !Feature("tagger");
+        var tileWidth = Math.Clamp((AlbumStrip.ActualWidth - 4) / Math.Max(1,_images.Count) - 7, 157, 345);
+        foreach (Button tile in TagFilmstrip.Children) tile.Width = tileWidth;
+        var narrow = TagsView.ActualWidth < 950 * Math.Max(1, _prefs.Font / 100d) || !Feature("tagger");
         TagRight.Width = new GridLength(narrow ? 0 : 1, GridUnitType.Star);
         Grid.SetColumn(ChosenCard, narrow ? 0 : 1);
         Grid.SetRow(SuggestionsCard, narrow ? 1 : 0);
@@ -96,10 +98,28 @@ public partial class MainWindow
         var chip = new Button
         {
             Style = (Style)FindResource("CompactButtonStyle"), Content = title, ToolTip = hint,
-            Background = (Brush)FindResource(color), Margin = new Thickness(0, 0, 6, 6), MinHeight = 32
+            Margin = new Thickness(0, 0, 6, 6), MinHeight = 32
         };
+        chip.SetResourceReference(BackgroundProperty, color);
         chip.Click += (_, _) => action();
         return chip;
+    }
+
+    private Button TagPill(string text, string hint, Action action, double strength)
+    {
+        var pill = Chip(text, hint, action);
+        pill.SetResourceReference(FontSizeProperty, "Type140");
+        pill.SetValue(Border.CornerRadiusProperty, new CornerRadius(24));
+        pill.Padding = new Thickness(13,7,13,7);
+        pill.Margin = new Thickness(0,0,8,8);
+        var field = ((SolidColorBrush)FindResource("FieldBrush")).Color;
+        var accent = ((SolidColorBrush)FindResource("AccentFillBrush")).Color;
+        var ink = ((SolidColorBrush)FindResource("AccentInkBrush")).Color;
+        var fill = Blend(field, accent, strength);
+        pill.Background = new SolidColorBrush(fill);
+        pill.BorderBrush = new SolidColorBrush(Blend(field, ink, .55));
+        pill.Foreground = Luminance(fill) < .18 ? Brushes.White : Brushes.Black;
+        return pill;
     }
 
     private void RenderTags()
@@ -121,13 +141,21 @@ public partial class MainWindow
             item.BorderBrush = (Brush)FindResource(FileIndex == i ? "AccentBrush" : "LineBrush");
             item.BorderThickness = new Thickness(2);
             item.Padding = new Thickness(4);
-            var content = new StackPanel();
-            content.Children.Add(new Image { Width = 120, Height = 70, Source = ThumbnailFor(file), Stretch = Stretch.UniformToFill });
+            var content = new Grid { Height = 100, ClipToBounds = true };
+            item.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            var thumb = ThumbnailFor(file);
+            if (thumb != null) content.Background = new ImageBrush(thumb) { Stretch = Stretch.UniformToFill };
+            else content.Children.Add(new TextBlock { Text = Path.GetFileName(file), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new(8) });
             var label = n == 0 ? "Без тегов" : $"Тегов · {n}";
-            content.Children.Add(new TextBlock { Text = $"{i+1}   {label}" + (tags.Reviewed ? "  ✓" : ""), FontSize = 12 });
+            var badge = new TextBlock { Text = $"{i+1}   {label}" + (tags.Reviewed ? "  ✓" : ""), Foreground = Brushes.White };
+            badge.SetResourceReference(FontSizeProperty, "Type120");
+            content.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(220,18,19,28)),
+                CornerRadius = new(12), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom,
+                Padding = new(9,4,9,4), Margin = new(6), Child = badge });
             item.Content = content;
             TagFilmstrip.Children.Add(item);
         }
+        FitTags();
         ((Button)TagFilmstrip.Children[FileIndex]).BringIntoView();
         var current = draft.TagsAt(Site, FileIndex);
         ChosenHeading.Text = $"Теги рисунка · {current.Names.Length}";
@@ -136,8 +164,8 @@ public partial class MainWindow
         foreach (var name in current.Names)
         {
             var ai = generated.Contains(name);
-            var chip = Chip(name + "  ×", (ai ? "JTP" : "Вручную") + " · Удалить тег", () => EditTags(t => t.Remove(name)));
-            chip.Foreground = (Brush)FindResource(ai ? "AccentInkBrush" : "TextBrush");
+            var chip = TagPill(name + "  ×", (ai ? "JTP" : "Вручную") + " · Удалить тег",
+                () => EditTags(t => t.Remove(name)), ai ? .41 : .20);
             ChosenTags.Children.Add(chip);
         }
         TagChecked.IsChecked = current.Reviewed;
@@ -292,10 +320,8 @@ public partial class MainWindow
         {
             var name = tag.Name;
             var hint = score.Name == name ? "Добавить" : score.Name + " → " + name;
-            var chip = Chip($"+ {name}   {score.Score:P0}", hint + " · ПКМ — скрыть",
-                () => EditTags(t => t.Add(name, true)), score.Score >= .85 ? "AccentFillBrush" : "FieldBrush");
-            if (score.Score >= .85) chip.Foreground = Brushes.White;
-            else chip.Foreground = (Brush)FindResource(score.Score >= .60 ? "AccentInkBrush" : "TextBrush");
+            var chip = TagPill($"+ {name}   {score.Score:P0}", hint + " · ПКМ — скрыть",
+                () => EditTags(t => t.Add(name, true)), score.Score * score.Score);
             var hide = new MenuItem { Header = "Больше не предлагать" };
             hide.Click += (_, _) => { _prefs.HiddenTags.Add(name); SavePreferencesSoon(); DrawCloud(); };
             chip.ContextMenu = new ContextMenu();

@@ -7,24 +7,39 @@ public static partial class PythonProfile
     private static readonly string[] TextPlatforms =
         ["telegram", "discord", "bluesky", "vk", "reddit", "joyreactor", "x", "deviantart", "e6ai", "floofgens", "e621"];
 
-    private static string ReadSharedTags(JsonElement raw, string uid, List<string> warnings)
+    private static string LegacySite(JsonElement publish, JsonElement raw) =>
+        Property(raw, "booru_posts").ValueKind != JsonValueKind.Object
+            && Text(publish, "legacy_booru_site") is "floofgens" or "e621" ? Text(publish, "legacy_booru_site") : "e6ai";
+
+    private static Draft ImportImageTags(Draft draft, JsonElement publish, JsonElement raw, List<string> ids)
     {
-        // The native editor has a single field per file. Never copy one site's private choices to another.
         var slots = Property(raw, "booru_posts");
-        if (slots.ValueKind != JsonValueKind.Object)
+        var legacy = LegacySite(publish, raw);
+        var shared = new string[ids.Count];
+        var edits = new Dictionary<string, ImageTags?[]>();
+        string[] Read(string key, string uid)
         {
-            if (Array(Property(Property(raw, "e6ai_tags"), uid)).Length > 0)
-                warnings.Add("Теги отдельной площадки остались в копии. Проверьте общие теги вложений.");
-            return "";
+            var tags = slots.ValueKind == JsonValueKind.Object ? Property(Property(slots, key), "tags")
+                : key == legacy ? Property(raw, "e6ai_tags") : default;
+            return BooruClient.Tags("", string.Join(" ", Array(Property(tags, uid))
+                .Where(t => t.ValueKind == JsonValueKind.String).Select(t => t.GetString())));
         }
-        var sets = new[] { "e6ai", "e621", "floofgens" }.Select(site =>
-            Array(Property(Property(Property(slots, site), "tags"), uid))
-                .Where(tag => tag.ValueKind == JsonValueKind.String)
-                .Select(tag => tag.GetString()!).Distinct(StringComparer.Ordinal).ToArray()).ToArray();
-        var common = sets[0].Intersect(sets[1]).Intersect(sets[2]).ToArray();
-        if (sets.Any(set => set.Length != common.Length))
-            warnings.Add("Для blep.art, e621 и floofgens.net перенесены только общие теги. Различия сохранены в копии.");
-        return string.Join(" ", common);
+
+        for (int i = 0; i < ids.Count; i++)
+        {
+            var sets = new[] { "e6ai", "e621", "floofgens" }.ToDictionary(
+                Library.Platform, key => Read(key, ids[i]));
+            var common = sets.Values.Aggregate((a,b) => a.Intersect(b).ToArray());
+            shared[i] = string.Join(" ", common);
+            foreach (var (site, names) in sets)
+            {
+                if (names.SequenceEqual(common)) continue;
+                if (!edits.TryGetValue(site, out var rows)) edits[site] = rows = new ImageTags?[ids.Count];
+                rows[i] = new(string.Join(" ", names));
+            }
+        }
+        return draft with { BooruImageTags = shared.Any(t => t.Length > 0) ? shared : null,
+            SiteTags = edits.Count > 0 ? edits : null };
     }
 
     // Python stores the final per-platform override after combining the language variants.
@@ -34,8 +49,7 @@ public static partial class PythonProfile
     {
         var profile = Property(raw, "profile");
         var selected = Property(profile, "platforms");
-        var legacySite = Property(raw, "booru_posts").ValueKind != JsonValueKind.Object
-            && Text(publish, "legacy_booru_site") is "floofgens" or "e621" ? Text(publish, "legacy_booru_site") : "e6ai";
+        var legacySite = LegacySite(publish, raw);
         if (selected.ValueKind == JsonValueKind.Array)
         {
             var platforms = Array(selected).Where(p => p.ValueKind == JsonValueKind.String)

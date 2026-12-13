@@ -123,6 +123,8 @@ public partial class MainWindow
 
     private void ApplyModules()
     {
+        foreach (var (site, download) in _downloads.ToArray())
+            if (!PlatformOn(site)) download.Cancel();
         NavCompose.Visibility = Visible(Feature("crosspost"));
         NavStats.Visibility = Visible(Feature("statistics"));
         if (!Feature("crosspost") && ComposeScreen.IsVisible) SwitchView(LibraryView);

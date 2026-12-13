@@ -305,7 +305,7 @@ public static partial class PythonProfile
             if (raw.ValueKind != JsonValueKind.Object || !keys.Add(key)) { skippedItems++; return; }
             var skippedBefore = skippedAttachments;
             var warnings = new List<string>(); var images = new List<string>(); var alts = new List<string>();
-            var tags = new List<string>();
+            var imageIds = new List<string>();
             var files = Property(raw, "files");
             if (files.ValueKind is not (JsonValueKind.Array or JsonValueKind.Undefined or JsonValueKind.Null))
             {
@@ -340,7 +340,7 @@ public static partial class PythonProfile
                 if (images.Contains(target)) continue;
                 images.Add(target);
                 alts.Add(Text(Property(raw, "alts"), uid));
-                tags.Add(ReadSharedTags(raw, uid, warnings));
+                imageIds.Add(uid);
             }
             var english = Property(Property(raw, "variants"), "en");
             var platformTexts = ReadPlatformTexts(publish, raw, english, warnings,
@@ -353,8 +353,8 @@ public static partial class PythonProfile
                 warnings.Add("Задание на паузе для проверки. В рабочую очередь не добавлено. Назначьте время заново после проверки.");
             var draft = new Draft(Text(raw, "title"), Text(raw, "text"), images.FirstOrDefault(), images.Skip(1).ToArray(), alts.ToArray(), label,
                 Text(english, "title"), Text(english, "text"), PlatformTexts: platformTexts,
-                IncludeSignature: Flag(raw, "signature", true), Hashtags: ReadHashtags(Property(raw, "hashtags")),
-                BooruImageTags: tags.Any(tag => tag.Length > 0) ? tags.ToArray() : null);
+                IncludeSignature: Flag(raw, "signature", true), Hashtags: ReadHashtags(Property(raw, "hashtags")));
+            draft = ImportImageTags(draft, publish, raw, imageIds);
             items.Add(new(key, kind, string.IsNullOrWhiteSpace(name) ? draft.Title is { Length: > 0 } title ? title : "Без названия" : name, draft, warnings.Distinct().ToArray(), ready, updated, scheduledAt, skippedBefore != skippedAttachments));
         }
         var current = Property(ui, "draft");

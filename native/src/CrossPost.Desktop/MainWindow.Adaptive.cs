@@ -67,8 +67,13 @@ public partial class MainWindow
         if (!_compactStudio) _compactPreview = false;
         var tags = TagsView.Visibility == Visibility.Visible;
         foreach (var tab in new[] { TextTab, TagsTab, PreviewTab })
-            tab.Style = (Style)FindResource(tab == (tags ? TagsTab : _compactPreview ? PreviewTab : TextTab)
-                ? "SelectedNavigationStyle" : "NavigationStyle");
+        {
+            var selected = tab == (tags ? TagsTab : _compactPreview ? PreviewTab : TextTab);
+            tab.Style = (Style)FindResource(selected ? "SelectedNavigationStyle" : "NavigationStyle");
+            tab.SetResourceReference(BackgroundProperty, selected ? "AccentFillBrush" : "CanvasBrush");
+            if (selected) tab.Foreground = System.Windows.Media.Brushes.White;
+            else tab.SetResourceReference(ForegroundProperty, "MutedBrush");
+        }
 
         FirstGrip.Visibility = Visible(!_compactStudio);
         FirstGap.Width = new(_compactStudio ? 0 : 16);

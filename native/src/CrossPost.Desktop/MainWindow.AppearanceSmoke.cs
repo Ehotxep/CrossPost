@@ -20,13 +20,13 @@ public partial class MainWindow
         var fg = Luminance(OpaqueColor(foreground)); var bg = Luminance(OpaqueColor(background));
         if ((Math.Max(fg,bg)+.05)/(Math.Min(fg,bg)+.05) < 4.5) throw new InvalidOperationException("Insufficient text contrast: " + element);
     }
-    private async Task CaptureWindowAsync(string name)
+    private async Task CaptureWindowAsync(string name, bool fullWorkspace = false)
     {
         // Let pending HWND size/visibility changes settle before measuring the responsive editor.
         await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.ApplicationIdle);
         UpdateResponsiveLayout();
         await Dispatcher.InvokeAsync(UpdateLayout, DispatcherPriority.Render);
-        var root = (FrameworkElement)Content;
+        var root = fullWorkspace ? Workspace : (FrameworkElement)Content;
         var width = (int)Math.Ceiling(root.ActualWidth+root.Margin.Left+root.Margin.Right);
         var height = (int)Math.Ceiling(root.ActualHeight+root.Margin.Top+root.Margin.Bottom);
         var visual = new DrawingVisual();

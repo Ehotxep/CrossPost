@@ -218,7 +218,7 @@ public partial class MainWindow
             Text = $"{item.Draft.Title} · {due.ToLocalTime():g}\n{string.Join("\n", item.Warnings)}\n"
                 + "Выберите одно назначение. Перед запуском отключите задание в Python и проверьте содержимое в очереди." });
         var destinations = new ComboBox { ItemsSource = choices.Select(c =>
-            DestinationHeading(c.Options) + (c.Options.Demo ? " (демо)" : "")).ToArray(), Margin = new Thickness(0, 12, 0, 12) };
+            DestinationHeading(c.Options)).ToArray(), Margin = new Thickness(0, 12, 0, 12) };
         panel.Children.Add(destinations);
         var confirm = new Button { Content = "Добавить на паузе", IsEnabled = false };
         destinations.SelectionChanged += (_, _) => confirm.IsEnabled = destinations.SelectedIndex >= 0;

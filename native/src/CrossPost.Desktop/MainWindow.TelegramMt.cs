@@ -81,7 +81,7 @@ public partial class MainWindow
         if (files.Length is < 1 or > 10) throw new InvalidOperationException("Выберите от 1 до 10 PNG в редакторе.");
         if (MtProfile.Read() is not { Originals: true } saved) throw new InvalidOperationException("Сохраните настройки досылки через MTProto.");
         var mt = new TelegramMt(saved, MtProfile.Folder);
-        if (_options.Demo) throw new InvalidOperationException("Предзагрузка недоступна в деморежиме.");
+        if (_options.Demo) throw new InvalidOperationException("Сначала сохраните подключение Telegram.");
         var token = SecretVault.Load();
         var bot = TelegramClient.BotId(token);
         if (MessageBox.Show(this, $"Загрузить PNG из черновика в Telegram через бота {bot}? Файлов — {files.Length}. Сообщений в чате не будет.",
