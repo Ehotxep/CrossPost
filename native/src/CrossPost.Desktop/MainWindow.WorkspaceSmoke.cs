@@ -71,6 +71,8 @@ public partial class MainWindow
             if (!Reviews(CurrentDraft).Single(r => r.Site == Site && r.Index == 0).Approved ||
                 (ImageList.Items[0] as ImageRow)?.Progress != "✓")
                 throw new InvalidOperationException("Reviewed file was not marked on the filmstrip");
+            // Confirmation rebuilds the chip controls. Wait for WPF to instantiate their templates.
+            await CaptureDesktop("24b-reviewed");
             if (!DesignChildren<TextBlock>(Cloud).Any(label => label.Text.Contains("orange_sky")))
                 throw new InvalidOperationException("The WPF suggestion label lost a literal underscore");
             AddInput("water water", true, true);
