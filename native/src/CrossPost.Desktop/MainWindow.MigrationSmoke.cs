@@ -100,6 +100,9 @@ public partial class MainWindow
                 DestinationSecret.Password.Length != 0 || !ReconnectHint.IsVisible)
                 throw new InvalidOperationException("Imported Telegram channels did not share one editor");
             await CaptureWindowAsync("09b-telegram-editor");
+            if (ChannelAddressFields.ActualWidth >= 480 && (ChannelDeliveryFields.Columns != 2 ||
+                DestinationPngMode.TranslatePoint(new Point(), SettingsContentScroll).Y + DestinationPngMode.ActualHeight > SettingsContentScroll.ActualHeight + 1))
+                throw new InvalidOperationException("The Telegram delivery controls should fit beside the rating at the default size");
             var oldSize = (Width, Height);
             Width = 850; Height = 650;
             await CaptureWindowAsync("09b-telegram-compact");
@@ -118,6 +121,7 @@ public partial class MainWindow
                 throw new InvalidOperationException("Editing an old channel duplicated it or changed its bot");
             var topic = imported.Single(p => p.Options.TelegramTopicId == 17);
             OpenChannelCard(topic.Id);
+            await CaptureWindowAsync("09b-telegram-topic");
             if (!TopicDetails.IsExpanded || DestinationTopic.Text != "17" || DestinationEnabled.IsChecked != false)
                 throw new InvalidOperationException("Topic settings leaked from the first channel");
             if (PngDiscussionChoice.IsEnabled || !PngTopicHint.IsVisible)

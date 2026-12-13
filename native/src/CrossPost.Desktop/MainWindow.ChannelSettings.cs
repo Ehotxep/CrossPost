@@ -46,7 +46,8 @@ public partial class MainWindow
         }
         var labels = new List<string> { DestinationRouting.RatingName(options.RatingRule) };
         if (options.Platform is "vk" or "vk-browser") labels.Add(options.Platform == "vk" ? "API" : "Браузер");
-        if (options.TelegramTopicId is int topic) labels.Add($"Тема {topic}");
+        if (options.TelegramTopicId is int topic && !title.EndsWith($"Тема {topic}", StringComparison.OrdinalIgnoreCase))
+            labels.Add($"Тема {topic}");
         if (options.SendTelegramPngOriginals) labels.Add(options.TelegramPngInDiscussion ? "PNG в обсуждение" : "PNG в ответ");
         if (options.Spoiler) labels.Add("Спойлер");
         var setup = NeedsConnection(profile, botId);
@@ -122,11 +123,23 @@ public partial class MainWindow
         };
     }
 
+    private void ChannelFieldsChanged(object sender, SizeChangedEventArgs e) => FitChannelFields();
+
+    private void FitChannelFields()
+    {
+        // Keep both the address and the longest PNG choice legible as the user scales the font.
+        var paired = _destinationShortcut == "telegram" && ChannelAddressFields.ActualWidth >= 480 * Math.Max(1, _prefs.Font / 100d);
+        ChannelAddressFields.Columns = ChannelDeliveryFields.Columns = paired ? 2 : 1;
+        ChannelNameField.Margin = ChannelRatingField.Margin = paired ? new Thickness(0, 0, 8, 0) : default;
+        TelegramAddressField.Margin = TelegramMediaOptions.Margin = paired ? new Thickness(8, 0, 0, 0) : default;
+    }
+
     private void ShowChannelEditor(bool editing)
     {
         var telegram = _destinationShortcut == "telegram";
         DestinationOverview.Visibility = Visible(!editing);
         DestinationForm.Visibility = Visible(editing);
+        if (editing) FitChannelFields();
         TelegramAdvanced.Visibility = Visible(telegram && !editing);
         SettingsTelegramPanel.Visibility = Visible(telegram && (!editing || BotDetails.Visibility == Visibility.Visible));
         SettingsContentScroll.ScrollToTop();

@@ -70,7 +70,7 @@ public partial class MainWindow
         DestinationVkOAuthPanel.Visibility = platform == "vk" && DestinationVkOAuth.IsChecked == true
             ? Visibility.Visible : Visibility.Collapsed;
         DestinationSecretLabel.Text = platform switch { "vk" => "Пользовательский токен ВКонтакте", "deviantart" => "Client Secret DeviantArt", "floofgens" or "blep.art" or "e621" => "API-ключ " + PublishLimits.Name(platform), _ => "Webhook Discord — секретная ссылка" };
-        TelegramMediaOptions.Visibility = DestinationTelegramPanel.Visibility = platform == "telegram" ? Visibility.Visible : Visibility.Collapsed;
+        TelegramAddressField.Visibility = TelegramMediaOptions.Visibility = DestinationTelegramPanel.Visibility = platform == "telegram" ? Visibility.Visible : Visibility.Collapsed;
         DestinationDiscordOptions.Visibility = platform == "discord" ? Visibility.Visible : Visibility.Collapsed;
         DestinationVkPanel.Visibility = platform == "vk" ? Visibility.Visible : Visibility.Collapsed;
         DestinationDeviantArtPanel.Visibility = platform == "deviantart" ? Visibility.Visible : Visibility.Collapsed;

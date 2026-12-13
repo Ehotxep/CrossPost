@@ -1168,15 +1168,24 @@
         <StackPanel x:Name="DestinationForm" Visibility="Collapsed">
          <Border Style="{StaticResource CardStyle}"><StackPanel>
           <TextBlock x:Name="DestinationEditorHeading" TextWrapping="Wrap" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
-          <TextBlock x:Name="ReconnectHint" Text="Проверьте данные и сохраните подключение, чтобы разрешить отправку." Foreground="{DynamicResource AccentInkBrush}" TextWrapping="Wrap" Margin="0,0,0,12" Visibility="Collapsed"/>
+          <TextBlock x:Name="ReconnectHint" Text="Для подключения проверьте и сохраните данные." Foreground="{DynamicResource AccentInkBrush}" TextWrapping="Wrap" Margin="0,0,0,12" Visibility="Collapsed"/>
           <Border x:Name="SettingsDiscordPanel" Visibility="Collapsed">
            <TextBlock Text="Скопируйте ссылку из настроек канала Discord → Интеграции → Вебхуки." Style="{StaticResource MutedTextStyle}" Margin="0,0,0,12"/>
           </Border>
-        <ComboBox x:Name="VkRoute" SelectedValuePath="Tag" SelectionChanged="VkRouteChanged" Visibility="Collapsed" AutomationProperties.Name="Способ публикации ВКонтакте">
+        <ComboBox x:Name="VkRoute" Margin="0,0,0,14" SelectedValuePath="Tag" SelectionChanged="VkRouteChanged" Visibility="Collapsed" AutomationProperties.Name="Способ публикации ВКонтакте">
          <ComboBoxItem Tag="vk" Content="Через API ВКонтакте"/>
          <ComboBoxItem Tag="vk-browser" Content="Через браузер"/>
         </ComboBox>
-        <TextBlock Text="Название в редакторе" /><TextBox x:Name="DestinationName" Tag="Необязательно" AutomationProperties.Name="Название в редакторе" />
+        <UniformGrid x:Name="ChannelAddressFields" Columns="1" SizeChanged="ChannelFieldsChanged">
+         <StackPanel x:Name="ChannelNameField">
+          <TextBlock Text="Название в редакторе" />
+          <TextBox x:Name="DestinationName" Tag="Необязательно" AutomationProperties.Name="Название в редакторе" />
+         </StackPanel>
+         <StackPanel x:Name="TelegramAddressField">
+          <TextBlock Text="Адрес канала или группы"/>
+          <TextBox x:Name="DestinationAddress" TextChanged="TelegramAddressChanged" Tag="@имя, ссылка t.me или ID" AutomationProperties.Name="Адрес канала или группы"/>
+         </StackPanel>
+        </UniformGrid>
         <StackPanel x:Name="DestinationBrowserPanel" Visibility="Collapsed" Margin="0,8,0,0">
           <StackPanel x:Name="DestinationBrowserTargetPanel">
            <TextBlock x:Name="DestinationBrowserTargetLabel" Text="Адрес назначения" />
@@ -1198,15 +1207,15 @@
           <TextBlock x:Name="DestinationBrowserStatus" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" />
         </StackPanel>
         <StackPanel x:Name="DestinationTelegramPanel">
-          <TextBlock Text="Канал или группа"/>
-          <TextBox x:Name="DestinationAddress" TextChanged="TelegramAddressChanged" Tag="@имя, ссылка t.me или ID" AutomationProperties.Name="Адрес канала или группы"/>
-          <Expander x:Name="TopicDetails" Header="Тема форума" Margin="0,0,0,8" HorizontalContentAlignment="Stretch">
+          <DockPanel>
+           <Button DockPanel.Dock="Right" Content="Проверить права бота" Click="CheckAdditionalTelegramDestination" VerticalAlignment="Top" Margin="10,0,0,0" Style="{StaticResource CompactButtonStyle}"/>
+           <Expander x:Name="TopicDetails" Header="Тема форума" Margin="0,4,0,0" HorizontalContentAlignment="Stretch">
            <StackPanel Margin="0,8,0,0">
             <TextBlock Text="ID темы" />
             <TextBox x:Name="DestinationTopic" Tag="Пусто — общий чат" AutomationProperties.Name="ID темы Telegram" TextChanged="TelegramAddressChanged"/>
            </StackPanel>
-          </Expander>
-          <Button Content="Проверить права бота" Click="CheckAdditionalTelegramDestination" HorizontalAlignment="Left" Style="{StaticResource CompactButtonStyle}"/>
+           </Expander>
+          </DockPanel>
           <TextBlock x:Name="AccessResult" Style="{StaticResource MutedTextStyle}" Margin="0,8,0,0" Visibility="Collapsed"/>
         </StackPanel>
         <StackPanel x:Name="DestinationSecretPanel" Visibility="Collapsed"><TextBlock x:Name="DestinationSecretLabel" Text="Webhook Discord — секретная ссылка" /><PasswordBox x:Name="DestinationSecret" /></StackPanel>
@@ -1261,15 +1270,21 @@
            <TextBlock Text="Публикация" Style="{StaticResource SectionTitleStyle}" Margin="0,0,24,0" VerticalAlignment="Center"/>
            <CheckBox x:Name="DestinationEnabled" Content="Доступно для публикации" IsChecked="True" Margin="0,3" />
           </WrapPanel>
-          <TextBlock Text="Какие посты отправлять" />
-          <ComboBox x:Name="DestinationRating" AutomationProperties.Name="Рейтинг постов" SelectedIndex="0" Margin="0,5,0,0"><ComboBoxItem Content="Любой рейтинг" /><ComboBoxItem Content="Только SFW" /><ComboBoxItem Content="Только 18+" /></ComboBox>
-          <StackPanel x:Name="TelegramMediaOptions" Margin="0,14,0,0">
+          <UniformGrid x:Name="ChannelDeliveryFields" Columns="1">
+           <StackPanel x:Name="ChannelRatingField">
+            <TextBlock Text="Какие посты отправлять" />
+          <ComboBox x:Name="DestinationRating" AutomationProperties.Name="Рейтинг постов" SelectedIndex="0" Margin="0,5,0,6"><ComboBoxItem Content="Любой рейтинг" /><ComboBoxItem Content="Только SFW" /><ComboBoxItem Content="Только 18+" /></ComboBox>
+           </StackPanel>
+           <StackPanel x:Name="TelegramMediaOptions">
            <TextBlock Text="PNG-оригиналы"/>
            <ComboBox x:Name="DestinationPngMode" AutomationProperties.Name="PNG-оригиналы" SelectedIndex="0" Margin="0,5,0,5">
             <ComboBoxItem Content="Не отправлять"/>
             <ComboBoxItem Content="Ответом на пост"/>
             <ComboBoxItem x:Name="PngDiscussionChoice" Content="В обсуждение канала" ToolTip="Для обсуждений бот должен получать обновления в CrossPost."/>
            </ComboBox>
+           </StackPanel>
+          </UniformGrid>
+          <StackPanel Visibility="{Binding Visibility, ElementName=TelegramMediaOptions}">
            <TextBlock x:Name="PngTopicHint" Visibility="Collapsed" Style="{StaticResource MutedTextStyle}" Text="Для темы выберите «Ответом на пост» или «Не отправлять»."/>
            <CheckBox x:Name="DestinationTelegramSpoiler" Content="Скрывать фото 18+ под спойлером" Margin="0,10,0,0"/>
           </StackPanel>
