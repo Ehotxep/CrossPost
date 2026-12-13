@@ -63,11 +63,12 @@ public partial class MainWindow
             if (playwright.Chromium.Name != "chromium")
                 throw new InvalidOperationException("Packaged Playwright driver is not available");
         }
-        var routes = new[] { (7, "vk-browser", "-4242"), (8, "reddit", "r/CrossPostFixture"), (9, "joyreactor", ""), (10, "x", "") };
-        foreach (var (index, platform, address) in routes)
+        var routes = new[] { ("vk-browser", "-4242"), ("reddit", "r/CrossPostFixture"), ("joyreactor", ""), ("x", "") };
+        foreach (var (platform, address) in routes)
         {
+            SelectSettingsCategory(PlatformKey(platform));
             ResetDestinationEditor();
-            DestinationPlatform.SelectedIndex = index;
+            if (platform == "vk-browser") VkRoute.SelectedValue = platform;
             DestinationName.Text = "Browser demo " + platform;
             DestinationBrowserTarget.Text = address;
             DestinationRedditFlair.Text = "Fixture flair";

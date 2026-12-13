@@ -533,10 +533,18 @@
         </CheckBox>
         </UniformGrid>
         <StackPanel x:Name="ExtraGroup">
-        <TextBlock x:Name="ExtraDestinationHeading" Text="Другие каналы" FontWeight="SemiBold" Margin="0,12,0,4" />
+        <TextBlock x:Name="ExtraDestinationHeading" Text="Добавьте канал или подключите площадку в настройках." TextWrapping="Wrap" Margin="0,4,0,4" />
         <ItemsControl x:Name="ExtraDestinations">
+         <ItemsControl.ItemsPanel><ItemsPanelTemplate>
+          <UniformGrid Columns="{Binding Columns, ElementName=MainTargets, FallbackValue=1}"/>
+         </ItemsPanelTemplate></ItemsControl.ItemsPanel>
          <ItemsControl.ItemTemplate><DataTemplate>
-          <CheckBox Style="{StaticResource DestinationToggleStyle}" Content="{Binding Label}" ToolTip="{Binding Label}" IsChecked="{Binding Selected, Mode=OneWay}" IsEnabled="{Binding Eligible}" Checked="ExtraDestinationChanged" Unchecked="ExtraDestinationChanged" Margin="0,4,0,4"><CheckBox.ContentTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" MaxWidth="210" /></DataTemplate></CheckBox.ContentTemplate></CheckBox>
+          <CheckBox Style="{StaticResource DestinationToggleStyle}" ToolTip="{Binding Label}" IsChecked="{Binding Selected, Mode=OneWay}" IsEnabled="{Binding Eligible}" Checked="ExtraDestinationChanged" Unchecked="ExtraDestinationChanged" Margin="0,4,0,4">
+           <StackPanel>
+            <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+            <TextBlock Text="{Binding Detail}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" FontSize="{DynamicResource Type115}"/>
+           </StackPanel>
+          </CheckBox>
          </DataTemplate></ItemsControl.ItemTemplate>
         </ItemsControl>
         </StackPanel>
@@ -888,7 +896,6 @@
        <Button x:Name="SettingsJournalNav" Style="{StaticResource SettingsNavigationStyle}" Content="Журнал публикаций" Tag="journal" Click="ShowSettingsCategory"/>
        <Button x:Name="SettingsMigrationNav" Style="{StaticResource SettingsNavigationStyle}" Content="Переход с Python" Tag="migration" Click="ShowSettingsCategory"/>
        <TextBlock Text="Площадки" Style="{StaticResource MutedTextStyle}" FontSize="{DynamicResource Type120}" Margin="10,10,0,6"/>
-       <Button x:Name="SettingsDestinationsNav" Style="{StaticResource SettingsNavigationStyle}" Content="Каналы публикации" Tag="destinations" Click="ShowSettingsCategory"/>
        <Button x:Name="SettingsTelegramNav" Style="{StaticResource SettingsNavigationStyle}" Content="Telegram" Tag="telegram" Click="ShowSettingsCategory"/>
        <Button x:Name="SettingsDiscordNav" Style="{StaticResource SettingsNavigationStyle}" Content="Discord" Tag="discord" Click="ShowSettingsCategory"/>
        <Button x:Name="SettingsVkNav" Style="{StaticResource SettingsNavigationStyle}" Content="ВКонтакте" Tag="vk" Click="ShowSettingsCategory"/>
@@ -985,11 +992,18 @@
        <Border x:Name="SettingsStartPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed"><StackPanel>
         <TextBlock Text="Быстрая настройка" Style="{StaticResource SectionTitleStyle}"/>
         <TextBlock Text="1. Выберите площадку и сохраните подключение." Style="{StaticResource MutedTextStyle}" Margin="0,16,0,8"/>
-        <WrapPanel>
+        <WrapPanel x:Name="QuickSites">
          <Button Content="Telegram" Tag="telegram" Click="OpenSettingsSection"/>
          <Button Content="Discord" Tag="discord" Click="OpenSettingsSection"/>
+         <Button Content="ВКонтакте" Tag="vk" Click="OpenSettingsSection"/>
          <Button Content="Bluesky" Tag="bluesky" Click="OpenSettingsSection"/>
-         <Button Content="Другие площадки" Tag="destinations" Click="OpenSettingsSection"/>
+         <Button Content="DeviantArt" Tag="deviantart" Click="OpenSettingsSection"/>
+         <Button Content="floofgens.net" Tag="floofgens" Click="OpenSettingsSection"/>
+         <Button Content="blep.art" Tag="blep.art" Click="OpenSettingsSection"/>
+         <Button Content="e621" Tag="e621" Click="OpenSettingsSection"/>
+         <Button Content="Reddit" Tag="reddit" Click="OpenSettingsSection"/>
+         <Button Content="JoyReactor" Tag="joyreactor" Click="OpenSettingsSection"/>
+         <Button Content="X" Tag="x" Click="OpenSettingsSection"/>
         </WrapPanel>
         <TextBlock Text="2. Добавьте подпись, настройте перевод и хэштеги." Style="{StaticResource MutedTextStyle}" Margin="0,16,0,8"/>
         <WrapPanel>
@@ -1084,7 +1098,7 @@
          <Button Content="Создать защищённую копию и прочитать данные" Click="ImportPythonProfile" HorizontalAlignment="Left" />
          <TextBlock x:Name="MigrationSummary" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" Margin="0,12,0,12" />
          <TextBlock Text="Настройки подключений" Style="{StaticResource SectionTitleStyle}" />
-         <TextBlock Text="Для Telegram выберите основной канал. Остальные каналы будут добавлены как дополнительные назначения, темы — как выключенные. Для Discord выберите основной webhook, остальные будут добавлены как дополнительные назначения. Перед отправкой сохраните перенесённые подключения в настройках площадок." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,8,0,8" />
+         <TextBlock Text="Выберите первый канал Telegram и вебхук Discord. Остальные появятся в списках этих площадок. Темы групп поначалу отключены. Проверьте каждое подключение перед отправкой." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,8,0,8" />
          <CheckBox x:Name="MigrationTelegram" Content="Перенести Telegram и токен бота" />
          <ComboBox x:Name="MigrationChannels" DisplayMemberPath="TelegramLabel" AutomationProperties.Name="Основной канал Telegram" Margin="0,6,0,10" />
          <CheckBox x:Name="MigrationDiscord" Content="Перенести Discord и секрет webhook" />
@@ -1111,25 +1125,44 @@
         </StackPanel>
        </Border>
        <Border x:Name="SettingsDestinationsPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed"><StackPanel>
-        <TextBlock Text="Каналы публикации" Style="{StaticResource SectionTitleStyle}" />
-        <TextBlock Text="Дополнительные каналы Telegram используют бота из настроек Telegram. При смене бота сохраните назначения заново. Каждый Discord webhook хранится отдельно. Назначения выбираются в редакторе; рейтинг проверяется перед отправкой. Основные подключения остаются в настройках площадок." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,8,0,12" />
-        <ListBox x:Name="DestinationSettingsList" MaxHeight="200" SelectionChanged="DestinationSettingsSelected" />
-        <Button Content="Новое назначение" Click="NewDestination" HorizontalAlignment="Left" />
-        <TextBlock x:Name="DestinationEditorHeading" Text="Новое назначение" Style="{StaticResource SectionTitleStyle}" Margin="0,15,0,8" />
-        <TextBlock Text="Название" /><TextBox x:Name="DestinationName" />
-        <ComboBox x:Name="DestinationPlatform" SelectedValuePath="Tag" SelectionChanged="DestinationPlatformChanged">
-         <ComboBoxItem Tag="telegram" Content="Telegram" />
-         <ComboBoxItem Tag="discord" Content="Discord" />
-         <ComboBoxItem Tag="vk" Content="ВКонтакте" />
-         <ComboBoxItem Tag="deviantart" Content="DeviantArt" />
-         <ComboBoxItem Tag="floofgens" Content="floofgens.net" />
-         <ComboBoxItem Tag="blep.art" Content="blep.art" />
-         <ComboBoxItem Tag="e621" Content="e621" />
-         <ComboBoxItem Tag="vk-browser" Content="ВКонтакте (браузер)" />
-         <ComboBoxItem Tag="reddit" Content="Reddit" />
-         <ComboBoxItem Tag="joyreactor" Content="JoyReactor" />
-         <ComboBoxItem Tag="x" Content="X" />
+        <TextBlock x:Name="DestinationPageTitle" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,10"/>
+        <Border x:Name="SettingsTelegramPanel" Visibility="Collapsed">
+         <StackPanel>
+          <TextBlock Text="Один бот для всех каналов и групп" FontWeight="SemiBold"/>
+          <TextBlock Text="Добавьте бота в каждый канал с правом публикации. В группе дайте ему право отправлять сообщения и файлы." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,4,0,8"/>
+          <Expander x:Name="BotDetails" Header="Подключить бота" Margin="0,0,0,10">
+           <StackPanel Margin="0,8,0,0">
+            <TextBlock Text="Токен бота из @BotFather  ·  /newbot" />
+            <PasswordBox x:Name="TokenInput" />
+            <Button Content="Проверить и сохранить бота" Click="SaveBot" HorizontalAlignment="Left"/>
+           </StackPanel>
+          </Expander>
+         </StackPanel>
+        </Border>
+        <Border x:Name="SettingsDiscordPanel" Visibility="Collapsed">
+         <TextBlock Text="Создайте вебхук в настройках каждого канала Discord. Ссылка хранится под защитой Windows. Проверка не отправляет сообщений." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+        </Border>
+        <DockPanel Margin="0,4,0,6">
+         <Button x:Name="AddDestinationButton" DockPanel.Dock="Right" Click="NewDestination" Margin="6,0,0,0"/>
+         <TextBlock x:Name="DestinationListTitle" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        </DockPanel>
+        <ListBox x:Name="DestinationSettingsList" MaxHeight="210" SelectionChanged="DestinationSettingsSelected"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Сохранённые подключения">
+         <ListBox.ItemTemplate><DataTemplate>
+          <StackPanel Margin="4,3">
+           <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+           <TextBlock Text="{Binding SettingsSummary}" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap"/>
+          </StackPanel>
+         </DataTemplate></ListBox.ItemTemplate>
+        </ListBox>
+        <StackPanel x:Name="DestinationForm" Margin="0,14,0,0">
+        <TextBlock x:Name="DestinationEditorHeading" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,8" />
+        <TextBlock x:Name="ReconnectHint" Text="Отправка пока недоступна. Проверьте данные и сохраните подключение для реальной отправки." TextWrapping="Wrap" Margin="0,0,0,10" Visibility="Collapsed"/>
+        <ComboBox x:Name="VkRoute" SelectedValuePath="Tag" SelectionChanged="VkRouteChanged" Visibility="Collapsed" AutomationProperties.Name="Способ публикации ВКонтакте">
+         <ComboBoxItem Tag="vk" Content="Через API ВКонтакте"/>
+         <ComboBoxItem Tag="vk-browser" Content="Через браузер"/>
         </ComboBox>
+        <TextBlock Text="Название в редакторе (необязательно)" /><TextBox x:Name="DestinationName" />
         <StackPanel x:Name="DestinationBrowserPanel" Visibility="Collapsed" Margin="0,8,0,0">
           <StackPanel x:Name="DestinationBrowserTargetPanel">
            <TextBlock x:Name="DestinationBrowserTargetLabel" Text="Адрес назначения" />
@@ -1151,7 +1184,7 @@
           <TextBlock x:Name="DestinationBrowserStatus" Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" />
         </StackPanel>
         <StackPanel x:Name="DestinationTelegramPanel">
-          <TextBlock Text="Канал или группа: @имя или -100…" /><TextBox x:Name="DestinationAddress" />
+          <TextBlock Text="Канал или группа · @имя, ссылка t.me или ID вида -100…" /><TextBox x:Name="DestinationAddress" />
           <TextBlock Text="ID темы форума (необязательно)" />
           <TextBox x:Name="DestinationTopic" AutomationProperties.Name="ID темы Telegram" />
           <CheckBox x:Name="DestinationTelegramSpoiler" Content="Скрывать фото 18+ под спойлером" />
@@ -1207,10 +1240,29 @@
         </StackPanel>
         <TextBlock Text="Какие посты сюда отправлять" />
         <ComboBox x:Name="DestinationRating" SelectedIndex="0"><ComboBoxItem Content="Любой рейтинг" /><ComboBoxItem Content="Только SFW" /><ComboBoxItem Content="Только 18+" /></ComboBox>
-        <CheckBox x:Name="DestinationEnabled" Content="Назначение включено" IsChecked="True" Margin="0,10,0,0" />
-        <StackPanel x:Name="DestinationDiscordOptions" Visibility="Collapsed"><CheckBox x:Name="DestinationSpoiler" Content="Изображения под спойлером" /><CheckBox x:Name="DestinationEmbeds" Content="Убирать карточки ссылок" IsChecked="True" /></StackPanel>
-        <WrapPanel><Button Content="Сохранить назначение" Click="SaveDestination" /><Button Content="Удалить выбранное" Click="DeleteDestination" /></WrapPanel>
-        <TextBlock Text="Изменение адреса или webhook не перенаправляет старые задания: они приостанавливаются для проверки. В реальном режиме сохранение Discord проверяет только сведения о канале." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,12,0,0" />
+        <CheckBox x:Name="DestinationEnabled" Content="Доступно для публикации" IsChecked="True" Margin="0,10,0,0" />
+        <StackPanel x:Name="DestinationDiscordOptions" Visibility="Collapsed"><Button Content="Проверить вебхук" Click="CheckDiscord" HorizontalAlignment="Left"/><CheckBox x:Name="DestinationSpoiler" Content="Изображения под спойлером" /><CheckBox x:Name="DestinationEmbeds" Content="Убирать карточки ссылок" IsChecked="True" /></StackPanel>
+        <WrapPanel Margin="0,10,0,0">
+         <Button x:Name="SaveDestinationButton" Click="SaveDestination" />
+         <Button x:Name="DeleteDestinationButton" Content="Удалить" Click="DeleteDestination" />
+        </WrapPanel>
+        <TextBlock Text="Сохранение не отправляет пост. При смене адреса задания старого канала потребуют проверки." Style="{StaticResource MutedTextStyle}" TextWrapping="Wrap" Margin="0,8,0,0" />
+        </StackPanel>
+         <Expander x:Name="TelegramAdvanced" Visibility="Collapsed" Header="MTProto • отправка и статистика" Margin="0,14,0,0">
+          <StackPanel>
+           <TextBlock Text="Введите параметры приложения с my.telegram.org. Для просмотра статистики нужен отдельный вход в аккаунт Telegram." TextWrapping="Wrap" />
+           <TextBlock Text="API ID" /><TextBox x:Name="MtId" />
+           <TextBlock Text="API hash" /><PasswordBox x:Name="MtHash" />
+           <CheckBox x:Name="MtPosts" Content="Отправлять текст и фото, править текст и пересылать через MTProto" />
+           <TextBlock Text="Для видео, замены вложений и проверки чата требуется Bot API." TextWrapping="Wrap" />
+           <CheckBox x:Name="MtOriginals" Content="Досылать PNG через MTProto с возобновлением загрузки" />
+           <WrapPanel><Button Content="Сохранить MTProto" Click="SaveMt" />
+            <Button Content="Войти для статистики…" Click="SignInMt" />
+            <Button Content="Предзагрузить PNG черновика…" Click="PreloadMt" />
+            <Button Content="Отключить MTProto" Click="DisableMt" /></WrapPanel>
+           <TextBlock x:Name="MtStatus" TextWrapping="Wrap" />
+          </StackPanel>
+         </Expander>
        </StackPanel></Border>
        <Border x:Name="SettingsTextsPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed">
         <StackPanel>
@@ -1278,62 +1330,6 @@
           <Button Content="Сохранить настройки" Click="SaveTranslationSettings" />
           <Button Content="Проверить сохранённое подключение" Click="CheckTranslation" />
          </WrapPanel>
-        </StackPanel>
-       </Border>
-       <Border x:Name="SettingsTelegramPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed">
-        <StackPanel>
-         <DockPanel Margin="0,0,0,12">
-          <Border Width="24" Height="24" Background="#299FD0" CornerRadius="6" Margin="0,0,8,0"><TextBlock Text="TG" FontWeight="Bold" Foreground="White" FontSize="{DynamicResource Type100}" VerticalAlignment="Center" HorizontalAlignment="Center"/></Border>
-          <TextBlock Text="Telegram" Style="{StaticResource SectionTitleStyle}" VerticalAlignment="Center"/>
-         </DockPanel>
-         <Expander Header="Как подключить бота" Margin="0,0,0,8">
-          <TextBlock Style="{StaticResource MutedTextStyle}" Margin="8" Text="1. Создайте бота командой /newbot у @BotFather.&#10;2. Добавьте бота администратором канала с правом публикации.&#10;3. Введите канал и токен, проверьте и сохраните подключение."/>
-         </Expander>
-         <TextBlock Text="Канал: @имя или -100…" />
-         <TextBox x:Name="ChatInput" />
-         <CheckBox x:Name="PrimaryTelegramSpoiler" Content="Скрывать фото 18+ под спойлером" />
-         <CheckBox x:Name="PrimaryTelegramPngOriginals" Content="Отправлять PNG-оригиналы" />
-         <CheckBox x:Name="PrimaryTelegramPngDiscussion" Content="Отправлять PNG в обсуждение канала" ToolTip="Для обсуждений используйте бота, у которого CrossPost читает обновления Telegram. Webhook и другие получатели обновлений могут мешать отправке." />
-         <TextBlock Text="Рейтинг основного канала" /><ComboBox x:Name="PrimaryTelegramRating" SelectedIndex="0"><ComboBoxItem Content="Любой рейтинг" /><ComboBoxItem Content="Только SFW" /><ComboBoxItem Content="Только 18+" /></ComboBox>
-         <TextBlock Text="Токен бота из @BotFather" />
-         <PasswordBox x:Name="TokenInput" />
-         <TextBlock Text="Токен сохраняется с защитой Windows для текущего пользователя. Бот должен быть администратором выбранного канала." TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,12" />
-         <WrapPanel>
-          <Button Content="Сохранить настройки" Click="SaveSettings" />
-          <Button Content="Проверить бота" Click="CheckBot" />
-          <Button Content="Проверить права в чате" Click="CheckPrimaryTelegramDestination" />
-         </WrapPanel>
-         <Expander Header="MTProto • отправка и статистика" Margin="0,14,0,0">
-          <StackPanel>
-           <TextBlock Text="Введите параметры приложения с my.telegram.org. Для просмотра статистики нужен отдельный вход в аккаунт Telegram." TextWrapping="Wrap" />
-           <TextBlock Text="API ID" /><TextBox x:Name="MtId" />
-           <TextBlock Text="API hash" /><PasswordBox x:Name="MtHash" />
-           <CheckBox x:Name="MtPosts" Content="Отправлять текст и фото, править текст и пересылать через MTProto" />
-           <TextBlock Text="Для видео, замены вложений и проверки чата требуется Bot API." TextWrapping="Wrap" />
-           <CheckBox x:Name="MtOriginals" Content="Досылать PNG через MTProto с возобновлением загрузки" />
-           <WrapPanel><Button Content="Сохранить MTProto" Click="SaveMt" />
-            <Button Content="Войти для статистики…" Click="SignInMt" />
-            <Button Content="Предзагрузить PNG черновика…" Click="PreloadMt" />
-            <Button Content="Отключить MTProto" Click="DisableMt" /></WrapPanel>
-           <TextBlock x:Name="MtStatus" TextWrapping="Wrap" />
-          </StackPanel>
-         </Expander>
-        </StackPanel>
-       </Border>
-       <Border x:Name="SettingsDiscordPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed">
-        <StackPanel>
-         <TextBlock Text="Discord • основной webhook" Style="{StaticResource SectionTitleStyle}" Margin="0,0,0,12" />
-         <TextBlock Text="Ссылка webhook (секрет)" />
-         <PasswordBox x:Name="DiscordWebhookInput" />
-         <TextBlock Text="Рейтинг основного webhook" /><ComboBox x:Name="PrimaryDiscordRating" SelectedIndex="0"><ComboBoxItem Content="Любой рейтинг" /><ComboBoxItem Content="Только SFW" /><ComboBoxItem Content="Только 18+" /></ComboBox>
-         <TextBlock x:Name="DiscordTargetLabel" Text="Канал пока не проверен" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" Margin="0,0,0,12" />
-         <CheckBox x:Name="DiscordSpoilerInput" Content="Скрывать изображения под спойлер" />
-         <CheckBox x:Name="DiscordEmbedsInput" Content="Убирать карточки ссылок" IsChecked="True" />
-         <WrapPanel>
-          <Button Content="Сохранить Discord" Click="SaveDiscordSettings" />
-          <Button Content="Проверить webhook" Click="CheckDiscord" />
-         </WrapPanel>
-         <TextBlock Text="Проверка только читает сведения о webhook. Ссылка хранится с защитой Windows; в задания записываются ID webhook и канала. Публикация: до 2000 символов и 10 JPEG/PNG до 20 MiB каждый, всего до 24 MiB. Упоминания не вызывают уведомлений." TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}" Margin="0,12,0,0" />
         </StackPanel>
        </Border>
        <Border x:Name="SettingsBlueskyPanel" Style="{StaticResource CardStyle}" Visibility="Collapsed">

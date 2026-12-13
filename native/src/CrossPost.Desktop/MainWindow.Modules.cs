@@ -146,8 +146,8 @@ public partial class MainWindow
             control.Visibility = Visible(PlatformOn(site));
             MainTargets.Children.Add(control);
         }
-        foreach (var item in DestinationPlatform.Items.OfType<ComboBoxItem>())
-            item.Visibility = Visible(PlatformOn((string)item.Tag));
+        foreach (var button in QuickSites.Children.OfType<Button>())
+            button.Visibility = Visible(PlatformOn((string)button.Tag));
         var buttons = SettingsButtons.Where(b => Platforms.Contains((string)b.Tag)).ToArray();
         var first = SettingsLinks.Children.IndexOf(buttons[0]);
         foreach (var button in buttons) SettingsLinks.Children.Remove(button);

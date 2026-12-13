@@ -136,10 +136,9 @@ public partial class MainWindow
         var bottom = !_wideStudio;
         var expanded = bottom && ExtraDestinations.Items.Count > 0 && _showAdditional;
         var scheduled = SchedulePanel.Visibility == Visibility.Visible;
-        MoreStudioTargets.Visibility = ExtraDestinations.Items.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        MoreStudioTargets.Content = expanded ? "Свернуть ↑" : $"Ещё {ExtraDestinations.Items.Count} ↓";
-        MoreStudioTargets.ToolTip = "Дополнительные каналы публикации";
-        ExtraGroup.Visibility = !bottom || expanded ? Visibility.Visible : Visibility.Collapsed;
+        MoreStudioTargets.Visibility = Visible(bottom && ExtraDestinations.Items.Count > 0);
+        MoreStudioTargets.Content = expanded ? "Свернуть ↑" : "Развернуть ↓";
+        MoreStudioTargets.ToolTip = "Изменить высоту списка получателей";
         TargetSummary.Visibility = !bottom || expanded ? Visibility.Visible : Visibility.Collapsed;
         var scale = Math.Max(1, _prefs.Font / 100d);
         var height = _dockRight ? (expanded || scheduled ? 342 : 232) :
@@ -160,7 +159,9 @@ public partial class MainWindow
     {
         UpdateStudioBarHeight();
         var previous = StudioPicker.SelectedItem as StudioTarget;
-        var choices = SelectedDestinationCandidates(all: true)
+        var all = SelectedDestinationCandidates(all: true).ToArray();
+        var choices = all.Where(c => App.SmokeTest || !c.Options.Demo ||
+                (c.Options.DestinationId.Length == 0 && !all.Any(other => other.Options.Platform == c.Options.Platform && !other.Options.Demo)))
             .Select(candidate => new StudioTarget(candidate.Options, candidate.Enabled)).ToArray();
         if (StudioPicker.ItemsSource is StudioTarget[] current && current.SequenceEqual(choices))
         {

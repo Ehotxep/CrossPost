@@ -209,7 +209,7 @@ public static partial class PythonProfile
         MigrationSettings settings, MigrationDestination? mainChannel, IEnumerable<DestinationProfile> existing)
     {
         if (settings.Channels.Length > 0 && (mainChannel is null || !settings.Channels.Contains(mainChannel)))
-            throw new InvalidOperationException("Выберите основной канал Telegram.");
+            throw new InvalidOperationException("Выберите первый канал Telegram.");
         if (settings.Channels.Length == 0 && settings.TelegramTopics.Length == 0)
             throw new InvalidOperationException("В Python-профиле нет поддерживаемых назначений Telegram.");
 
@@ -222,8 +222,8 @@ public static partial class PythonProfile
         if (mainChannel is not null)
         {
             if (!used.Add(Address(mainChannel.Id, null)))
-                throw new InvalidOperationException("Этот канал уже есть в дополнительных назначениях. Выберите другой основной канал.");
-            primary = primary with { Chat = mainChannel.Id, RatingRule = mainChannel.RatingRule,
+                throw new InvalidOperationException("Этот канал уже есть в Telegram. Выберите другой первый канал.");
+            primary = primary with { Chat = mainChannel.Id, DestinationName = mainChannel.Name, RatingRule = mainChannel.RatingRule,
                 SendTelegramPngOriginals = mainChannel.SendTelegramPngOriginals, TelegramPngInDiscussion = mainChannel.TelegramPngInDiscussion };
         }
 
@@ -243,13 +243,13 @@ public static partial class PythonProfile
         PlanDiscordMigration(MigrationSettings settings, MigrationDestination? mainWebhook, IEnumerable<DestinationProfile> existing)
     {
         var index = System.Array.IndexOf(settings.DiscordDestinations, mainWebhook);
-        if (index < 0 || mainWebhook is null) throw new InvalidOperationException("Выберите основной webhook Discord.");
+        if (index < 0 || mainWebhook is null) throw new InvalidOperationException("Выберите первый вебхук Discord.");
 
         var additional = existing.ToList();
         var used = additional.Where(profile => profile.Options.Platform == "discord")
             .Select(profile => profile.CredentialId).ToHashSet(StringComparer.Ordinal);
         if (!used.Add(mainWebhook.Id))
-            throw new InvalidOperationException("Этот webhook уже есть в дополнительных назначениях. Выберите другой основной webhook.");
+            throw new InvalidOperationException("Этот вебхук уже есть в Discord. Выберите другой первый вебхук.");
         var primary = settings.Discord with { WebhookId = mainWebhook.Id, Name = mainWebhook.Name, RatingRule = mainWebhook.RatingRule };
         var secrets = new Dictionary<string, string> { ["discord"] = settings.Webhooks[index] };
 

@@ -53,20 +53,32 @@ public partial class MainWindow
     {
         var rows = new[] { (TargetTelegram,TargetTelegramInfo,_options), (TargetDiscord,TargetDiscordInfo,_discord.PublishOptions), (TargetBluesky,TargetBlueskyInfo,_bluesky.PublishOptions) };
         var draft = CurrentDraft;
-        var modes = SelectedDestinationCandidates().Where(c => c.Matches(draft)).Select(c => c.Options.Demo).ToArray();
+        var candidates = SelectedDestinationCandidates().ToArray();
+        var recipients = candidates.Where(c => c.Matches(draft)).ToArray();
+        var modes = recipients.Select(c => c.Options.Demo).ToArray();
+        DestinationLabel.Text = recipients.Length == 0 ? "Выберите получателей поста." :
+            string.Join("  ·  ", recipients.Select(c => c.Options.DestinationName.Length > 0
+                ? c.Options.DestinationName : DestinationHeading(c.Options)));
         var count = modes.Length;
-        var selected = rows.Count(row=>row.Item1.IsChecked==true) + _extraSelected.Count;
+        var selected = candidates.Length;
         SelectedDestinationCount.Text = _studio ? $"({count})" : count==0 ? "Не выбраны" : $"{count} " + (count % 100 is >= 11 and <= 14 ? "мест" : (count % 10) switch { 1 => "место", 2 or 3 or 4 => "места", _ => "мест" });
         foreach (var (toggle,label,options) in rows)
         {
-            toggle.IsEnabled = App.SmokeTest || !options.Demo;
+            toggle.Visibility = Visible(PlatformOn(options.Platform) && (App.SmokeTest || !options.Demo));
+            toggle.IsEnabled = !options.Disabled;
             var destination = options.Demo ? (App.SmokeTest ? "ДЕМО" : "Требуется настройка") : options.Chat.Length>0 ? options.Chat : "Не настроено";
+            if (!options.Demo && options.DestinationName.Length > 0)
+                destination = options.DestinationName;
+            if (options.TelegramTopicId is int topic) destination += $" · тема {topic}";
+            if (options.Disabled) destination += " · отключено";
             var language = CurrentDraft.LanguageFor(options.Platform);
             var compactLanguage = language switch { "both" => "RU+EN", "ru" => "RU", _ => "EN" };
             label.Text = destination+" · "+(_studio || language == "both" ? compactLanguage : Draft.LanguageName(language))
                 + (DestinationRouting.Accepts(options.RatingRule, SelectedBlueskyLabel) ? "" : " · не подходит рейтингу");
             label.ToolTip = label.Text;
         }
+        ExtraDestinationHeading.Visibility = Visible(ExtraDestinations.Items.Count == 0 &&
+            rows.All(row => row.Item1.Visibility == Visibility.Collapsed));
         TargetSummary.Text = count==0 ? "Выберите, куда отправить пост." : "У каждого назначения будет свой результат в истории.";
         if (selected > count) TargetSummary.Text += $" Исключено по рейтингу или отключено: {selected-count}.";
         StudioMode.Text = modes.Length == 0 ? "Нет получателей" : modes.All(d => d) ? "ДЕМО" :

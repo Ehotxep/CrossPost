@@ -11,8 +11,8 @@ public partial class MainWindow
     private IEnumerable<Button> SettingsButtons => SettingsLinks.Children.OfType<Button>();
 
     private string? _destinationShortcut;
-    private static bool MatchesPlatform(string platform, string category) =>
-        platform == category || (category == "vk" && platform == "vk-browser");
+    private IEnumerable<DestinationProfile> SiteProfiles(string site) =>
+        DestinationSettings.ForSite(site, _options, _discord, _destinations);
 
     private sealed record SettingsPlatform(string Name, string Status, bool Configured)
     {
@@ -22,17 +22,15 @@ public partial class MainWindow
     private void RefreshSettingsConnections()
     {
         if (SettingsLinks == null) return;
-        var primary = new[] { _options, _discord.PublishOptions, _bluesky.PublishOptions };
         foreach (var button in SettingsButtons)
         {
             var key = (string)button.Tag;
-            var main = primary.FirstOrDefault(o => o.Platform == key);
-            if (main == null && !IsDestinationShortcut(key)) continue;
-            var saved = _destinations.Where(p => MatchesPlatform(p.Options.Platform, key)).ToArray();
-            var configured = saved.Count(p => p.Enabled && !p.Options.Demo) + (main is { Demo: false } ? 1 : 0);
+            if (!Platforms.Contains(key)) continue;
+            var saved = SiteProfiles(key).ToArray();
+            var configured = saved.Count(p => p.Enabled && !p.Options.Demo) + (key == "bluesky" && !_bluesky.Demo ? 1 : 0);
             var status = configured > 0 ? $"Настроено: {configured}" :
                 saved.Any(p => !p.Options.Demo) ? "Отключено" :
-                main != null || saved.Length > 0 ? "Требуется настройка" : "Не настроено";
+                saved.Length > 0 ? "Требуется настройка" : "Не настроено";
             var label = new SettingsPlatform(button.Content.ToString()!, status, configured > 0);
             if (label.Equals(button.Content)) continue;
             button.Content = label;
@@ -41,23 +39,22 @@ public partial class MainWindow
         }
     }
 
-    private bool IsDestinationShortcut(string key) => key is not ("telegram" or "discord") &&
-        DestinationPlatform.Items.OfType<ComboBoxItem>().Any(item => (string)item.Tag == key);
-
     private void SelectSettingsCategory(string category)
     {
         if (!NavigationOn(category)) category = "modules";
-        var shortcut = IsDestinationShortcut(category);
+        var shortcut = Platforms.Contains(category) && category != "bluesky";
+        var changedSite = category != _destinationShortcut;
+        StatusLabel.Text = "";
         _destinationShortcut = shortcut ? category : null;
-        var page = (shortcut ? "destinations" : category) switch
+        var page = shortcut ? SettingsDestinationsPanel : category switch
         {
             "personal" => PersonalPanel, "modules" => ModulesPanel, "catalog" => CatalogPanel,
             "general" => SettingsGeneralPanel, "start" => SettingsStartPanel, "worker" => SettingsWorkerPanel,
             "journal" => SettingsJournalPanel, "migration" => SettingsMigrationPanel,
-            "destinations" => SettingsDestinationsPanel, "texts" => SettingsTextsPanel,
+            "texts" => SettingsTextsPanel,
             "translation" => SettingsTranslationPanel, "signatures" => SettingsSignaturesPanel,
             "hashtags" => SettingsHashtagsPanel, "tagger" => SettingsTaggerPanel,
-            "telegram" => SettingsTelegramPanel, "discord" => SettingsDiscordPanel, "bluesky" => SettingsBlueskyPanel,
+            "bluesky" => SettingsBlueskyPanel,
             _ => throw new ArgumentException("Неизвестный раздел настроек.", nameof(category))
         };
         foreach (var panel in SettingsPages.Children.OfType<Border>())
@@ -68,12 +65,7 @@ public partial class MainWindow
             button.Style = (Style)FindResource(active ? "SettingsSelectedNavigationStyle" : "SettingsNavigationStyle");
             if (active && button.IsVisible) button.BringIntoView();
         }
-        if (shortcut && !MatchesPlatform(DestinationPlatformKey, category))
-        {
-            var saved = _destinations.FirstOrDefault(p => MatchesPlatform(p.Options.Platform, category));
-            if (saved != null) DestinationSettingsList.SelectedItem = saved;
-            else ResetDestinationEditor();
-        }
+        if (shortcut && changedSite) LoadSiteSettings(category);
         if (category == "catalog") RenderCatalogSettings();
         SettingsContentScroll.ScrollToTop();
     }
@@ -120,9 +112,8 @@ public partial class MainWindow
                 "worker" => "очередь расписание процесс",
                 "journal" => "ошибки диагностика история отчёт",
                 "migration" => "импорт перенос профиль архив расписание база",
-                "destinations" => "назначения получатели подключение группы",
-                "telegram" => "бот канал токен mtproto статистика png телеграм",
-                "discord" => "webhook вебхук дискорд",
+                "telegram" => "бот каналы группы темы назначения получатели токен mtproto статистика png телеграм",
+                "discord" => "webhook вебхук дискорд каналы назначения получатели",
                 "bluesky" => "пароль приложения bluesky",
                 "vk" => "вк api стена группа браузер",
                 "deviantart" => "подписки цена доступ продажи галерея",

@@ -60,7 +60,7 @@ public partial class MainWindow
             MigrationReplace.IsChecked = true; MigrationTelegram.IsChecked = MigrationDiscord.IsChecked = MigrationBluesky.IsChecked = MigrationSignatures.IsChecked = MigrationHashtags.IsChecked = true;
             MigrationChannels.SelectedIndex = MigrationWebhooks.SelectedIndex = 0;
             await ApplyMigrationSettingsAsync(CancellationToken.None);
-            if (!_options.Demo || _options.Chat != "-100123" || PrimaryTelegramPngOriginals.IsChecked != true || !_discord.Demo || !_bluesky.Demo || _bluesky.Handle != "imported.bsky.social"
+            if (!_options.Demo || _options.Chat != "-100123" || !_options.SendTelegramPngOriginals || !_discord.Demo || !_bluesky.Demo || _bluesky.Handle != "imported.bsky.social"
                 || SecretVault.Load() != "123:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" || !SecretVault.Load("discord").Contains("abcdefghijklmnopqrstuvwxyz")
                 || TargetTelegram.IsChecked == true || TargetDiscord.IsChecked == true || TargetBluesky.IsChecked == true)
                 throw new InvalidOperationException("Migration settings activation or demo guard failed");
@@ -80,6 +80,32 @@ public partial class MainWindow
             if (webhook.Options.RatingRule != "nsfw" || SecretVault.LoadDestination(webhook.Id) !=
                 "https://discord.com/api/webhooks/987654321/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
                 throw new InvalidOperationException("Additional Discord webhook did not receive its own protected credential");
+            SelectSettingsCategory("telegram");
+            if (DestinationSettingsList.Items.Count != 3 || _editingDestination != "" ||
+                DestinationAddress.Text != "-100123" || DestinationPngOriginals.IsChecked != true ||
+                DestinationSecret.Password.Length != 0 || !ReconnectHint.IsVisible)
+                throw new InvalidOperationException("Imported Telegram channels did not share one editor");
+            await CaptureWindowAsync("09b-telegram-channels");
+            var topic = imported.Single(p => p.Options.TelegramTopicId == 17);
+            DestinationSettingsList.SelectedItem = topic;
+            if (DestinationTopic.Text != "17" || DestinationEnabled.IsChecked != false)
+                throw new InvalidOperationException("Topic settings leaked from the first channel");
+            NewDestination(this, new());
+            if (DestinationAddress.Text.Length > 0 || DestinationTopic.Text.Length > 0 ||
+                _editingDestination != null || DestinationPlatformKey != "telegram")
+                throw new InvalidOperationException("Adding a channel reused an existing address");
+            SelectSettingsCategory("discord");
+            if (DestinationSettingsList.Items.Count != 2 || DestinationSecret.Password != SecretVault.Load("discord"))
+                throw new InvalidOperationException("First webhook did not use its own credential");
+            DestinationSettingsList.SelectedItem = webhook;
+            if (DestinationSecret.Password != SecretVault.LoadDestination(webhook.Id))
+                throw new InvalidOperationException("Selecting a webhook loaded a different secret");
+            SelectSettingsCategory("vk");
+            if (DestinationSecret.Password.Length > 0 || DestinationSettingsList.Items.Count > 0 ||
+                DestinationTelegramPanel.IsVisible || !DestinationVkPanel.IsVisible || !VkRoute.IsVisible)
+                throw new InvalidOperationException("Foreign channels or secrets leaked into VK");
+            await CaptureWindowAsync("09c-vk-settings");
+            SelectSettingsCategory("migration");
             // Simulate a process exit between vault replacement and SQLite commit.
             var before = SecretVault.Capture(["telegram"]); var journalPath = Path.Combine(App.DataFolder, "migration-settings-journal.json");
             await File.WriteAllTextAsync(journalPath, JsonSerializer.Serialize(new { Id = Guid.NewGuid(), Secrets = before }));
@@ -105,9 +131,7 @@ public partial class MainWindow
             await InitializeSignaturesAsync();
             await _store.SaveDocumentAsync("publication-hashtags", originalHashtags);
             await InitializeHashtagsAsync();
-            _options = originalTelegram; ChatInput.Text = _options.Chat;
-            PrimaryTelegramSpoiler.IsChecked = _options.Spoiler;
-            PrimaryTelegramPngOriginals.IsChecked = _options.SendTelegramPngOriginals; PrimaryTelegramPngDiscussion.IsChecked = _options.TelegramPngInDiscussion; TokenInput.Password = SecretVault.Load();
+            _options = originalTelegram; TokenInput.Password = SecretVault.Load();
             await InitializeDestinationsAsync();
             await InitializeDiscordAsync(); await InitializeBlueskyAsync(CurrentDraft);
             TargetTelegram.IsChecked = true; TargetDiscord.IsChecked = TargetBluesky.IsChecked = false;

@@ -53,7 +53,7 @@ public partial class MainWindow
             throw new InvalidOperationException("Preview selection changed draft, destinations or media order");
         Width = 850; Height = 650;
         await CaptureWindowAsync("20-studio-minimum");
-        if (ExtraGroup.IsVisible || !MoreStudioTargets.IsVisible || StudioImage.ActualHeight > StudioCard.ActualHeight / 2)
+        if (!ExtraGroup.IsVisible || !ExtraDestinations.IsVisible || !MoreStudioTargets.IsVisible || StudioImage.ActualHeight > StudioCard.ActualHeight / 2)
             throw new InvalidOperationException("Studio failed to compact the preview or destination list");
         MoreStudioTargets.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         UpdateLayout();

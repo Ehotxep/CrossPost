@@ -161,15 +161,15 @@ public record Publication(Guid Id, DateTimeOffset Created, Draft Draft, bool Dem
     string BotId, Delivery Delivery, string EditText, int Revision = 1, string EditState = "", Guid? QueueId = null, string Platform = "telegram", AppOptions? Options = null, Guid? WorkId = null,
     string MediaEditState = "", string? PendingMediaPath = null, int? PendingMediaIndex = null);
 public record AppOptions(bool Demo = true, string Chat = "", string Platform = "telegram", bool Spoiler = false, bool SuppressEmbeds = true, string ContentLabel = "sfw", string TextLanguage = "ru", string DestinationId = "", string RatingRule = "all", string DestinationName = "", int? TelegramTopicId = null, bool SendTelegramPngOriginals = false, bool TelegramPngInDiscussion = false, string[]? BlueskyLanguages = null, bool DeviantArtAiGenerated = true, bool DeviantArtNoAi = true, [property: JsonPropertyName("FloofgensTags")] string BooruTags = "", string DeviantArtGalleryId = "", bool BooruUseLinkedSources = false,
-    string BrowserFlair = "", string BrowserTags = "", string BrowserMatureTags = "", DeviantArtAccess? DeviantArtAccess = null);
+    string BrowserFlair = "", string BrowserTags = "", string BrowserMatureTags = "", DeviantArtAccess? DeviantArtAccess = null, bool Disabled = false);
 public record BlueskyOptions(bool Demo = true, string Handle = "", string Did = "", string Pds = "", string ContentLabel = "sfw", string[]? Languages = null)
 {
     public AppOptions PublishOptions => new(Demo, Did, "bluesky", ContentLabel: ContentLabel, BlueskyLanguages: Languages);
 }
 public record DiscordOptions(bool Demo = true, string WebhookId = "", string ChannelId = "", string GuildId = "", string Name = "Discord",
-    bool Spoiler = false, bool SuppressEmbeds = true, string RatingRule = "all")
+    bool Spoiler = false, bool SuppressEmbeds = true, string RatingRule = "all", bool Disabled = false)
 {
-    public AppOptions PublishOptions => new(Demo, ChannelId, "discord", Spoiler, SuppressEmbeds, RatingRule: RatingRule);
+    public AppOptions PublishOptions => new(Demo, ChannelId, "discord", Spoiler, SuppressEmbeds, RatingRule: RatingRule, DestinationName: Name, Disabled: Disabled);
 }
 public record EditResult(bool Confirmed, bool Unknown = false, string Error = "", string[]? AttachmentIds = null);
 

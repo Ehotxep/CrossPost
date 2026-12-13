@@ -12,7 +12,7 @@ namespace CrossPost.Desktop;
 public record WorkerInfo(int ProcessId, DateTimeOffset Started, int ProtocolVersion = 1);
 internal static class WorkerProcess
 {
-    private const int ProtocolVersion = 27;
+    private const int ProtocolVersion = 28;
     private static readonly string ProtocolCommand = $"protocol|{ProtocolVersion}";
 
     private static string LockPath => Path.Combine(App.DataFolder, "worker.lock");
@@ -227,6 +227,7 @@ internal static class WorkerProcess
                         var discord = await store.ReadDocumentAsync<DiscordOptions>("discord-options") ?? new();
                         if (!DestinationRouting.Accepts(discord.RatingRule, job.Draft.ContentLabel)) throw new QueuePausedException("Рейтинг не подходит Discord.");
                         if (job.Options.Demo) return (IPublisher)new DemoDiscord();
+                        DestinationSettings.CheckExistingJob(job, discord.PublishOptions);
                         if (discord.Demo) throw new QueuePausedException("Включён деморежим Discord. Задание приостановлено.");
                         var endpoint = DiscordEndpoint.Parse(SecretVault.Load("discord"));
                         if (endpoint.Id != job.BotId) throw new QueuePausedException("Выбран другой webhook Discord. Проверьте задание вручную.");
@@ -236,6 +237,7 @@ internal static class WorkerProcess
                     var options = await store.ReadDocumentAsync<AppOptions>("options") ?? new();
                     if (!DestinationRouting.Accepts(options.RatingRule, job.Draft.ContentLabel)) throw new QueuePausedException("Рейтинг не подходит каналу Telegram.");
                     if (job.Options.Demo) return new DemoTelegram(job.Options.SendTelegramPngOriginals);
+                    DestinationSettings.CheckExistingJob(job, options);
                     if (options.Demo) throw new QueuePausedException("Включён деморежим. Реальное задание приостановлено.");
                     var token = SecretVault.Load();
                     if (TelegramClient.BotId(token) != job.BotId)

@@ -7,20 +7,20 @@ public partial class MainWindow
 {
     private async Task RunDestinationsSmokeAsync()
     {
-        SelectSettingsCategory("destinations"); SwitchView(SettingsView);
+        SelectSettingsCategory("telegram"); SwitchView(SettingsView);
         if (!SettingsDestinationsPanel.IsVisible) throw new InvalidOperationException("Destination navigation failed");
         ResetDestinationEditor(); DestinationName.Text = "Telegram SFW"; DestinationAddress.Text = "-100111"; DestinationRating.SelectedIndex = 1;
         await SaveDestinationAsync(CancellationToken.None);
         ResetDestinationEditor(); DestinationName.Text = "Telegram 18+"; DestinationAddress.Text = "-100222"; DestinationTopic.Text = "77"; DestinationPngOriginals.IsChecked = true; DestinationRating.SelectedIndex = 2;
         await SaveDestinationAsync(CancellationToken.None);
-        ResetDestinationEditor(); DestinationPlatform.SelectedIndex = 1; DestinationName.Text = "Discord Art";
+        SelectSettingsCategory("discord"); ResetDestinationEditor(); DestinationName.Text = "Discord Art";
         const string secret = "https://discord.com/api/webhooks/123456789/abcdefghijklmnopqrstuvwxyz123456789";
         DestinationSecret.Password = secret;
         await SaveDestinationAsync(CancellationToken.None);
         var discord = _destinations.Single(p => p.Options.Platform == "discord");
         if (SecretVault.LoadDestination(discord.Id) != secret || SecretVault.Load("discord").Length != 0)
             throw new InvalidOperationException("Webhook destination secret leaked into the primary connection");
-        ResetDestinationEditor(); DestinationPlatform.SelectedIndex = 2; DestinationName.Text = "VK Art";
+        SelectSettingsCategory("vk"); ResetDestinationEditor(); DestinationName.Text = "VK Art";
         DestinationVkGroup.Text = "-42";
         const string vkToken = "vk1.a.isolated-test-token";
         DestinationSecret.Password = vkToken;
@@ -34,13 +34,13 @@ public partial class MainWindow
         if (!DestinationVkOAuthPanel.IsVisible || DestinationSecretPanel.IsVisible)
             throw new InvalidOperationException("VK ID controls are not available in the VK destination");
         DestinationVkOAuth.IsChecked = false;
-        ResetDestinationEditor(); DestinationPlatform.SelectedIndex = 3; DestinationName.Text = "DeviantArt demo";
+        SelectSettingsCategory("deviantart"); ResetDestinationEditor(); DestinationName.Text = "DeviantArt demo";
         DeviantArtAiGenerated.IsChecked = false;
         await SaveDestinationAsync(CancellationToken.None);
         var deviantArt = _destinations.Single(p => p.Options.Platform == "deviantart");
         if (SecretVault.LoadDestination(deviantArt.Id).Length != 0 || deviantArt.Options.DeviantArtAiGenerated)
             throw new InvalidOperationException("DeviantArt did not preserve demo mode or its AI setting");
-        ResetDestinationEditor(); DestinationPlatform.SelectedIndex = 4; DestinationName.Text = "floofgens demo";
+        SelectSettingsCategory("floofgens"); ResetDestinationEditor(); DestinationName.Text = "floofgens demo";
         DestinationBooruUser.Text = "Example_Artist"; DestinationBooruTags.Text = "tag_one tag_two tag_three";
         DestinationBooruSources.IsChecked = true;
         const string floofgensKey = "floofgens-fixture-key";
@@ -49,9 +49,9 @@ public partial class MainWindow
         var floofgens = _destinations.Single(p => p.Options.Platform == "floofgens");
         if (floofgens.Options.Chat != "example_artist" || SecretVault.LoadDestination(floofgens.Id) != floofgensKey)
             throw new InvalidOperationException("floofgens destination did not save credentials separately");
-        foreach (var (index, platform) in new[] { (5, "blep.art"), (6, "e621") })
+        foreach (var platform in new[] { "blep.art", "e621" })
         {
-            ResetDestinationEditor(); DestinationPlatform.SelectedIndex = index; DestinationName.Text = platform + " demo";
+            SelectSettingsCategory(platform); ResetDestinationEditor(); DestinationName.Text = platform + " demo";
             DestinationBooruUser.Text = "Example_Artist"; DestinationBooruTags.Text = "first second third";
             DestinationSecret.Password = platform + "-fixture-key";
             await SaveDestinationAsync(CancellationToken.None);
@@ -62,6 +62,10 @@ public partial class MainWindow
         // Re-read settings to verify they survive a fresh window; secrets never go into documents.
         await InitializeDestinationsAsync();
         if (_destinations.Length != 8 || ExtraDestinations.Items.Count != 8) throw new InvalidOperationException("Saved destinations lost");
+        SelectSettingsCategory("telegram");
+        if (DestinationSettingsList.Items.Count != 2 || DestinationSecret.Password.Length != 0 ||
+            !SettingsTelegramPanel.IsVisible || DestinationDiscordOptions.IsVisible)
+            throw new InvalidOperationException("Telegram shows settings from another service");
         DestinationSettingsList.SelectedItem = _destinations.Single(p => p.Options.Chat == "-100222");
         if (DestinationTopic.Text != "77" || DestinationPngOriginals.IsChecked != true) throw new InvalidOperationException("Saved topic is missing from the destination editor");
         var json = System.Text.Json.JsonSerializer.Serialize(_destinations);

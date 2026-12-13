@@ -182,9 +182,7 @@ public partial class MainWindow
         {
             _options = await _store.ReadDocumentAsync<AppOptions>("options") ?? new();
             await InitializeDestinationsAsync();
-            ChatInput.Text = _options.Chat;
-            PrimaryTelegramSpoiler.IsChecked = _options.Spoiler;
-            PrimaryTelegramPngOriginals.IsChecked = _options.SendTelegramPngOriginals; PrimaryTelegramPngDiscussion.IsChecked = _options.TelegramPngInDiscussion; TokenInput.Password = SecretVault.Load();
+            TokenInput.Password = SecretVault.Load();
             await InitializeDiscordAsync(); await InitializeBlueskyAsync(CurrentDraft);
             TargetTelegram.IsChecked = TargetDiscord.IsChecked = TargetBluesky.IsChecked = false;
             _extraSelected.Clear(); RefreshDestinations();

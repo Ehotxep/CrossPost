@@ -33,9 +33,9 @@ public partial class MainWindow
     private IEnumerable<DestinationCandidate> AllCandidates(bool all)
     {
         if (all || TargetTelegram.IsChecked == true)
-            yield return new(_options, true, () => TelegramClient.BotId(SecretVault.Load()));
+            yield return new(_options, !_options.Disabled, () => TelegramClient.BotId(SecretVault.Load()));
         if (all || TargetDiscord.IsChecked == true)
-            yield return new(_discord.PublishOptions, true, () => DiscordEndpoint.Parse(SecretVault.Load("discord")).Id);
+            yield return new(_discord.PublishOptions, !_discord.Disabled, () => DiscordEndpoint.Parse(SecretVault.Load("discord")).Id);
         if (all || TargetBluesky.IsChecked == true)
             yield return new(_bluesky.PublishOptions with { ContentLabel = SelectedBlueskyLabel }, true, () =>
             {
@@ -48,7 +48,7 @@ public partial class MainWindow
                 () =>
                 {
                     if (profile.Options.Platform == "telegram" && TelegramClient.BotId(SecretVault.Load()) != profile.CredentialId)
-                        throw new InvalidOperationException("Бот Telegram изменился. Сохраните дополнительные каналы заново перед отправкой.");
+                        throw new InvalidOperationException("Бот Telegram изменился. Проверьте права и сохраните каналы заново в настройках Telegram.");
                     if (profile.Options.Platform == "discord" && DiscordEndpoint.Parse(SecretVault.LoadDestination(profile.Id)).Id != profile.CredentialId)
                         throw new InvalidOperationException("Webhook Discord изменился. Сохраните назначение заново.");
                     return profile.CredentialId;

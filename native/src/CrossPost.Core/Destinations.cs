@@ -2,6 +2,26 @@ namespace CrossPost.Core;
 
 public record DestinationProfile(string Id, string Name, AppOptions Options, string CredentialId, bool Enabled = true)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string SettingsSummary
+    {
+        get
+        {
+            var address = Options.Platform switch
+            {
+                "telegram" => Options.Chat + (Options.TelegramTopicId is int topic ? $" · тема {topic}" : ""),
+                "discord" when !Options.Demo => "Канал " + Options.Chat,
+                "vk" => "API · " + Options.Chat,
+                "vk-browser" => "Браузер · " + Options.Chat,
+                _ => ""
+            };
+            var png = Options.TelegramPngInDiscussion ? "PNG в обсуждение" : Options.SendTelegramPngOriginals ? "PNG в ответ" : "";
+            return string.Join(" · ", new[] { address, DestinationRouting.RatingName(Options.RatingRule), png,
+                Options.Spoiler ? "Спойлер" : "", !Enabled ? "Отключено" : "", Options.Demo ? "Требуется подключение" : "" }
+                .Where(part => part.Length > 0));
+        }
+    }
+
     public override string ToString() => $"{PublishLimits.Name(Options.Platform)} · {Name} · {DestinationRouting.RatingName(Options.RatingRule)} · {DestinationRouting.Address(Options)}";
 }
 public static class DestinationRouting

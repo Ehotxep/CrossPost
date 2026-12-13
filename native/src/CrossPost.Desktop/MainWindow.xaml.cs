@@ -271,9 +271,6 @@ public partial class MainWindow : Window
         _alts.AddRange(Enumerable.Range(0, draft.Images.Length).Select(draft.AltFor));
         LoadBooruImageTags(draft);
         RefreshImages();
-        ChatInput.Text = _options.Chat;
-        PrimaryTelegramSpoiler.IsChecked = _options.Spoiler;
-        PrimaryTelegramPngOriginals.IsChecked = _options.SendTelegramPngOriginals; PrimaryTelegramPngDiscussion.IsChecked = _options.TelegramPngInDiscussion;
         TokenInput.Password = SecretVault.Load();
         await InitializeDiscordAsync();
         await InitializeBlueskyAsync(draft);
@@ -306,11 +303,7 @@ public partial class MainWindow : Window
     private void ApplyMode()
     {
         RefreshSettingsConnections();
-        var options = CurrentOptions;
         RenderTargetSummary();
-
-
-        DestinationLabel.Text = options.Demo ? "Требуется настройка подключения" : "Основное подключение: " + options.Chat;
     }
     private void UpdatePreview()
     {
@@ -478,24 +471,6 @@ public partial class MainWindow : Window
         foreach (var (button, target) in new[] { (NavCompose,(UIElement)ComposeScreen), (NavLibrary,LibraryView), (NavStats,LibraryStatsView), (NavSettings,SettingsView) })
             button.Style = (Style)FindResource(active == target ? "SelectedNavigationStyle" : "NavigationStyle");
     }
-    private async void SaveSettings(object sender, RoutedEventArgs e)
-    {
-        if (_busy) return;
-        await Guard(async () =>
-        {
-            var options = new AppOptions(App.SmokeTest, ChatInput.Text.Trim(), Spoiler: PrimaryTelegramSpoiler.IsChecked == true,
-                RatingRule: RatingRule(PrimaryTelegramRating), SendTelegramPngOriginals: PrimaryTelegramPngOriginals.IsChecked == true || PrimaryTelegramPngDiscussion.IsChecked == true,
-                TelegramPngInDiscussion: PrimaryTelegramPngDiscussion.IsChecked == true);
-            if (!options.Demo)
-            {
-                TelegramClient.BotId(TokenInput.Password.Trim());
-                if (string.IsNullOrWhiteSpace(options.Chat)) throw new InvalidOperationException("Укажите канал Telegram.");
-            }
-            SecretVault.Save(TokenInput.Password.Trim());
-            await _store.SaveDocumentAsync("options", options);
-            _options = options; ApplyMode(); StatusLabel.Text = "Настройки сохранены.";
-        });
-    }
     private IPublisher Client(bool demo, string platform = "telegram", string? channel = null, string? contentLabel = null, string destinationId = "") => platform == "bluesky"
         ? demo ? new DemoBluesky() : new BlueskyClient(_http, _bluesky.Handle, SecretVault.Load("bluesky"), channel ?? _bluesky.Did, contentLabel ?? SelectedBlueskyLabel, _bluesky.Languages, BlueskyMedia.ImageSize)
         : platform == "discord"
@@ -522,22 +497,6 @@ public partial class MainWindow : Window
             BusyBar.Visibility = CancelButton.Visibility = Visibility.Collapsed;
         }
     }
-    private async void CheckBot(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
-    {
-        if (_options.Demo && !App.SmokeTest) throw new InvalidOperationException("Сохраните подключение Telegram перед проверкой.");
-        StatusLabel.Text = _options.Demo ? "Проверка демонстрационного режима…" : "Проверка Telegram…";
-        StatusLabel.Text = "Бот доступен: " + await Client(_options.Demo).CheckAsync(ct);
-    });
-    private async void CheckPrimaryTelegramDestination(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
-    {
-        if (App.SmokeTest)
-        {
-            StatusLabel.Text = "ДЕМО: проверку Telegram можно запустить после отключения деморежима в форме.";
-            return;
-        }
-        await ShowTelegramAccessAsync(ChatInput.Text.Trim(), TokenInput.Password.Trim(), null, ct);
-    });
-
     private async Task ShowTelegramAccessAsync(string chat, string token, int? topic, CancellationToken ct)
     {
         StatusLabel.Text = "Проверяю права бота в Telegram…";
