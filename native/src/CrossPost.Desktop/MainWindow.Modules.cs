@@ -139,13 +139,6 @@ public partial class MainWindow
         HashtagsCard.Visibility = Visible(Feature("hash"));
         SuggestHashButton.Visibility = Visible(Feature("tagger"));
         if (TagsView.Visibility == Visibility.Visible) ShowEditorText(this, new());
-        MainTargets.Children.Clear();
-        foreach (var (control, site) in new[] { (TargetTelegram,"telegram"), (TargetDiscord,"discord"), (TargetBluesky,"bluesky") }
-            .OrderBy(t => Rank(t.Item2)))
-        {
-            control.Visibility = Visible(PlatformOn(site));
-            MainTargets.Children.Add(control);
-        }
         foreach (var button in QuickSites.Children.OfType<Button>())
             button.Visibility = Visible(PlatformOn((string)button.Tag));
         var buttons = SettingsButtons.Where(b => Platforms.Contains((string)b.Tag)).ToArray();

@@ -6,19 +6,10 @@ using CrossPost.Core;
 
 namespace CrossPost.Desktop;
 
-public record DestinationChoice(DestinationProfile Profile, bool Selected, bool Eligible)
-{
-    public string Title => $"{PublishLimits.Name(Profile.Options.Platform)} · {Profile.Name}";
-    public string Detail => !Profile.Enabled ? "Отключено" : !Eligible ? "Не подходит рейтингу" :
-        DestinationRouting.RatingName(Profile.Options.RatingRule) +
-        (Profile.Options.TelegramTopicId is int topic ? $" · тема {topic}" : "");
-    public string Label => Title + " · " + Detail;
-}
 public partial class MainWindow
 {
     private DestinationProfile[] _destinations = [];
     private HashSet<string> _extraSelected = [];
-    private bool _refreshingDestinations;
     private string? _editingDestination;
     private static string RatingRule(ComboBox box) => box.SelectedIndex switch { 1 => "sfw", 2 => "nsfw", _ => "all" };
     private static int RatingIndex(string rule) => rule switch { "sfw" => 1, "nsfw" => 2, _ => 0 };
@@ -31,28 +22,20 @@ public partial class MainWindow
     }
     private void RefreshDestinations()
     {
-        if (ExtraDestinations is null) return;
-        _refreshingDestinations = true;
-        try
-        {
-            ExtraDestinations.ItemsSource = _destinations.Where(p => PlatformOn(p.Options.Platform) && (App.SmokeTest || !p.Options.Demo))
-                .OrderBy(p => Rank(p.Options.Platform)).Select(p => new DestinationChoice(p, _extraSelected.Contains(p.Id), p.Enabled && DestinationRouting.Accepts(p.Options, SelectedBlueskyLabel))).ToArray();
-        }
-        finally { _refreshingDestinations = false; }
+        if (MainTargets is null) return;
+        RebuildRecipientCards();
         RefreshSettingsConnections();
     }
     private void ExtraDestinationChanged(object sender, RoutedEventArgs e)
     {
-        if (_refreshingDestinations || !_loaded || sender is not CheckBox { DataContext: DestinationChoice choice } box) return;
-        if (!ExtraDestinations.Items.Cast<DestinationChoice>().Any(item => ReferenceEquals(item, choice))) return;
-        if ((box.IsChecked == true) == _extraSelected.Contains(choice.Profile.Id)) return;
-        if (box.IsChecked == true) _extraSelected.Add(choice.Profile.Id); else _extraSelected.Remove(choice.Profile.Id);
+        if (!_loaded || sender is not CheckBox { Tag: DestinationProfile profile } box) return;
+        if (box.IsChecked == true) _extraSelected.Add(profile.Id); else _extraSelected.Remove(profile.Id);
         if (box.IsChecked == true)
         {
-            if (choice.Profile.Options.Platform is "telegram" or "discord")
-                PlatformPicker.SelectedIndex = choice.Profile.Options.Platform == "discord" ? 1 : 0;
+            if (profile.Options.Platform is "telegram" or "discord")
+                PlatformPicker.SelectedIndex = profile.Options.Platform == "discord" ? 1 : 0;
             StudioPicker.SelectedItem = StudioPicker.Items.OfType<StudioTarget>()
-                .FirstOrDefault(t => t.Options.DestinationId == choice.Profile.Id);
+                .FirstOrDefault(t => t.Options.DestinationId == profile.Id);
         }
         RenderTargetSummary(); _draftTimer.Stop(); _draftTimer.Start();
     }

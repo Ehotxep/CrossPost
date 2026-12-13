@@ -118,7 +118,6 @@ public partial class MainWindow
             {
                 EnglishTitleInput.Text = result.Text.Title;
                 EnglishBodyInput.Text = result.Text.Body;
-                EnglishEditor.IsExpanded = true;
             }
             else
             {

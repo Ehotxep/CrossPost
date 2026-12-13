@@ -9,7 +9,7 @@ public partial class MainWindow
     {
         _textSmokeOriginal = CurrentDraft; _textSmokeAllowed = new(_customTextPlatforms);
         MainLanguageBoth.IsChecked = true;
-        if (!EnglishEditor.IsExpanded || !CountLabel.Text.Contains("английский")) throw new InvalidOperationException("Missing English is not visible before publication");
+        if (EnglishEditor.Visibility != System.Windows.Visibility.Visible || !CountLabel.Text.Contains("английский")) throw new InvalidOperationException("Missing English is not visible before publication");
         EnglishTitleInput.Text = "Native English title"; EnglishBodyInput.Text = "Native English body";
         PlatformPicker.SelectedIndex = 0; PlatformLanguage.SelectedIndex = 1;
         if (PreviewText.Text != _textSmokeOriginal.PlainText) throw new InvalidOperationException("Telegram language override did not choose Russian");
@@ -67,7 +67,6 @@ public partial class MainWindow
             _platformTexts.Clear(); foreach (var pair in original.PlatformTexts ?? []) _platformTexts[pair.Key] = pair.Value;
             _customTextPlatforms = new(_textSmokeAllowed);
             CustomTelegram.IsChecked = _customTextPlatforms.Contains("telegram"); CustomDiscord.IsChecked = _customTextPlatforms.Contains("discord"); CustomBluesky.IsChecked = _customTextPlatforms.Contains("bluesky");
-            EnglishEditor.IsExpanded = false;
         }
         finally { _settingTexts = false; }
         await _store.SaveDocumentAsync("custom-text-platforms", _customTextPlatforms.ToArray());

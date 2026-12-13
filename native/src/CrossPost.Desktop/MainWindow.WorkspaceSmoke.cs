@@ -26,15 +26,20 @@ public partial class MainWindow
             LoadBooruImageTags(draft with { BooruImageTags = null, SiteTags = null });
             ImageList.SelectedIndex = 0;
             _extraSelected.Clear();
+            RefreshDestinations();
             RenderTargetSummary();
             if (TagsTab.IsVisible || Reviews(CurrentDraft).Length != 0)
                 throw new InvalidOperationException("Unselected sites requested tag review");
-            foreach (var profile in _destinations.Where(p => p.Options.Platform is "floofgens" or "e621"))
-                _extraSelected.Add(profile.Id);
-            RenderTargetSummary();
+            foreach (var toggle in MainTargets.Children.OfType<CheckBox>().Where(t =>
+                t.Tag is DestinationProfile { Options.Platform: "floofgens" or "e621" }).ToArray())
+            {
+                if (!toggle.IsEnabled || toggle.IsChecked == true) throw new InvalidOperationException("Wrong initial recipient state");
+                toggle.IsChecked = true;
+                toggle.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            }
             var queued = (await _store.QueueAsync()).Count();
             await CaptureDesktop("23b-before-tagging");
-            if (!_dockRight || !SendButton.IsVisible || !ReviewHint.IsVisible ||
+            if (Grid.GetColumn(PublicationSidebar) != 2 || !SendButton.IsVisible || !ReviewHint.IsVisible ||
                 SendButton.TranslatePoint(new Point(), PublicationSidebar).Y + SendButton.ActualHeight > PublicationSidebar.ActualHeight)
                 throw new InvalidOperationException("The review action was clipped in the two-column layout");
             await EnqueueTargetsAsync(DateTimeOffset.UtcNow, true);

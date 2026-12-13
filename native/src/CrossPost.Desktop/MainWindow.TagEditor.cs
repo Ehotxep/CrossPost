@@ -113,7 +113,7 @@ public partial class MainWindow
             (_images.Count > 0 || !string.IsNullOrWhiteSpace(draft.PlainText) ||
              !string.IsNullOrWhiteSpace(draft.EnglishTitle + draft.EnglishText) ||
              draft.PlatformTexts?.Values.Any(t => t.Enabled) == true);
-        UpdateStudioBarHeight();
+        FitActions();
     }
 
     private Button Chip(string title, string hint, Action action, string color = "FieldBrush")

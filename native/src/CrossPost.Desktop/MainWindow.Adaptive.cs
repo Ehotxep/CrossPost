@@ -7,7 +7,7 @@ namespace CrossPost.Desktop;
 
 public partial class MainWindow
 {
-    private bool _focus, _postPreview, _wideStudio, _dockRight;
+    private bool _focus, _postPreview, _wideStudio;
 
     private void WorkspaceKey(object sender, KeyEventArgs e)
     {
@@ -71,12 +71,12 @@ public partial class MainWindow
         var scale = Math.Max(1, _prefs.Font / 100d);
         var tags = TagsView.Visibility == Visibility.Visible;
         var wide = _studio && _prefs.Layout == 3 && width >= 1320 * scale && !tags;
-        var side = wide ? Math.Clamp(_prefs.SidebarWidth > 0 ? _prefs.SidebarWidth : sidebar, 280 * scale, 390 * scale) : 0;
+        var side = wide ? Math.Clamp(_prefs.SidebarWidth > 0 ? _prefs.SidebarWidth : sidebar, 316 * scale, 390 * scale) : 0;
         var space = width - side - (wide ? 32 : 16);
         var minGallery = Math.Max(space * .35, 300 * scale);
-        var minTools = Math.Max(space * .35, 396 * scale);
+        var minTools = Math.Max(space * .35, 418 * scale);
         var maxTools = Math.Max(minTools, space - minGallery);
-        var defaultTools = space * .45;
+        var defaultTools = space * (_prefs.Layout == 1 ? .46 : .50);
         // Leave room for the scrollbar as well as both language columns on a desktop.
         if (space >= 1250 * scale) defaultTools = Math.Max(defaultTools, (BilingualMinWidth + 20) * scale);
         var tools = Math.Clamp(_prefs.PreviewWidth > 0 ? _prefs.PreviewWidth : defaultTools, minTools, maxTools);
@@ -86,19 +86,12 @@ public partial class MainWindow
         PublicationColumn.Width = new(tools);
         SecondGrip.Visibility = Visible(wide);
         SecondGap.Width = new(wide ? 16 : 0);
-        ReceiverColumn.MinWidth = wide ? 280 * scale : 0;
+        ReceiverColumn.MinWidth = wide ? 316 * scale : 0;
         ReceiverColumn.MaxWidth = wide ? 390 * scale : 0;
         ReceiverColumn.Width = new(side);
-        var right = !wide && _prefs.Layout != 1 && tools >= 485 * scale && MainContent.ActualHeight >= 680 * scale;
-        if (_wideStudio != wide || _dockRight != right)
-        {
-            _wideStudio = wide;
-            _dockRight = right;
-            ArrangeDestinations();
-        }
+        _wideStudio = wide;
+        ArrangeDestinations();
         PublicationSidebar.Visibility = Visible(!tags);
-        Grid.SetRowSpan(MediaCard, right || wide || tags ? 2 : 1);
-        Grid.SetRowSpan(FirstGrip, Grid.GetRowSpan(MediaCard));
         StudioCard.Visibility = Visible(_postPreview && !tags);
         ComposeView.Visibility = Visible(!_postPreview && !tags);
         foreach (var tab in new[] { TextTab, TagsTab, PreviewTab })

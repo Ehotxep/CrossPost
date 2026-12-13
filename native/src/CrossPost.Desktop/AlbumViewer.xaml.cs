@@ -58,7 +58,7 @@ public partial class AlbumViewer : UserControl
         Filename.Text = Path.GetFileName(path);
         Filename.ToolTip = Filename.Text;
         Counter.Text = $"{index + 1} из {count}";
-        Previous.Visibility = Following.Visibility = count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        Counter.Visibility = Previous.Visibility = Following.Visibility = count > 1 ? Visibility.Visible : Visibility.Collapsed;
         Previous.IsEnabled = index > 0;
         Following.IsEnabled = index + 1 < count;
         Missing.Text = bitmap != null ? "" : Draft.IsVideo(path) ? "Видео" : "Нет предпросмотра";

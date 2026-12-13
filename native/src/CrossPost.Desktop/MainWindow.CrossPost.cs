@@ -14,7 +14,7 @@ public partial class MainWindow
     }
     private void RenderTargetSummary()
     {
-        if (TargetSummary is null) return;
+        if (SelectedDestinationCount is null) return;
         UpdateDestinationRows();
         UpdateBooruImageTagInput();
     }

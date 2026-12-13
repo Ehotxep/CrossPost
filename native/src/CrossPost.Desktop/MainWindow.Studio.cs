@@ -53,9 +53,8 @@ public partial class MainWindow
         LayoutHint.Text = studio
             ? "Галерея слева, инструменты справа. В персонализации можно вынести получателей в третью колонку."
             : "Галерея слева, текст с кратким предпросмотром справа.";
-        ClassicPreviewCard.Visibility = RatingHint.Visibility = Visible(!studio);
+        ClassicPreviewCard.Visibility = Visible(!studio);
         _postPreview = false;
-        TextCard.Padding = new Thickness(14,12,14,12);
         UpdateMediaLayout();
         ArrangeDestinations();
         UpdateResponsiveLayout();
@@ -65,39 +64,43 @@ public partial class MainWindow
 
     private void ArrangeDestinations()
     {
+        // Keep the same toggles and handlers when switching to preview or a third column.
+        var dock = _wideStudio || _postPreview;
+        var host = dock ? DockedRecipients : InlineRecipients;
+        if (RecipientCard.Parent != host)
+        {
+            ((Border)RecipientCard.Parent).Child = null;
+            host.Child = RecipientCard;
+            DestinationScroll.ScrollToTop();
+        }
+        Grid.SetRow(PublicationSidebar, _wideStudio ? 0 : 1);
+        Grid.SetColumn(PublicationSidebar, _wideStudio ? 4 : 2);
+        Grid.SetRowSpan(PublicationSidebar, _wideStudio ? 2 : 1);
+        DestinationScroll.Visibility = Visible(dock);
+        DestinationScroll.MaxHeight = _wideStudio ? double.PositiveInfinity :
+            Math.Clamp(ComposeColumns.ActualHeight * .26, 90, 190);
+        SizeRecipientGrid();
+        FitActions();
+    }
+
+    private void SizeRecipients(object sender, SizeChangedEventArgs e) => SizeRecipientGrid();
+    private void SizeRecipientGrid()
+    {
         var scale = Math.Max(1, _prefs.Font / 100d);
-        var bottom = !_wideStudio;
-        var horizontal = bottom && !_dockRight;
-        StudioLinks.Visibility = Visible(bottom);
-        ClassicLinks.Visibility = Visible(!bottom);
-        StudioMode.Visibility = Visible(!_dockRight);
-        Grid.SetRow(PublicationSidebar, bottom ? 1 : 0);
-        Grid.SetColumn(PublicationSidebar, _dockRight ? 2 : bottom ? 0 : 4);
-        Grid.SetColumnSpan(PublicationSidebar, horizontal ? 3 : 1);
-        PublicationSidebar.Padding = new Thickness(14,12,14,12);
-        PublicationSidebar.Margin = bottom ? new Thickness(0,12,0,0) : new Thickness(0);
-        PublishHeading.Margin = new Thickness(0,0,0,bottom ? 2 : 14);
-        PublishTitle.Text = bottom ? "Получатели" : "Публикация";
-        DockPanel.SetDock(SelectedDestinationCount, Dock.Left);
-        SelectedDestinationCount.Margin = new Thickness(5,0,0,0);
-        MainTargets.Columns = bottom ? 3 : 1;
-        StudioActionsColumn.Width = new GridLength(horizontal ? 256 * scale : 0);
-        Grid.SetColumn(ComposeActions, horizontal ? 1 : 0);
-        Grid.SetRow(ComposeActions, horizontal ? 0 : _dockRight ? 2 : 1);
-        Grid.SetRowSpan(ComposeActions, horizontal ? 3 : 1);
-        Grid.SetRow(DestinationScroll, _dockRight ? 1 : 2);
-        var rows = ((Grid)ComposeActions.Parent).RowDefinitions;
-        rows[1].Height = _dockRight ? new(1,GridUnitType.Star) : GridLength.Auto;
-        rows[2].Height = _dockRight ? GridLength.Auto : new(1,GridUnitType.Star);
-        ComposeActions.Margin = new Thickness(horizontal ? 14 : 0,0,0,0);
-        ComposeActions.VerticalAlignment = VerticalAlignment.Center;
-        ScheduleFields.Orientation = bottom && !_dockRight ? Orientation.Horizontal : Orientation.Vertical;
-        ScheduleDate.Width = horizontal ? 135 * scale : double.NaN;
-        ScheduleClock.Width = horizontal ? 75 * scale : double.NaN;
-        ScheduleClock.Margin = horizontal ? new Thickness(8,0,8,0) : new Thickness(0,0,0,8);
-        ScheduleSubmit.VerticalAlignment = VerticalAlignment.Center;
-        UpdateStudioBarHeight();
-        DestinationScroll.ScrollToTop();
+        MainTargets.Columns = Math.Clamp((int)(RecipientCard.ActualWidth / (206 * scale)), 1, 3);
+    }
+
+    private void SizeActions(object sender, SizeChangedEventArgs e) => FitActions();
+    private void FitActions()
+    {
+        var scale = Math.Max(1, _prefs.Font / 100d);
+        var stacked = PublishActions.ActualWidth < (ReviewHint.Visibility == Visibility.Visible ? 396 : 336) * scale;
+        Grid.SetColumnSpan(ReviewButton, stacked ? 3 : 1);
+        ReviewButton.Margin = stacked ? new Thickness(0,0,0,8) : new Thickness(0,0,8,0);
+        Grid.SetRow(SendButton, stacked ? 1 : 0);
+        Grid.SetRow(ScheduleToggle, stacked ? 1 : 0);
+        Grid.SetColumn(SendButton, stacked ? 0 : 1);
+        Grid.SetColumnSpan(SendButton, stacked ? 2 : 1);
     }
 
     private void StudioSizeChanged(object sender, SizeChangedEventArgs e)
@@ -112,39 +115,22 @@ public partial class MainWindow
         var height = e.NewSize.Height / scale;
         ImageList.Resources["FilmstripHeight"] = height < 360 ? 44d : height < 570 ? 66d : 84d;
         UploadIcon.Height = Math.Clamp(height - 210, 0, 120);
-        MoveImageUpButton.Visibility = MoveImageDownButton.Visibility = Visible(e.NewSize.Width >= 435 * scale);
+        ShowMoveButtons();
     }
 
     private void UpdateMediaLayout()
     {
         var hasFiles = _images.Count > 0;
+        ShowMoveButtons();
         LoadedMedia.Visibility = Visible(hasFiles);
         Gallery.Visibility = Visible(hasFiles && !_images.Any(Draft.IsVideo));
         ImageLabel.Visibility = Visible(!_studio && hasFiles);
     }
 
-    private bool _showAdditional;
-    private void ToggleStudioTargets(object sender, RoutedEventArgs e)
+    private void ShowMoveButtons()
     {
-        _showAdditional = !_showAdditional;
-        UpdateStudioBarHeight();
-        DestinationScroll.ScrollToTop();
-    }
-
-    private void UpdateStudioBarHeight()
-    {
-        var bottom = !_wideStudio;
-        var expanded = bottom && ExtraDestinations.Items.Count > 0 && _showAdditional;
-        var scheduled = SchedulePanel.Visibility == Visibility.Visible;
-        MoreStudioTargets.Visibility = Visible(bottom && ExtraDestinations.Items.Count > 0);
-        MoreStudioTargets.Content = expanded ? "Свернуть ↑" : "Развернуть ↓";
-        MoreStudioTargets.ToolTip = "Изменить высоту списка получателей";
-        TargetSummary.Visibility = !bottom || expanded ? Visibility.Visible : Visibility.Collapsed;
-        var scale = Math.Max(1, _prefs.Font / 100d);
-        var height = _dockRight ? (expanded || scheduled ? 342 : 232) :
-            expanded ? 244 : scheduled ? 202 : ReviewHint.Visibility == Visibility.Visible ? 152 : 128;
-        if (!_dockRight && MainContent.ActualHeight < 490 * scale) height = Math.Min(height, 168);
-        PublicationSidebar.Height = bottom ? height * scale : double.NaN;
+        var room = MediaCard.ActualWidth >= 435 * Math.Max(1, _prefs.Font / 100d);
+        MoveImageUpButton.Visibility = MoveImageDownButton.Visibility = Visible(_images.Count > 1 && room);
     }
 
     private sealed record StudioTarget(AppOptions Options, bool Enabled)
@@ -157,7 +143,6 @@ public partial class MainWindow
 
     private void SyncStudioTargets()
     {
-        UpdateStudioBarHeight();
         var previous = StudioPicker.SelectedItem as StudioTarget;
         var all = SelectedDestinationCandidates(all: true).ToArray();
         var choices = all.Where(c => App.SmokeTest || !c.Options.Demo ||

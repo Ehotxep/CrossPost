@@ -19,8 +19,8 @@ public partial class MainWindow
         TextCard.SizeChanged += (_,_) => UpdateResponsiveLayout();
         SelectSettingsCategory("general"); UpdateResponsiveLayout(); RefreshWorkerBadge();
     }
-    // Two 272 px fields, a 24 px gap and 42 px of card borders and padding.
-    private const double BilingualMinWidth = 610;
+    // Two 212 px fields, a 24 px gap and 42 px of card borders and padding.
+    private const double BilingualMinWidth = 490;
     private void UpdateResponsiveLayout()
     {
         if (MainContent is null || TextCard is null) return;
@@ -30,14 +30,16 @@ public partial class MainWindow
         SettingsRail.Width = (width / scale < 950 ? 192 : 230) * scale;
         TaggerBadge.Visibility = !Feature("tagger") || width < 890 ? Visibility.Collapsed : Visibility.Visible;
         FitColumns(width, sidebar); HistoryDetailsColumn.Width = new(sidebar);
-        var narrow = TextCard.ActualWidth > 0 && TextCard.ActualWidth < BilingualMinWidth * scale;
-        var bilingual = SelectedTextLanguage != "ru" || _platformTexts.Values.Any(t => !t.Enabled && t.Language is "en" or "both")
-            || EnglishTitleInput.Text.Length > 0 || EnglishBodyInput.Text.Length > 0;
-        EnglishEditor.Visibility = RussianHeading.Visibility = bilingual ? Visibility.Visible : Visibility.Collapsed;
-        EnglishColumn.Width = narrow || !bilingual ? new(0) : new(1,GridUnitType.Star);
-        BilingualGap.Width = new(narrow || !bilingual ? 0 : 24);
-        Grid.SetRow(EnglishEditor,narrow ? 1 : 0); Grid.SetColumn(EnglishEditor,narrow ? 0 : 2);
-        Grid.SetColumnSpan(EnglishEditor,narrow ? 3 : 1); EnglishEditor.Margin = new(0,narrow ? 14 : 0,0,0);
+        var both = SelectedTextLanguage == "both";
+        var stacked = both && TextCard.ActualWidth < BilingualMinWidth * scale;
+        RussianEditor.Visibility = Visible(SelectedTextLanguage != "en");
+        EnglishEditor.Visibility = Visible(SelectedTextLanguage != "ru");
+        EnglishHeading.Visibility = RussianHeading.Visibility = Visible(both);
+        EnglishColumn.Width = both && !stacked ? new(1, GridUnitType.Star) : new(0);
+        BilingualGap.Width = new(both && !stacked ? 24 : 0);
+        Grid.SetRow(EnglishEditor, stacked ? 1 : 0);
+        Grid.SetColumn(EnglishEditor, both && !stacked ? 2 : 0);
+        EnglishEditor.Margin = new(0, stacked ? 12 : 0, 0, 0);
     }
     private void ShowTextSettings(object sender,RoutedEventArgs e)
     => OpenSettingsSection(SettingsTextsNav, e);
@@ -51,42 +53,21 @@ public partial class MainWindow
     }
     private void UpdateDestinationRows()
     {
-        var rows = new[] { (TargetTelegram,TargetTelegramInfo,_options), (TargetDiscord,TargetDiscordInfo,_discord.PublishOptions), (TargetBluesky,TargetBlueskyInfo,_bluesky.PublishOptions) };
+        UpdateRecipientCards();
         var draft = CurrentDraft;
         var candidates = SelectedDestinationCandidates().ToArray();
         var recipients = candidates.Where(c => c.Matches(draft)).ToArray();
-        var modes = recipients.Select(c => c.Options.Demo).ToArray();
         DestinationLabel.Text = recipients.Length == 0 ? "Выберите получателей поста." :
-            string.Join("  ·  ", recipients.Select(c => c.Options.DestinationName.Length > 0
-                ? c.Options.DestinationName : DestinationHeading(c.Options)));
-        var count = modes.Length;
-        var selected = candidates.Length;
-        SelectedDestinationCount.Text = _studio ? $"({count})" : count==0 ? "Не выбраны" : $"{count} " + (count % 100 is >= 11 and <= 14 ? "мест" : (count % 10) switch { 1 => "место", 2 or 3 or 4 => "места", _ => "мест" });
-        foreach (var (toggle,label,options) in rows)
-        {
-            toggle.Visibility = Visible(PlatformOn(options.Platform) && (App.SmokeTest || !options.Demo));
-            toggle.IsEnabled = !options.Disabled;
-            var destination = options.Demo ? (App.SmokeTest ? "ДЕМО" : "Требуется настройка") : options.Chat.Length>0 ? options.Chat : "Не настроено";
-            if (!options.Demo && options.DestinationName.Length > 0)
-                destination = options.DestinationName;
-            if (options.TelegramTopicId is int topic) destination += $" · тема {topic}";
-            if (options.Disabled) destination += " · отключено";
-            var language = CurrentDraft.LanguageFor(options.Platform);
-            var compactLanguage = language switch { "both" => "RU+EN", "ru" => "RU", _ => "EN" };
-            label.Text = destination+" · "+(_studio || language == "both" ? compactLanguage : Draft.LanguageName(language))
-                + (DestinationRouting.Accepts(options.RatingRule, SelectedBlueskyLabel) ? "" : " · не подходит рейтингу");
-            label.ToolTip = label.Text;
-        }
-        ExtraDestinationHeading.Visibility = Visible(ExtraDestinations.Items.Count == 0 &&
-            rows.All(row => row.Item1.Visibility == Visibility.Collapsed));
-        TargetSummary.Text = count==0 ? "Выберите, куда отправить пост." : "У каждого назначения будет свой результат в истории.";
-        if (selected > count) TargetSummary.Text += $" Исключено по рейтингу или отключено: {selected-count}.";
-        StudioMode.Text = modes.Length == 0 ? "Нет получателей" : modes.All(d => d) ? "ДЕМО" :
-            modes.All(d => !d) ? "Реальная отправка" : "Реальные + ДЕМО";
-        StudioMode.Foreground = modes.Any(d => !d) ? Brushes.Orange : (Brush)FindResource("MutedBrush");
-        StudioMode.ToolTip = TargetSummary.Text;
+            string.Join("  ·  ", recipients.Select(c => PublishLimits.Name(c.Options.Platform)).Distinct());
+        var excluded = candidates.Length - recipients.Length;
+        SelectedDestinationCount.Text = recipients.Length == 0 ? "Нет получателей" : $"Получатели · {recipients.Length}";
+        if (excluded > 0) SelectedDestinationCount.Text += $"  ·  Пропусков {excluded}";
+        SelectedDestinationCount.ToolTip = excluded > 0
+            ? "Часть отмеченных получателей отключена или не подходит по рейтингу. Проверьте пост перед отправкой."
+            : "Количество получателей с учётом рейтинга";
         SyncStudioTargets();
-        ModeLabel.Text = CurrentPlatformLabel + " • " + (modes.Length == 0 ? "назначения не выбраны" : modes.All(d => d) ? "выбранные назначения: ДЕМО" : modes.All(d => !d) ? "реальная отправка" : "есть реальные отправки и ДЕМО");
+        ModeLabel.Text = CurrentPlatformLabel + " • " + (recipients.Length == 0 ? "получатели не выбраны" :
+            recipients.All(c => c.Options.Demo) ? "тестовая отправка" : "реальная отправка");
     }
     private BitmapSource? ThumbnailFor(string path)
     {

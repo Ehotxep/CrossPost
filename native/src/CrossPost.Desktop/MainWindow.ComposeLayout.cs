@@ -20,8 +20,6 @@ public partial class MainWindow
     private void ToggleSchedule(object sender, RoutedEventArgs e)
     {
         SchedulePanel.Visibility = SchedulePanel.IsVisible ? Visibility.Collapsed : Visibility.Visible;
-        UpdateStudioBarHeight();
-        DestinationScroll.ScrollToTop();
         if (SchedulePanel.IsVisible) ScheduleDate.Focus();
     }
 

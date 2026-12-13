@@ -61,7 +61,7 @@ public partial class MainWindow
         }
         // Re-read settings to verify they survive a fresh window; secrets never go into documents.
         await InitializeDestinationsAsync();
-        if (_destinations.Length != 8 || ExtraDestinations.Items.Count != 8) throw new InvalidOperationException("Saved destinations lost");
+        if (_destinations.Length != 8 || MainTargets.Children.OfType<System.Windows.Controls.CheckBox>().Count(b => b.Tag is DestinationProfile) != 8) throw new InvalidOperationException("Saved destinations lost");
         SelectSettingsCategory("telegram");
         if (DestinationSettingsList.Items.Count != 2 || DestinationSecret.Password.Length != 0 ||
             !SettingsTelegramPanel.IsVisible || DestinationDiscordOptions.IsVisible)

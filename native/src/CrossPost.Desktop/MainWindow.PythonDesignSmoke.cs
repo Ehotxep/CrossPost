@@ -74,6 +74,27 @@ public partial class MainWindow
             { if(Math.Abs(ru-en)>1.5) throw new InvalidOperationException($"Bilingual columns not aligned: RU={ru}, EN={en}, card width={TextCard.ActualWidth}"); }
             else if(TextCard.ActualWidth>=BilingualMinWidth || en<=BodyInput.TranslatePoint(new Point(),TextCard).Y+BodyInput.ActualHeight)
                 throw new InvalidOperationException("Narrow bilingual editor overlaps or remains stacked at a wide width");
+            if (!RussianEditor.IsVisible || !EnglishEditor.IsVisible || Grid.GetRow(EnglishEditor) != 0 ||
+                !Gallery.Counter.IsVisible || !Gallery.Following.IsVisible || InlineRecipients.Child != RecipientCard)
+                throw new InvalidOperationException("Desktop album must show both languages beside the gallery");
+            var beforeSwitch = CurrentDraft;
+            MainLanguageEnglish.IsChecked = true;
+            await CaptureWindowAsync("11b-english-only");
+            if (RussianEditor.IsVisible || !EnglishEditor.IsVisible || EnglishTitleInput.ActualWidth < TextCard.ActualWidth - 50)
+                throw new InvalidOperationException("English-only mode did not reclaim the Russian column");
+            MainLanguageRu.IsChecked = true;
+            UpdateLayout();
+            if (EnglishEditor.IsVisible || !RussianEditor.IsVisible || TitleInput.ActualWidth < TextCard.ActualWidth - 50)
+                throw new InvalidOperationException("Filled English text kept a hidden column open");
+            MainLanguageBoth.IsChecked = true;
+            if (!CurrentDraft.SameContent(beforeSwitch)) throw new InvalidOperationException("Language switching changed the draft");
+            var actionPosition = PublishActions.TranslatePoint(new Point(), this);
+            ComposeView.ScrollToEnd();
+            await CaptureWindowAsync("11c-recipients");
+            if (Math.Abs(PublishActions.TranslatePoint(new Point(), this).Y - actionPosition.Y) > 1 ||
+                !TargetTelegram.IsVisible || !RecipientCard.IsVisible || MainTargets.Columns < 2)
+                throw new InvalidOperationException("Recipient tiles moved the publication controls");
+            ComposeView.ScrollToTop();
             await RunStudioSmokeAsync();
             await RunWorkspaceSmokeAsync();
             RatingExplicit.IsChecked=true;

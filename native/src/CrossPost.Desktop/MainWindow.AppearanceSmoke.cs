@@ -88,7 +88,9 @@ public partial class MainWindow
         ScheduleToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); UpdateLayout();
         if (!ScheduleDate.IsVisible || !SendButton.IsVisible) throw new InvalidOperationException("Schedule action failed");
         ScheduleToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        TextOptions.IsExpanded = true; UpdateLayout();
+        if (AdvancedPost.IsExpanded || TextOptions.IsExpanded || SignatureBar.IsVisible || PlatformPicker.IsVisible)
+            throw new InvalidOperationException("Advanced options must start collapsed");
+        AdvancedPost.IsExpanded = TextOptions.IsExpanded = true; UpdateLayout();
         PlatformPicker.IsDropDownOpen=true; UpdateLayout();
         if (PlatformPicker.Template.FindName("PART_Popup",PlatformPicker) is not Popup { Child: Border popup })
             throw new InvalidOperationException("Platform selector popup template is missing");
@@ -96,7 +98,7 @@ public partial class MainWindow
         PlatformPicker.SelectedIndex=1; PlatformPicker.IsDropDownOpen=false;
         if (CurrentOptions.Platform!="discord") throw new InvalidOperationException("Themed combo stopped changing platform");
         PlatformPicker.SelectedIndex=0;
-        TextOptions.IsExpanded = false; ComposeView.ScrollToTop();
+        AdvancedPost.IsExpanded = TextOptions.IsExpanded = false; ComposeView.ScrollToTop();
         SwitchView(LibraryStatsView);
         await LoadLibraryAsync();
         if (!StatsEmpty.IsVisible || StatsContent.IsVisible) throw new InvalidOperationException("Empty statistics screen missing");
@@ -138,19 +140,28 @@ public partial class MainWindow
             await CaptureWindowAsync("settings-"+category);
         }
         SelectSettingsCategory("general");
+        MainLanguageBoth.IsChecked = true;
         Width=850; Height=650; SwitchView(ComposeView); await CaptureWindowAsync("05-compose-minimum-850x650");
         var before=SendButton.TranslatePoint(new Point(),this);
         ComposeView.ScrollToEnd(); UpdateLayout(); var after=SendButton.TranslatePoint(new Point(),this);
         if (Math.Abs(before.Y-after.Y)>.1 || before.Y<0 || after.Y+SendButton.ActualHeight>ActualHeight || !SendButton.IsVisible)
             throw new InvalidOperationException("Publish action is clipped or scrolls away at minimum window size");
+        if (PublicationSidebar.TranslatePoint(new Point(), this).X < MediaCard.TranslatePoint(new Point(), this).X + MediaCard.ActualWidth - 1 ||
+            !ReviewButton.IsVisible || !ScheduleToggle.IsVisible || MediaCard.ActualHeight < ComposeColumns.ActualHeight - 1)
+            throw new InvalidOperationException("Small window lost the two columns or the fixed actions");
         if (Grid.GetRow(EnglishEditor)!=1) throw new InvalidOperationException("Bilingual editor did not stack in a narrow window");
         ComposeView.ScrollToTop(); Width=1400; Height=900; await CaptureWindowAsync("06-compose-wide-1400x900");
+        MainLanguageRu.IsChecked = true;
         Width=1100;Height=800;SwitchView(ComposeView);
         // Exercise the image paste path without reading or overwriting the OS clipboard.
         var beforePaste = CurrentDraft;
         var bitmap = BitmapSource.Create(64, 64, 96, 96, PixelFormats.Bgr32, null, new byte[64*64*4], 64*4);
         await AddPastedImageAsync(bitmap, CancellationToken.None);
         var pasted = CurrentDraft.Images.Single();
+        await CaptureWindowAsync("05b-single-attachment");
+        if (!Gallery.IsVisible || Gallery.Counter.IsVisible || Gallery.Previous.IsVisible || Gallery.Following.IsVisible ||
+            MoveImageUpButton.IsVisible || MoveImageDownButton.IsVisible || !AddFiles.IsVisible || !RemoveImageButton.IsVisible || !ReplaceImageButton.IsVisible)
+            throw new InvalidOperationException("Single image must keep media actions without paging controls");
         await AddPastedImageAsync(bitmap, CancellationToken.None);
         if (CurrentDraft.Images.Single() != pasted ||
             Directory.GetFiles(Path.Combine(App.DataFolder, "pasted-media")).Single() != pasted)

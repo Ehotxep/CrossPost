@@ -23,7 +23,6 @@ public partial class MainWindow
             LoadDraftHashtags(draft.Hashtags);
             EnglishTitleInput.Text = draft.EnglishTitle; EnglishBodyInput.Text = draft.EnglishText;
             MainLanguageRu.IsChecked = draft.Language == "ru"; MainLanguageBoth.IsChecked = draft.Language == "both"; MainLanguageEnglish.IsChecked = draft.Language == "en";
-            EnglishEditor.IsExpanded = true;
             _platformTexts.Clear(); foreach (var pair in draft.PlatformTexts ?? []) _platformTexts[pair.Key] = pair.Value;
             var extra = _platformTexts.Keys.Where(IsExtraPlatform).ToDictionary(key => key, PublishLimits.Name);
             ImportedTextPicker.ItemsSource = new Dictionary<string, string> { [""] = "Текст выбранной площадки" }.Concat(extra).ToArray();
@@ -66,7 +65,6 @@ public partial class MainWindow
     private void TextLanguageChanged(object sender, RoutedEventArgs e)
     {
         if (!_loaded || _settingTexts) return;
-        if (SelectedTextLanguage != "ru") EnglishEditor.IsExpanded = true;
         TextsChanged();
     }
     private void PlatformLanguageChanged(object sender, SelectionChangedEventArgs e)
