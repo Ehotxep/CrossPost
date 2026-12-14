@@ -57,13 +57,48 @@ internal sealed partial class BrowserComposer
 
     private async Task WaitForVkSignInAsync()
     {
-        while (!page.IsClosed)
+        // VK ID can replace the original tab. Only inspect pages in this isolated login profile.
+        var context = page.Context;
+        var empty = false;
+        while (true)
         {
             ct.ThrowIfCancellationRequested();
-            if (await VkWallAsync() && await VkHasEditorAsync()) return;
+            var tabs = context.Pages.Where(tab => !tab.IsClosed).ToArray();
+            // A popup may be reported one event after its opener has gone away.
+            if (context.IsClosed || (empty && tabs.Length == 0))
+                throw new BrowserFormException("Браузер закрыт до подтверждения входа. Войдите снова и откройте «Создать → Пост» в выбранном сообществе ВКонтакте.");
+            empty = tabs.Length == 0;
+
+            foreach (var tab in tabs)
+            {
+                var probe = tab == page ? this : new BrowserComposer(tab, request, ct);
+                if (await probe.VkSignInReadyAsync()) return;
+            }
             await Task.Delay(400, ct);
         }
-        throw new BrowserFormException("Вход не завершён. Откройте редактор записи на стене выбранного сообщества.");
+    }
+
+    private async Task<bool> VkSignInReadyAsync()
+    {
+        var address = page.Url;
+        try
+        {
+            // Navigation can occur between any two reads. Revalidate the wall after checking the dialog.
+            return await VkWallAsync() && await VkHasEditorAsync() && page.Url == address &&
+                await VkWallAsync() && !page.IsClosed;
+        }
+        catch (Exception error) when (error is TimeoutException || error is PlaywrightException &&
+            (page.IsClosed || page.Url != address ||
+            error.Message.Contains("Execution context was destroyed", StringComparison.OrdinalIgnoreCase) ||
+            error.Message.Contains("Cannot find context", StringComparison.OrdinalIgnoreCase) ||
+            error.Message.Contains("Frame was detached", StringComparison.OrdinalIgnoreCase) ||
+            error.Message.Contains("Frame has been detached", StringComparison.OrdinalIgnoreCase) ||
+            error.Message.Contains("Target page, context or browser has been closed", StringComparison.OrdinalIgnoreCase)))
+        {
+            // Retry only read-only sign-in checks. Publication must never be retried here.
+            ct.ThrowIfCancellationRequested();
+            return false;
+        }
     }
 
     private async Task<bool> VkHasEditorAsync() => await VkDialogs.CountAsync() == 1 &&

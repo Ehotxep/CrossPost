@@ -40,8 +40,73 @@ internal static class VkBrowserChecks
         """ + Send + "};</script>";
     private const string Link = "https://vk.com/wall-42_10";
 
+    private static async Task SignInChecksAsync(IBrowser browser)
+    {
+        await using var context = await browser.NewContextAsync(new() { ServiceWorkers = ServiceWorkerPolicy.Block });
+        const string login = """<button onclick="window.open('https://id.vk.com/auth')">Войти</button>""";
+        await context.RouteAsync("**/*", route => route.FulfillAsync(new()
+        {
+            Body = route.Request.Url.EndsWith("/club42") ? login : Wall.Replace("id=composer hidden", "id=composer"),
+            ContentType = "text/html; charset=utf-8"
+        }));
+        var page = await context.NewPageAsync();
+        var request = new BrowserRequest("login", "vk-browser", "42", "", "", [], "", false, []);
+        await page.GotoAsync(NativeBrowser.Address(request.Platform, request.Target));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+        // Reproduce one interrupted DOM read during an in-tab redirect without contacting VK.
+        await page.EvaluateAsync("""
+            () => {
+                const wall = document.createElement("main");
+                wall.textContent = "Community";
+                wall.dataset.ownerId = "-42";
+                Object.defineProperty(wall, "dataset", { get() {
+                    location.replace("https://id.vk.com/auth");
+                    throw new Error("Execution context was destroyed, most likely because of a navigation.");
+                }});
+                document.body.append(wall);
+            }
+            """);
+        var redirect = new BrowserComposer(page, request, timeout.Token).WaitForSignInAsync();
+        await page.WaitForURLAsync("https://id.vk.com/auth", new() { Timeout = 4000 });
+        await page.GotoAsync("https://vk.ru/public42");
+        await redirect;
+        Console.WriteLine("PASS native browser VK login retries an interrupted read across same-tab redirects");
+
+        await page.GotoAsync(NativeBrowser.Address(request.Platform, request.Target));
+        var wait = new BrowserComposer(page, request, timeout.Token).WaitForSignInAsync();
+        var popup = await page.RunAndWaitForPopupAsync(() => page.GetByText("Войти").ClickAsync());
+        await page.CloseAsync();
+        await popup.GotoAsync("https://vk.com/public43");
+        await Task.Delay(900, timeout.Token);
+        if (wait.IsCompletedSuccessfully) throw new Exception("VK login accepted the wrong community or login origin");
+        await popup.GotoAsync("https://vk.com.example.org/public42");
+        await Task.Delay(600, timeout.Token);
+        if (wait.IsCompletedSuccessfully) throw new Exception("VK login accepted a foreign editor");
+        await popup.GotoAsync("https://vk.ru/public42");
+        await wait;
+        if (await popup.EvaluateAsync<int>("submits+opens+wrong") != 0) throw new Exception("VK login clicked a publishing control");
+        Console.WriteLine("PASS native browser VK login follows a replacement tab and verifies the requested community");
+
+        await popup.GotoAsync("https://vk.com/club42");
+        using var cancel = new CancellationTokenSource();
+        var interrupted = new BrowserComposer(popup, request, cancel.Token).WaitForSignInAsync();
+        await Task.Delay(600, timeout.Token);
+        cancel.Cancel();
+        try { await interrupted; throw new Exception("VK login succeeded without an editor"); }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+        Console.WriteLine("PASS native browser VK cancellation while waiting for the editor");
+
+        await popup.GotoAsync("https://vk.com/login");
+        var closed = new BrowserComposer(popup, request, timeout.Token).WaitForSignInAsync();
+        await popup.CloseAsync();
+        try { await closed.WaitAsync(TimeSpan.FromSeconds(3)); throw new Exception("Closing VK was accepted as sign-in"); }
+        catch (BrowserFormException) { }
+        Console.WriteLine("PASS native browser VK closing the final login window stops waiting");
+    }
+
     internal static async Task RunAsync(IBrowser browser, string first, string second)
     {
+        await SignInChecksAsync(browser);
         async Task Scenario(string name, string html, string[] files, string? expected, int grants, int submits,
             Func<IPage, Task>? checkpoint = null, string? url = null, string restored = "", bool login = false)
         {

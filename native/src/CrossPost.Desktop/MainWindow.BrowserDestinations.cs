@@ -37,7 +37,9 @@ public partial class MainWindow
         string? profile = null;
         try { profile = BrowserProfileFor(platform, BrowserDestination.Target(platform, DestinationBrowserTarget.Text)); }
         catch (InvalidOperationException) { }
-        DestinationBrowserStatus.Text = profile is null ? "Войдите в браузере перед реальной отправкой." : "Вход сохранён для этого назначения.";
+        DestinationBrowserStatus.Text = profile != null ? "Вход сохранён для этого назначения."
+            : platform == "vk-browser" ? "После входа откройте «Создать → Пост» на стене сообщества. Публиковать запись не нужно."
+            : "Войдите в браузере перед реальной отправкой.";
     }
 
     private void DestinationBrowserTargetChanged(object sender, TextChangedEventArgs e) => UpdateBrowserDestination();
@@ -48,11 +50,17 @@ public partial class MainWindow
         var target = BrowserDestination.Target(platform, DestinationBrowserTarget.Text);
         MainContent.IsEnabled = false;
         var profile = Guid.NewGuid().ToString("N");
-        StatusLabel.Text = "Войдите вручную в открывшемся браузере и откройте форму нового поста.";
-        await BrowserPublisher.SignInAsync(App.DataFolder, profile, platform, target, ct);
+        DestinationBrowserStatus.Text = StatusLabel.Text = platform == "vk-browser"
+            ? $"Войдите в ВК. В этом же браузере перейдите на vk.com/club{target} и откройте «Создать → Пост». Публиковать ничего не нужно."
+            : "Войдите вручную в открывшемся браузере и откройте форму нового поста.";
+        try { await BrowserPublisher.SignInAsync(App.DataFolder, profile, platform, target, ct); }
+        catch (InvalidOperationException error)
+        {
+            DestinationBrowserStatus.Text = error.Message;
+            throw;
+        }
         _browserLogin = new(platform, target, profile);
-        UpdateBrowserDestination();
-        StatusLabel.Text = "Вход выполнен. Сохраните назначение для отправки.";
+        DestinationBrowserStatus.Text = StatusLabel.Text = "Вход подтверждён. Сохраните подключение.";
     });
 
     private async Task RunBrowserDestinationSmokeAsync(string image)

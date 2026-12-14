@@ -95,6 +95,14 @@ internal static class NativeBrowser
             // Playwright exceptions may contain private form values. Never write them to the journal.
             if (result is { State: "sent" }) return result;
             if (submitted) return new("unknown");
+            if (login)
+            {
+                var message = ct.IsCancellationRequested ? "Вход через браузер отменён."
+                    : token.IsCancellationRequested ? "За 10 минут вход не подтверждён. Войдите снова и откройте форму нового поста."
+                    : error is BrowserFormException ? error.Message
+                    : $"Не удалось подтвердить вход в {PublishLimits.Name(request.Platform)}. Этап «{stage}» ({error.GetType().Name}). Откройте вход заново.";
+                return new("refused", Message: message);
+            }
             return new("refused", Message: token.IsCancellationRequested ? "Браузерная операция отменена или истекло время ожидания."
                 : error is BrowserFormException ? error.Message
                 : $"Сбой на этапе «{stage}». Проверьте вложения, вход и форму сайта.");
