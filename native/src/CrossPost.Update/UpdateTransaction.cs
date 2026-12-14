@@ -2,7 +2,7 @@ using System.Text.Json;
 namespace CrossPost.Update;
 
 public record UpdateRequest(string InstallDirectory, string DataDirectory, string PackagePath, string Sha256,
-    string Version, int ParentId, long ParentStarted, bool ResumeWorker, string Token);
+    string Version, int ParentId, long ParentStarted, bool ResumeWorker, string Token, string? PatchFrom = null);
 public record UpdateResult(string State, string Message, string? Backup = null);
 public static class UpdateTransaction
 {
@@ -41,7 +41,10 @@ public static class UpdateTransaction
         try
         {
             await WriteResultAsync(transactionFolder, new("preparing", "Проверка пакета"));
-            await UpdatePackage.VerifyAsync(request.PackagePath, request.Sha256, request.Version, stage);
+            if (request.PatchFrom is { } from)
+                await UpdatePackage.VerifyPatchAsync(request.PackagePath, request.Sha256, request.Version, from, request.InstallDirectory, stage);
+            else
+                await UpdatePackage.VerifyAsync(request.PackagePath, request.Sha256, request.Version, stage);
             await waitForParent();
             Directory.CreateDirectory(databaseBackup);
             foreach (var name in new[] { "prototype.db", "prototype.db-wal" })

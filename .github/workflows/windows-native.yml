@@ -150,14 +150,14 @@ jobs:
               Copy-Item (Join-Path $screens "*.png") artifacts/ui-screenshots/
             }
           }
-      - name: Verify actual Windows updater success and failed-start rollback
+      - name: Verify Windows full and patch updates with failed-start rollback
         shell: pwsh
         run: |
           $env:CROSSPOST_NATIVE_DATA = Join-Path $env:RUNNER_TEMP ("CrossPostUpdateSmoke-" + [guid]::NewGuid())
           New-Item -ItemType Directory -Path $env:CROSSPOST_NATIVE_DATA | Out-Null
           $archive = (Resolve-Path "artifacts/CrossPost-Native-Prototype-${{ steps.version.outputs.version }}-win-x64.zip").Path
           $process = Start-Process -FilePath (Resolve-Path artifacts/win-x64/CrossPost.Native.exe) -ArgumentList "--verify-update-smoke", $archive -PassThru
-          if (-not $process.WaitForExit(330000)) { $process.Kill(); throw "Windows updater lifecycle timed out" }
+          if (-not $process.WaitForExit(660000)) { $process.Kill(); throw "Windows updater lifecycle timed out" }
           $process.Refresh()
           if ($process.ExitCode -ne 0) {
             Get-ChildItem $env:CROSSPOST_NATIVE_DATA -Filter '*error.log' | ForEach-Object {
@@ -231,6 +231,41 @@ jobs:
         with:
           name: CrossPost-Native-UI-${{ needs.build.outputs.version }}-win-x64
           path: native-ui
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: native/global.json
+      - name: Build and verify differential packages for up to three previous versions
+        working-directory: native
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          dotnet restore tools/CrossPost.Patches --locked-mode
+          dotnet build tools/CrossPost.Patches -c Release --no-restore
+          tool=tools/CrossPost.Patches/bin/Release/net10.0/CrossPost.Patches.dll
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/feed.json"
+          dotnet "$tool" --bases "$VERSION" "$RUNNER_TEMP/feed.json" > "$RUNNER_TEMP/bases"
+          target="../native-release/CrossPost-Native-Prototype-$VERSION-win-x64.zip"
+          while read -r base; do
+            name="CrossPost-Native-Prototype-$base-win-x64.zip"
+            if ! gh release download "native-v$base" --repo "$GITHUB_REPOSITORY" -p "$name" -p "$name.sha256" -D "$RUNNER_TEMP"; then
+              echo "::warning::Base $base unavailable. Clients will use the full ZIP."
+              continue
+            fi
+            dotnet "$tool" "$base" "$RUNNER_TEMP/$name" "$VERSION" "$target" ../native-release
+          done < "$RUNNER_TEMP/bases"
+      - name: Sign full ZIP and patches if the public key is pinned
+        if: hashFiles('native/update-public.pem') != ''
+        env:
+          SIGNING_KEY: ${{ secrets.NATIVE_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$SIGNING_KEY"
+          for zip in native-release/*.zip; do
+            openssl dgst -sha256 -sign <(printf '%s' "$SIGNING_KEY") -out "$zip.sig" "$zip"
+            openssl dgst -sha256 -verify native/update-public.pem -signature "$zip.sig" "$zip"
+          done
       - name: Publish tagged native version
         env:
           GH_TOKEN: ${{ github.token }}
@@ -239,10 +274,14 @@ jobs:
           test "$GITHUB_REF_NAME" = "native-v$version"
           archive="native-release/CrossPost-Native-Prototype-$version-win-x64.zip"
           setup="native-setup/CrossPost-Native-$version-win-x64-Setup.exe"
-          for asset in "$archive" "$setup"; do
+          shopt -s nullglob
+          patches=(native-release/CrossPost-Native-Patch-*-to-"$version"-win-x64.zip)
+          extras=(native-release/*.zip.sig)
+          for patch in "${patches[@]}"; do extras+=("$patch" "$patch.sha256"); done
+          for asset in "$archive" "$setup" "${patches[@]}"; do
             test -s "$asset"
             printf '%s  %s\n' "$(cat "$asset.sha256")" "$asset" | sha256sum --check -
           done
           flags=()
           if [[ "$version" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" "$archive" "$archive.sha256" "$setup" "$setup.sha256" native-ui/11-compose-python-design.png native-ui/12-publications-python-design.png --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" --latest=false --title "CrossPost Native $version" --notes-file native/RELEASE-NOTES.md
+          gh release create "$GITHUB_REF_NAME" "$archive" "$archive.sha256" "$setup" "$setup.sha256" "${extras[@]}" native-ui/11-compose-python-design.png native-ui/12-publications-python-design.png --repo "$GITHUB_REPOSITORY" --verify-tag "${flags[@]}" --latest=false --title "CrossPost Native $version" --notes-file native/RELEASE-NOTES.md

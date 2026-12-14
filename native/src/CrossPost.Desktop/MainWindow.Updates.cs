@@ -8,10 +8,18 @@ using CrossPost.Update;
 using Microsoft.Win32;
 
 namespace CrossPost.Desktop;
-public record UpdateOptions(bool Preview = true, bool CheckAtStartup = true);
+public record UpdateOptions(bool Preview = true, bool CheckAtStartup = true, UpdateKind Maximum = UpdateKind.Major);
 public partial class MainWindow
 {
     public static string NativeAppVersion => typeof(App).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0];
+    private static string? ReadUpdateKey()
+    {
+        using var resource = typeof(App).Assembly.GetManifestResourceStream("update-public.pem");
+        if (resource is null) return null;
+        using var reader = new StreamReader(resource);
+        return reader.ReadToEnd();
+    }
+
     private NativeRelease? _availableUpdate;
     private int _updateCheckGeneration;
     private UpdateOptions _updateOptions = new();
@@ -19,6 +27,7 @@ public partial class MainWindow
     {
         _updateOptions = await _store.ReadDocumentAsync<UpdateOptions>("update-options") ?? new();
         UpdateVersionLabel.Text = "Установлена версия " + NativeAppVersion;
+        UpdateScope.SelectedIndex = (int)_updateOptions.Maximum;
         UpdateChannel.SelectedIndex = _updateOptions.Preview ? 0 : 1; AutoCheckUpdates.IsChecked = _updateOptions.CheckAtStartup;
         if (!App.UpdateLaunch && !App.SmokeTest)
             _ = Task.Run(() => UpdateCleanup.RunAsync(AppContext.BaseDirectory, App.DataFolder, DateTime.UtcNow));
@@ -30,18 +39,31 @@ public partial class MainWindow
         try { await CheckForUpdateAsync(CancellationToken.None); }
         catch (Exception error) { UpdateStatus.Text = "Проверка обновлений недоступна: " + error.Message; }
     }
+    private static string UpdateTitle(NativeRelease release) => release.Kind switch
+    {
+        UpdateKind.Major => "Мажорное обновление",
+        UpdateKind.Minor => "Минорное обновление",
+        _ => "Исправление"
+    } + " " + release.Version;
+
+    private static string DownloadSize(long size) => $"{size / 1_000_000d:0.##} МБ";
+
+    private static string UpdateDetails(NativeRelease release) => UpdateTitle(release) + " · " +
+        (release.Patch is { } patch ? $"Патч {DownloadSize(patch.Size)} · полный пакет {DownloadSize(release.Size)}"
+            : "Полный пакет " + DownloadSize(release.Size));
+
     private async Task CheckForUpdateAsync(CancellationToken ct)
     {
         UpdateStatus.Text = "Проверяю нативные выпуски на GitHub…"; InstallUpdateButton.IsEnabled = false;
         var generation = Interlocked.Increment(ref _updateCheckGeneration); var preview = _updateOptions.Preview;
-        var available = await new UpdateFeed(_http).CheckAsync(NativeAppVersion, preview, ct);
+        var available = await new UpdateFeed(_http).CheckAsync(NativeAppVersion, preview, ct, _updateOptions.Maximum);
         if (generation != _updateCheckGeneration) return;
         _availableUpdate = available;
-        UpdateStatus.Text = _availableUpdate is null ? "Более новой нативной версии в выбранном канале нет."
-            : "Доступна " + _availableUpdate.Version + "\n" + _availableUpdate.Notes;
+        UpdateStatus.Text = _availableUpdate is null ? "Нет обновлений по выбранным условиям."
+            : UpdateDetails(_availableUpdate) + "\n" + _availableUpdate.Notes;
         InstallUpdateButton.IsEnabled = _availableUpdate is not null;
         UpdateNotice.Visibility = _availableUpdate is null ? Visibility.Collapsed : Visibility.Visible;
-        UpdateNotice.Content = "Обновление " + _availableUpdate?.Version;
+        UpdateNotice.Content = _availableUpdate is null ? "" : UpdateTitle(_availableUpdate);
     }
     private async void CheckUpdates(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
@@ -51,19 +73,40 @@ public partial class MainWindow
     private async void SaveUpdateOptions(object sender, RoutedEventArgs e) => await RunOperation(async _ =>
     {
         Interlocked.Increment(ref _updateCheckGeneration);
-        _updateOptions = new(UpdateChannel.SelectedIndex == 0, AutoCheckUpdates.IsChecked == true);
+        _updateOptions = new(UpdateChannel.SelectedIndex == 0, AutoCheckUpdates.IsChecked == true, (UpdateKind)UpdateScope.SelectedIndex);
         await _store.SaveDocumentAsync("update-options", _updateOptions); _availableUpdate = null; InstallUpdateButton.IsEnabled = false; UpdateNotice.Visibility = Visibility.Collapsed;
         UpdateStatus.Text = "Канал обновлений сохранён. Нажмите «Проверить обновления».";
     });
     private async void InstallUpdate(object sender, RoutedEventArgs e) => await RunOperation(async ct =>
     {
         var release = _availableUpdate ?? throw new InvalidOperationException("Сначала проверьте обновления.");
+        if (release.Kind == UpdateKind.Major && MessageBox.Show(this,
+            UpdateDetails(release) + "\nВозможны несовместимые изменения. Скачать и перезапустить CrossPost?",
+            "Переход на новую основную версию", MessageBoxButton.YesNo, MessageBoxImage.Warning,
+            MessageBoxResult.No) != MessageBoxResult.Yes) return;
         var folder = Path.Combine(App.DataFolder, "updates", "downloads", Guid.NewGuid().ToString("N"));
-        var progress = new Progress<double>(value => { UpdateProgress.Value = value; UpdateStatus.Text = $"Скачивание {release.Version}: {value:F0}%"; });
+        var label = release.Patch is { } patch ? $"Патч {DownloadSize(patch.Size)}" : $"Полный пакет {DownloadSize(release.Size)}";
+        void Fallback()
+        {
+            label = $"Патч не подошёл. Полный пакет {DownloadSize(release.Size)}";
+            UpdateStatus.Text = label;
+            UpdateProgress.Value = 0;
+        }
+        var progress = new Progress<double>(value =>
+        {
+            UpdateProgress.Value = value;
+            UpdateStatus.Text = value < 100 ? $"{label} · {value:F0}%" : "Проверяю файлы…";
+        });
         UpdateProgress.Visibility = Visibility.Visible;
-        using var downloadHttp = new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(15) };
-        var package = await new UpdateFeed(downloadHttp).DownloadAsync(release, folder, progress, ct);
-        await StartUpdateAsync(package.Path, package.Sha256, release.Version, ct);
+        UpdateProgress.Value = 0;
+        UpdateStatus.Text = label;
+        try
+        {
+            using var downloadHttp = new System.Net.Http.HttpClient(new System.Net.Http.HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromMinutes(15) };
+            var package = await new UpdateFeed(downloadHttp, ReadUpdateKey()).DownloadBestAsync(release, AppContext.BaseDirectory, folder, progress, Fallback, ct);
+            await StartUpdateAsync(package.Path, package.Sha256, release.Version, ct, package.PatchFrom);
+        }
+        finally { UpdateProgress.Visibility = Visibility.Collapsed; }
     });
     private async void InstallLocalUpdate(object sender, RoutedEventArgs e)
     {
@@ -73,6 +116,8 @@ public partial class MainWindow
         await RunOperation(async ct =>
         {
             using var zip = System.IO.Compression.ZipFile.OpenRead(picker.FileName);
+            if (zip.GetEntry(PatchManifest.Name) is not null)
+                throw new InvalidOperationException("Патчи устанавливаются через «Проверить обновления». Для ручной установки выберите полный ZIP.");
             var entry = zip.GetEntry(UpdatePackage.ManifestName) ?? throw new InvalidOperationException("В ZIP нет манифеста нативной версии.");
             if (entry.Length > 1024 * 1024) throw new InvalidOperationException("Неверный манифест.");
             PackageManifest manifest;
@@ -80,6 +125,8 @@ public partial class MainWindow
             if (NativeVersion.Parse(manifest.Version).CompareTo(NativeVersion.Parse(NativeAppVersion)) < 0) throw new InvalidOperationException("Понижение версии отключено: старая программа может не прочитать новую базу.");
             if (MessageBox.Show($"Установить {manifest.Version} из выбранного ZIP? Используйте архив и .sha256 из доверенного выпуска CrossPost. Приложение будет перезапущено.", "Обновление из файла", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
             var sum = (await File.ReadAllTextAsync(picker.FileName + ".sha256", ct)).Trim().TrimStart('\uFEFF');
+            if (ReadUpdateKey() is { } key)
+                UpdatePackage.VerifySignature(key, sum, await File.ReadAllBytesAsync(picker.FileName + ".sig", ct));
             await Task.Run(() => UpdatePackage.VerifyAsync(picker.FileName, sum, manifest.Version, ct: ct), ct);
             var folder = Path.Combine(App.DataFolder, "updates", "downloads", Guid.NewGuid().ToString("N")); Directory.CreateDirectory(folder);
             var copy = Path.Combine(folder, "package.zip");
@@ -89,7 +136,7 @@ public partial class MainWindow
             await StartUpdateAsync(copy, sum, manifest.Version, ct);
         });
     }
-    private async Task StartUpdateAsync(string package, string sum, string version, CancellationToken ct)
+    private async Task StartUpdateAsync(string package, string sum, string version, CancellationToken ct, string? patchFrom = null)
     {
         var exe = Path.Combine(AppContext.BaseDirectory, "CrossPost.Updater.exe");
         if (!File.Exists(exe)) throw new InvalidOperationException("Обновлятор отсутствует. Распакуйте полный архив новой нативной сборки.");
@@ -98,7 +145,7 @@ public partial class MainWindow
         if (resume) await WorkerProcess.RequireCompatibleIfRunningAsync("Перед обновлением остановите прежнюю очередь вручную.");
         try
         {
-            await HandOffUpdateAsync(package, sum, version, exe, resume, ct);
+            await HandOffUpdateAsync(package, sum, version, exe, resume, ct, patchFrom);
         }
         catch
         {
@@ -107,7 +154,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task HandOffUpdateAsync(string package, string sum, string version, string exe, bool resume, CancellationToken ct)
+    private async Task HandOffUpdateAsync(string package, string sum, string version, string exe, bool resume, CancellationToken ct, string? patchFrom)
     {
         UpdateStatus.Text = "Ожидаю завершения текущей отправки и остановки очереди…";
         if (resume)
@@ -120,7 +167,7 @@ public partial class MainWindow
         var token = Guid.NewGuid().ToString("N"); var folder = Path.Combine(App.DataFolder, "updates", "transactions", token); Directory.CreateDirectory(folder);
         using var process = Process.GetCurrentProcess();
         var request = new UpdateRequest(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory), App.DataFolder, package, sum, version,
-            Environment.ProcessId, process.StartTime.ToUniversalTime().Ticks, resume, token);
+            Environment.ProcessId, process.StartTime.ToUniversalTime().Ticks, resume, token, patchFrom);
         UpdateTransaction.Validate(request);
         var requestPath = Path.Combine(folder, "request.json"); await File.WriteAllTextAsync(requestPath, JsonSerializer.Serialize(request), ct);
         var helper = Path.Combine(folder, "CrossPost.Updater.exe"); File.Copy(exe, helper);

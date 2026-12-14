@@ -5,11 +5,12 @@
     <UseWPF>true</UseWPF><EnableWindowsTargeting>true</EnableWindowsTargeting>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier><SelfContained>true</SelfContained>
     <ApplicationIcon>../../../app/web/crosspost.ico</ApplicationIcon>
-    <Version>0.0.26-dev</Version><AssemblyName>CrossPost.Native</AssemblyName>
+    <Version>0.1.0-dev</Version><AssemblyName>CrossPost.Native</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../CrossPost.Core/CrossPost.Core.csproj"/>
     <ProjectReference Include="../CrossPost.Update/CrossPost.Update.csproj"/>
+    <EmbeddedResource Include="../../update-public.pem" LogicalName="update-public.pem" Condition="Exists('../../update-public.pem')" />
     <Resource Include="Assets/Fonts/*.ttf"/>
     <None Update="Assets/Fonts/LICENSE-Inter.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <Resource Include="../../../app/web/crosspost.ico" Link="Assets/CrossPost.ico"/>

@@ -21,6 +21,7 @@ internal static class UpdateChecks
     }
     public static async Task RunAsync(Func<string, Func<Task>, Task> run)
     {
+        await PatchChecks.RunAsync(run);
         await run("cleanup keeps recent updates, unknown files and the last two backups", async () =>
         {
             var root = Directory.CreateTempSubdirectory();

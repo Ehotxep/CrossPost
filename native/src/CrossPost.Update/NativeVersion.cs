@@ -9,6 +9,12 @@ public sealed record NativeVersion(int Major, int Minor, int Patch, string Pre) 
         if (!match.Success) throw new FormatException("Неверная версия нативной сборки.");
         return new(int.Parse(match.Groups[1].Value), int.Parse(match.Groups[2].Value), int.Parse(match.Groups[3].Value), match.Groups[4].Value);
     }
+    public UpdateKind UpgradeTo(NativeVersion target)
+    {
+        if (CompareTo(target) >= 0) throw new InvalidOperationException("Нужна более новая версия.");
+        return target.Major != Major ? UpdateKind.Major : target.Minor != Minor ? UpdateKind.Minor : UpdateKind.Patch;
+    }
+
     public int CompareTo(NativeVersion? other)
     {
         if (other is null) return 1;
@@ -24,3 +30,5 @@ public sealed record NativeVersion(int Major, int Minor, int Patch, string Pre) 
         return a.Length.CompareTo(b.Length);
     }
 }
+
+public enum UpdateKind { Patch, Minor, Major }
