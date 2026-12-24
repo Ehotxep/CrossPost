@@ -1282,6 +1282,30 @@ main()
         finally:
             close_page(page, self.id())
 
+    def test_cancelled_png_upload_keeps_the_post_and_offers_only_originals(self):
+        page = self.new_page()
+        try:
+            page.goto(self.base, wait_until='networkidle')
+            page.wait_for_function('window.CP?.S.info && CP.S.pub')
+            page.evaluate("""() => {
+                CP.S.view='post'; CP.S.postMode='progress';
+                CP.S.pubState={pub_id:42,title:'Test',rating:'sfw',dests:[
+                    {key:'telegram:0',name:'Telegram',state:'done',originals_pending:true,
+                     message:'Досылаю PNG',progress:.62,details:[]}
+                ]};
+                CP.S.pubJob={state:'running',progress:.62}; CP.render();
+            }""")
+            bar = page.locator('[role=progressbar][aria-label="Telegram"]')
+            self.assertEqual(bar.get_attribute('aria-valuenow'), '62')
+            page.evaluate("CP.S.pubJob={state:'cancelled',cancel:true};CP.render()")
+            self.assertIn('Отменено', page.locator('.head').filter(has_text='Test').inner_text())
+            self.assertEqual(bar.count(), 0)
+            self.assertEqual(page.locator('[data-pa=job-cancel]').count(), 0)
+            self.assertEqual(page.locator('[data-pa=retry]').count(), 0)
+            self.assertTrue(page.locator('[data-pa=resend]').is_visible())
+        finally:
+            close_page(page, self.id())
+
     def test_sending_celebrates_only_new_confirmed_success(self):
         page = self.new_page(reduced_motion='no-preference')
         try:

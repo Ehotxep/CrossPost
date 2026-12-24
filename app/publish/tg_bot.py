@@ -137,14 +137,14 @@ def send_to_channel(token: str, cfg: dict, ch: dict, media: dict, text: str, tit
     return out
 
 
-def send_originals_only(cfg: dict, ch: dict, originals: list, chat_id, first_id: int, log=lambda m: None, original_ids=None) -> dict:
+def send_originals_only(cfg: dict, ch: dict, originals: list, chat_id, first_id: int, log=lambda m: None, original_ids=None, progress=None) -> dict:
     """Дослать PNG-оригиналы к УЖЕ вышедшему посту (нового поста не создаёт). {"note", "ok"}."""
     mode = ch.get("originals", "reply")
     if mode == "none" or not originals:
         return {"note": "", "ok": True}
     log("кладу PNG-оригиналы " + ("в комментарии" if mode == "comments" else "ответом на пост"))
     if cfg.get("transport") == "mtproto":
-        return _mt(cfg["bot_token"]).send_originals(cfg, mode, originals, chat_id, first_id, original_ids or [], log)
+        return _mt(cfg["bot_token"]).send_originals(cfg, mode, originals, chat_id, first_id, original_ids or [], log, progress)
     first = {"chat": {"id": chat_id}, "message_id": first_id}
     tail = T._send_originals(cfg["bot_token"], cfg, dict(ch, id=chat_id, originals=mode), chat_id, first, originals,
                              cfg.get("silent_originals", True), float(cfg.get("comments_wait_seconds", 60)))

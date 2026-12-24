@@ -10,6 +10,7 @@ Bot API — это HTTPS к api.telegram.org, а его в некоторых с
 import asyncio
 import io
 import random
+from contextlib import asynccontextmanager
 
 from core.common import PlatformError
 
@@ -22,6 +23,31 @@ def _bio(data: bytes, name: str):
 
 class BotSessionBusy(PlatformError):
     """SQLite-сессия бота недоступна из-за блокировки."""
+
+
+class PngUnconfirmed(PlatformError):
+    """Telegram did not confirm delivery. Do not automatically send another copy."""
+
+
+PNG_IDLE_SECONDS = 120
+
+
+@asynccontextmanager
+async def _png_watch():
+    """Limit inactivity, not the duration of a slow but advancing transfer."""
+    loop = asyncio.get_running_loop()
+    deadline = asyncio.timeout(PNG_IDLE_SECONDS)
+
+    def advance():
+        deadline.reschedule(loop.time() + PNG_IDLE_SECONDS)
+
+    try:
+        async with deadline:
+            yield advance
+    except TimeoutError as error:
+        if not deadline.expired():
+            raise
+        raise PngUnconfirmed(f"нет прогресса загрузки PNG в течение {PNG_IDLE_SECONDS} с") from error
 
 
 def _locked(e) -> bool:
@@ -49,17 +75,21 @@ class MtBot:
         он просто не пригодится и Telegram сам его удалит."""
         import time
         old = self.pre.get(key)
-        if old and old["size"] == len(data) and not (old["fut"].done() and old["fut"].exception()) \
-                and time.time() - old["at"] < self.PRE_FRESH:
-            return
+        if old and old["size"] == len(data) and time.time() - old["at"] < self.PRE_FRESH:
+            future = old["fut"]
+            if not future.done() or (not future.cancelled() and not future.exception()):
+                return
         rec = {"at": time.time(), "size": len(data), "name": name, "frac": 0.0}
 
         async def go():
-            c = await self._client()
+            async with _png_watch() as advance:
+                c = await self._client()
 
-            def cb(cur, total):
-                rec["frac"] = cur / total if total else 0.0
-            return await self._upload_resumable(c, key, data, name, cb)
+                def cb(cur, total):
+                    if total and cur / total > rec["frac"]:
+                        rec["frac"] = cur / total
+                        advance()
+                return await self._upload_resumable(c, key, data, name, cb)
         rec["fut"] = asyncio.run_coroutine_threadsafe(go(), self.tg._loop)
         self.pre[key] = rec
 
@@ -98,7 +128,7 @@ class MtBot:
         out = {}
         for k, r in self.pre.items():
             f = r["fut"]
-            out[k] = "ready" if f.done() and not f.exception() else "error" if f.done() else round(r["frac"], 2)
+            out[k] = "ready" if f.done() and not f.cancelled() and not f.exception() else "error" if f.done() else round(r["frac"], 2)
         return out
 
     def pre_error(self, key) -> str:
@@ -125,7 +155,14 @@ class MtBot:
         if not f.done():
             log(f"дожидаюсь PNG, залитого заранее ({int(r['frac'] * 100)}%)")
         try:
-            return await asyncio.wrap_future(f)
+            # Another channel may be waiting for the same pre-upload.
+            return await asyncio.shield(asyncio.wrap_future(f))
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise
+            return None
+        except PngUnconfirmed:
+            raise
         except Exception:
             return None
 
@@ -295,6 +332,8 @@ class MtBot:
             from telethon import utils
             c = await self._client()
             peer = await c.get_input_entity(self._peer_arg(ch["id"]))
+            # Never wait for another RPC between acknowledgement and on_posted.
+            uname = getattr(await c.get_entity(peer), "username", None)
             spoiler = bool(mature and cfg.get("spoiler_nsfw", True))
             text, entities = tl_html.parse(caption_html or "")
             catcher = None
@@ -349,7 +388,6 @@ class MtBot:
                 raise PlatformError("Telegram не вернул отправленное сообщение")
             first = msgs[0]
             cid = f"-100{first.peer_id.channel_id}" if hasattr(first.peer_id, "channel_id") else str(ch["id"])
-            uname = getattr(await c.get_entity(peer), "username", None)
             link = f"https://t.me/{uname}/{first.id}" if uname else f"https://t.me/c/{cid[4:]}/{first.id}"
             out = {"link": link, "chat_id": cid, "message_ids": [m.id for m in msgs], "note": "",
                    "edit_message_id": (text_message or first).id, "edit_kind": "text" if text_message else "caption",
@@ -375,21 +413,24 @@ class MtBot:
 
                 async def send(target, chunk, **kw):
                     """Пачка до 10 файлов. Если Telegram уже забыл заранее залитый файл — зальём заново."""
-                    has_pre = any(not hasattr(f, "getbuffer") for f in chunk)
-                    cbk = None if has_pre else self._multi_cb(chunk, up_cb, sent)
-                    try:
-                        return await c.send_file(target, chunk, force_document=True, silent=silent, progress_callback=cbk, **kw)
-                    except Exception as e:  # noqa: BLE001
-                        if not has_pre or "FILE_PART" not in str(e).upper().replace(" ", "_") and "FilePart" not in type(e).__name__:
-                            raise
-                        idx = [files.index(f) for f in chunk]
-                        again = [_bio(originals[j].data, originals[j].name) for j in idx]
-                        return await c.send_file(target, again, force_document=True, silent=silent,
-                                                 progress_callback=self._multi_cb(again, up_cb, sent), **kw)
+                    async with _png_watch() as advance_png:
+                        has_pre = any(not hasattr(f, "getbuffer") for f in chunk)
+                        cbk = None if has_pre else self._multi_cb(chunk, up_cb, sent, advance_png)
+                        try:
+                            return await c.send_file(target, chunk, force_document=True, silent=silent, progress_callback=cbk, **kw)
+                        except Exception as e:  # noqa: BLE001
+                            if not has_pre or "FILE_PART" not in str(e).upper().replace(" ", "_") and "FilePart" not in type(e).__name__:
+                                raise
+                            idx = [files.index(f) for f in chunk]
+                            again = [_bio(originals[j].data, originals[j].name) for j in idx]
+                            return await c.send_file(target, again, force_document=True, silent=silent,
+                                                     progress_callback=self._multi_cb(again, up_cb, sent, advance_png), **kw)
                 try:
                     if mode == "comments":
                         log("жду копию поста в обсуждении")
-                        target = await self._discussion_copy(c, peer, first.id, catcher, float(cfg.get("comments_wait_seconds", 60)))
+                        wait = float(cfg.get("comments_wait_seconds", 60))
+                        async with asyncio.timeout(wait + PNG_IDLE_SECONDS):
+                            target = await self._discussion_copy(c, peer, first.id, catcher, wait)
                         if target:
                             gpeer, gid = target
                             log("кладу PNG-оригиналы в комментарии")
@@ -406,8 +447,10 @@ class MtBot:
                             await send(peer, files[k:k + 10], reply_to=first.id)
                         out["note"] = f"{len(files)} PNG ответом на пост"
                 except Exception as e:  # noqa: BLE001 — пост уже вышел, повторять нельзя
-                    if _locked(e):
+                    if _locked(e) or isinstance(e, PngUnconfirmed):
                         raise
+                    if isinstance(e, OSError):
+                        raise PngUnconfirmed("связь прервалась при отправке PNG") from e
                     out["note"] = f"⚠ пост вышел, но PNG не отправлены: {e} — их можно дослать кнопкой «Дослать PNG»"
                     out["originals_failed"] = True
             return out
@@ -419,16 +462,34 @@ class MtBot:
             if holder and self.client is not None:
                 self.client.remove_event_handler(holder[0])
 
-    def send_originals(self, cfg: dict, mode: str, originals: list, chat_id, first_id: int, keys: list, log) -> dict:
+    def send_originals(self, cfg: dict, mode: str, originals: list, chat_id, first_id: int, keys: list, log, progress=None) -> dict:
         """PNG к уже вышедшему посту (без нового поста). comments — в комментарии через comment_to, иначе ответом."""
         silent = cfg.get("silent_originals", True)
 
         async def go():
+            async with _png_watch() as advance:
+                return await deliver(advance)
+
+        async def deliver(advance):
             c = await self._client()
             peer = await c.get_input_entity(self._peer_arg(chat_id))
             files = []
-            for i, o in enumerate(originals):   # большие файлы — с докачкой: следующая попытка продолжит, а не начнёт с нуля
-                files.append(await self._upload_resumable(c, f"re:{chat_id}:{first_id}:{i}", o.data, o.name))
+            total = sum(len(o.data) for o in originals) or 1
+            done = 0
+            for i, o in enumerate(originals):
+                high = 0
+
+                def uploaded(cur, size):
+                    nonlocal high
+                    if cur > high:
+                        high = cur
+                        advance()
+                        if progress:
+                            progress((done + cur) / total)
+
+                files.append(await self._upload_resumable(c, f"re:{chat_id}:{first_id}:{i}", o.data, o.name, uploaded))
+                done += len(o.data)
+                advance()
             note = f"{len(files)} PNG ответом на пост"
             sent = self.resent.setdefault((str(chat_id), first_id), {})   # пачка → как ушла; уже ушедшая при повторе не дублируется
             target, reply_to = peer, first_id
@@ -442,21 +503,27 @@ class MtBot:
             for k in range(0, len(files), 10):
                 if k in sent:
                     continue
-                await c.send_file(target, files[k:k + 10], force_document=True, silent=silent, reply_to=reply_to)
+                try:
+                    await c.send_file(target, files[k:k + 10], force_document=True, silent=silent, reply_to=reply_to)
+                except OSError as error:
+                    raise PngUnconfirmed("связь прервалась при отправке PNG") from error
                 sent[k] = note
+                advance()
             self.resent.pop((str(chat_id), first_id), None)
             for i in range(len(originals)):
                 self.resume.pop((f"re:{chat_id}:{first_id}:{i}", len(originals[i].data)), None)
             return {"note": note, "ok": True}
         try:
             return self.run(go(), 4 * 3600)
+        except PngUnconfirmed as e:
+            return {"note": f"⚠ {e}. Проверьте Telegram перед досылкой PNG.", "ok": False, "stop_retry": True}
         except BotSessionBusy as e:
             return {"note": str(e), "ok": False, "stop_retry": True}
         except Exception as e:  # noqa: BLE001
             return {"note": f"⚠ PNG не отправлены: {e}", "ok": False}
 
     @staticmethod
-    def _multi_cb(files, up_cb, sent):
+    def _multi_cb(files, up_cb, sent, advance):
         """send_file со списком файлов зовёт progress_callback(номер_файла + доля, всего_файлов)."""
         sizes = [len(f.getbuffer()) for f in files]
         base = sent["orig"]
@@ -464,6 +531,8 @@ class MtBot:
         def cb(cur, total):
             i = int(cur) if cur < len(sizes) else len(sizes)
             done = sum(sizes[:i]) + (sizes[i] * (cur - i) if i < len(sizes) else 0)
+            if base + done > sent["orig"]:
+                advance()
             up_cb("orig", base)(done, sum(sizes))
         return cb
 

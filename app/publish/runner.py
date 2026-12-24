@@ -24,7 +24,7 @@ from app.publish import e6ai as E6
 from app.publish import booru as B
 from app.publish import hashtags as HT
 from app.publish import prep, tg_bot, uploads
-from app.publish.tg_mt import BotSessionBusy
+from app.publish.tg_mt import BotSessionBusy, PngUnconfirmed
 from core.common import PlatformError, NotPublishedError
 from core.images import load_original
 from platforms import discord as D
@@ -734,17 +734,19 @@ def _posted_but_failed(key: str, err) -> bool:
     d = next((x for x in st.get("dests", []) if x["key"] == key), None)
     if not d or not d.get("message_ids"):
         return False
-    _set(key, state="done", message="", originals_pending=True,
-         note=mask_secrets(f"⚠ пост вышел, но PNG не отправлены: {err} — их можно дослать кнопкой «Дослать PNG»"))
+    _set(key, state="done", outcome="sent", message="", progress=1.0, originals_pending=True,
+         note=mask_secrets(f"⚠ Пост вышел. Отправка PNG не подтверждена ({err}). Проверьте Telegram перед досылкой PNG."))
     return True
 
 
-def _retry_originals(key, d, tg, ch, media, res, report, max_wait=None) -> dict:
+def _retry_originals(key, d, tg, ch, media, res, report, max_wait=None, progress=None) -> dict:
     """Пост вышел, а PNG не дошли (обрыв, прокси): пробуем снова, сколько потребуется (пауза 2…60 с).
-    Останавливает только «Отмена» — тогда остаётся кнопка «Дослать PNG». Нового поста не создаёт."""
+    При отмене, неподтверждённой досылке или занятой сессии остаётся кнопка «Дослать PNG»."""
     originals, ids = media.get("originals") or [], media.get("original_ids") or []
     attempt, t0 = 0, time.time()
     last_note, same = "", 0
+    if res.get("note"):
+        _set(key, message=mask_secrets(res["note"]))
     while True:
         if max_wait and time.time() - t0 > max_wait:   # без человека (по расписанию) очередь не держим вечно: PNG остаются «к досылке»
             return dict(res, originals_failed=True, note=(res.get("note") or "") + " — повторы остановлены, PNG можно дослать кнопкой «Дослать PNG»")
@@ -755,10 +757,11 @@ def _retry_originals(key, d, tg, ch, media, res, report, max_wait=None) -> dict:
                  journal_event=left == pause)
             report(message=f"{d['name']}: ждём перед повтором…")
             time.sleep(1)
-        _set(key, message=f"догружаю PNG-оригиналы (попытка {attempt + 1})…")
+        report(message=f"{d['name']}: догружаю PNG…")
+        _set(key, message=f"догружаю PNG-оригиналы (попытка {attempt + 1})…", progress=0.6)
         try:
             r = tg_bot.send_originals_only(tg, ch, originals, res["chat_id"], int(res["message_ids"][0]),
-                                           lambda m, _k=key: _set(_k, message=m + "…"), ids)
+                                           lambda m, _k=key: _set(_k, message=m + "…"), ids, progress=progress)
         except Exception as e:  # noqa: BLE001
             r = {"ok": False, "note": mask_secrets(f"⚠ PNG не отправлены: {e}")}
         if r["ok"]:
@@ -814,7 +817,9 @@ def resend_originals(pub_id: int, report) -> None:
             lost.append(uid)
     if not originals:
         raise PlatformError("Файлы поста уже удалены (они хранятся неделю после публикации) — PNG придётся добавить вручную")
+    from core import retry as network_retry
     _set(running=True)
+    network_retry.set_cancel_check(lambda: report())
     try:
         for i, d in enumerate(todo):
             key = d["key"]
@@ -823,10 +828,15 @@ def resend_originals(pub_id: int, report) -> None:
                 report(message=f"{d['name']}: PNG…", progress=i / len(todo))
                 chs = tg["channels"]
                 ch = chs[int(key.split(":")[1])]
+
+                def png_progress(frac):
+                    _set(key, progress=frac)
+                    report(progress=(i + 0.99 * frac) / len(todo))
+
                 res = tg_bot.send_originals_only(tg, ch, originals, d["chat_id"], int(d["message_ids"][0]),
-                                                 lambda m, _k=key: _set(_k, message=m + "…"), oids)
+                                                 lambda m, _k=key: _set(_k, message=m + "…"), oids, progress=png_progress)
             except Cancelled:
-                _set(key, message="")
+                _set(key, message="", note="Досылка отменена. Проверьте Telegram перед досылкой PNG.")
                 raise
             except Exception as e:  # noqa: BLE001
                 res = {"ok": False, "note": mask_secrets(f"⚠ PNG не отправлены: {e}")}
@@ -837,6 +847,7 @@ def resend_originals(pub_id: int, report) -> None:
                 _set(key, message="", note=mask_secrets(res["note"]))
             _save_pub()
     finally:
+        network_retry.set_cancel_check(None)
         _set(running=False)
         _save_pub()
     pending = sum(bool(d.get("originals_pending")) for d in state()["dests"])
@@ -1000,7 +1011,7 @@ def _run(draft, report, only):
                     try:
                         res = tg_bot.publish_channel(tg, ch, media, signed_text(cfg, draft, "telegram"),
                                                      title_for(cfg, draft, "telegram"), mature, log, prog, on_posted)
-                    except (Cancelled, _Stop, BotSessionBusy):
+                    except (Cancelled, _Stop, BotSessionBusy, PngUnconfirmed):
                         raise
                     except Exception as e:  # noqa: BLE001 — пост уже вышел, упали оригиналы: не ошибка, а «досылаем»
                         cur = next((x for x in state()["dests"] if x["key"] == key), {})
@@ -1009,16 +1020,23 @@ def _run(draft, report, only):
                         res = {"link": cur["link"], "chat_id": cur["chat_id"], "message_ids": cur["message_ids"],
                                "note": mask_secrets(f"⚠ пост вышел, но PNG не отправлены: {e}"), "originals_failed": True}
                     if res.get("originals_failed"):
+                        report()
                         res = _retry_originals(key, d, tg, ch, media, res, report,
-                                               max_wait=UNATTENDED_WAIT if draft.get("_scheduled_run") else None)
+                                               max_wait=UNATTENDED_WAIT if draft.get("_scheduled_run") else None,
+                                               progress=lambda frac: prog(0.6 + 0.39 * frac))
                     _set(key, state="done", message="", link=res["link"], note=res["note"],
                          chat_id=res["chat_id"], message_ids=res["message_ids"],
                          **{k: v for k, v in res.items() if k.startswith("edit_")},
                          originals_pending=bool(res.get("originals_failed")))
                 elif key == "telegram:group":
+                    started = False
                     if d.get("src") in posted:   # ждём только сам пост в канале, не оригиналы
                         _set(key, message="жду пост в канале…")
-                        posted[d["src"]].wait(1800)
+                        until = time.monotonic() + 1800
+                        while not posted[d["src"]].wait(0.25):
+                            report()
+                            if time.monotonic() >= until:
+                                break
                     cur = state()
                     src = next((x for x in cur["dests"] if x["key"] == d.get("src")), None)
                     if not src or not src.get("message_ids"):
@@ -1026,6 +1044,7 @@ def _run(draft, report, only):
                     g = cfg["telegram"]["group"]
                     topic = g.get("nsfw_topic") if mature else g.get("sfw_topic")
                     _set(key, message="пересылаю…"); prog(0.5)
+                    started = True
                     link = tg_bot.forward(cfg["telegram"], g["id"], int(topic), src["chat_id"], src["message_ids"])
                     _set(key, state="done", message="", link=link)
                 elif key.startswith("discord:"):

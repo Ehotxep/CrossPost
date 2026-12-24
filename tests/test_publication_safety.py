@@ -237,6 +237,177 @@ class PublicationSafety(unittest.TestCase):
         finally:
             retry.set_cancel_check(None)
 
+    def test_cancel_stalled_png_retry_preserves_post_and_skips_floofgens(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from app.jobs import Jobs
+        from app.publish.tg_mt import MtBot
+        from app.telegram.service import TgService
+
+        runner = self.runner
+        cfg = runner.S.load()
+        cfg["telegram"].update(transport="mtproto", bot_token="test", originals_first=False,
+                               channels=[{"id": "-1001", "originals": "reply"}])
+        draft = {"rating": "sfw", "signature": False}
+        file = {"id": "fixture", "path": Path(self.tmp.name) / "image.png", "name": "image.png", "kind": "image"}
+        runner._state.update(created="2026-01-01T00:00:00+00:00", title="", text="", rating="sfw",
+                             files=[], draft=draft, running=True,
+                             dests=[dict(key=k, platform=k.split(":")[0], name=k, state="queued")
+                                    for k in ("telegram:0", "floofgens")])
+        runner._save_pub()
+        confirmed = {"chat_id": "-1001", "link": "https://t.me/c/1/42", "message_ids": [42], "note": ""}
+        started, stopped = threading.Event(), threading.Event()
+
+        def publish(*args):
+            args[-1](confirmed)
+            return dict(confirmed, originals_failed=True)
+
+        async def upload(file, file_name, progress_callback):
+            progress_callback(1, 3)
+            started.set()
+            try:
+                await asyncio.sleep(60)
+            finally:
+                stopped.set()
+
+        client = Mock(get_input_entity=AsyncMock(return_value="peer"), upload_file=AsyncMock(side_effect=upload),
+                      send_file=AsyncMock())
+        jobs = Jobs()
+        service = TgService.__new__(TgService)
+        service._loop = asyncio.new_event_loop()
+        thread = threading.Thread(target=service._loop.run_forever, daemon=True)
+        thread.start()
+        bot = MtBot(service, "test")
+        try:
+            with patch.object(runner.S, "load", return_value=cfg), \
+                 patch.object(runner, "_files", return_value=[file]), \
+                 patch.object(runner.prep, "get_light", return_value=SimpleNamespace()), \
+                 patch.object(runner, "load_original", return_value=SimpleNamespace(data=b"png", name="a.png")), \
+                 patch.object(runner.tg_bot, "publish_channel", side_effect=publish) as send, \
+                 patch.object(runner.tg_bot, "_mt", return_value=bot), \
+                 patch.object(bot, "_client", AsyncMock(return_value=client)), \
+                 patch.object(runner.E6, "upload") as floof:
+                self.assertTrue(jobs.start("publish", lambda report: runner._run(draft, report, None)))
+                self.assertTrue(started.wait(6))
+                self.assertAlmostEqual(runner.state()["dests"][0]["progress"], 0.73)
+                self.assertTrue(jobs.cancel("publish"))
+                self.assertTrue(stopped.wait(2), "Telethon upload still running")
+                deadline = time.monotonic() + 2
+                while jobs.get("publish")["state"] == "running" and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertEqual(jobs.get("publish")["state"], "cancelled")
+                self.assertFalse(runner.state()["running"])
+                post, queued = json.loads(runner._pub_row(runner.state()["pub_id"])["dests"])
+                self.assertEqual((post["state"], post["message_ids"], post["originals_pending"]), ("done", [42], True))
+                self.assertEqual(queued["outcome"], "not_sent")
+                floof.assert_not_called()
+                send.assert_called_once()
+                client.upload_file.assert_awaited_once()
+                client.send_file.assert_not_awaited()
+        finally:
+            jobs.cancel("publish")
+            service._loop.call_soon_threadsafe(service._loop.stop)
+            thread.join(2)
+            service._loop.close()
+
+    def test_png_stall_does_not_repeat_unconfirmed_send(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from app.publish import tg_mt
+
+        async def no_response(*args, **kwargs):
+            await asyncio.sleep(60)
+
+        client = Mock(get_input_entity=AsyncMock(return_value="peer"), send_file=AsyncMock(side_effect=no_response))
+        service = Mock()
+        service._run.side_effect = lambda coroutine, *args, **kwargs: asyncio.run(coroutine)
+        bot = tg_mt.MtBot(service, "test")
+        with patch.object(tg_mt, "PNG_IDLE_SECONDS", 0.05), \
+             patch.object(bot, "_client", AsyncMock(return_value=client)), \
+             patch.object(bot, "_upload_resumable", AsyncMock(return_value="file")):
+            result = bot.send_originals({}, "reply", [SimpleNamespace(data=b"png", name="a.png")],
+                                        "-1001", 42, [], Mock())
+        self.assertTrue(result["stop_retry"])
+        self.assertFalse(result["ok"])
+        self.assertIn("Проверьте Telegram", result["note"])
+        client.send_file.assert_awaited_once()
+
+    def test_png_deadline_extends_only_on_progress(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from app.publish import tg_mt
+
+        async def upload(file, file_name, progress_callback):
+            for n in range(1, 6):
+                await asyncio.sleep(0.04)
+                progress_callback(n, 5)
+            return "file"
+
+        client = Mock(get_input_entity=AsyncMock(return_value="peer"), upload_file=AsyncMock(side_effect=upload),
+                      send_file=AsyncMock())
+        service = Mock()
+        service._run.side_effect = lambda coroutine, *args, **kwargs: asyncio.run(coroutine)
+        bot = tg_mt.MtBot(service, "test")
+        progress = []
+        with patch.object(tg_mt, "PNG_IDLE_SECONDS", 0.15), patch.object(bot, "_client", AsyncMock(return_value=client)):
+            result = bot.send_originals({}, "reply", [SimpleNamespace(data=b"12345", name="a.png")],
+                                        "-1001", 42, [], Mock(), progress=progress.append)
+        self.assertTrue(result["ok"])
+        self.assertEqual(progress, [0.2, 0.4, 0.6, 0.8, 1.0])
+        client.send_file.assert_awaited_once()
+
+    def test_initial_png_timeout_happens_after_post_confirmation(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from app.publish import tg_mt
+
+        async def no_response(*args, **kwargs):
+            await asyncio.sleep(60)
+
+        client = AsyncMock()
+        client.get_input_entity.return_value = "peer"
+        client.get_entity.return_value = SimpleNamespace(username=None)
+        client._file_to_media.return_value = (None, SimpleNamespace(), None)
+        client.send_file.side_effect = no_response
+        service = Mock()
+        service._run.side_effect = lambda coroutine, *args, **kwargs: asyncio.run(coroutine)
+        bot = tg_mt.MtBot(service, "test")
+        file = SimpleNamespace(data=b"png", name="a.png")
+        media = dict(kind="images", photos=[file], originals=[file])
+        posted = Mock()
+        message = SimpleNamespace(id=42, peer_id=SimpleNamespace(channel_id=1))
+        with patch.object(tg_mt, "PNG_IDLE_SECONDS", 0.05), \
+             patch.object(bot, "_messages_from", return_value=[message]), \
+             patch.object(bot, "_client", AsyncMock(return_value=client)):
+            with self.assertRaises(tg_mt.PngUnconfirmed):
+                bot.send_to_channel({}, {"id": "-1001"}, media, "", False, Mock(), on_posted=posted)
+        self.assertEqual(posted.call_args.args[0]["message_ids"], [42])
+        client.send_file.assert_awaited_once()
+
+    def test_cancelling_one_waiter_does_not_cancel_shared_preupload(self):
+        import asyncio
+        import concurrent.futures
+        from app.publish.tg_mt import MtBot
+
+        async def scenario():
+            bot = MtBot(Mock(), "test")
+            future = concurrent.futures.Future()
+            bot.pre["image"] = dict(fut=future, at=time.time(), size=3, frac=0.62)
+            waiter = asyncio.create_task(bot._pre_file("image", 3, Mock()))
+            await asyncio.sleep(0)
+            waiter.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await waiter
+            self.assertFalse(future.cancelled())
+            future.set_result("file")
+            self.assertEqual(await bot._pre_file("image", 3, Mock()), "file")
+
+        asyncio.run(scenario())
+
     def test_png_comment_send_lock_does_not_fall_back_to_channel(self):
         import asyncio
         from sqlite3 import OperationalError

@@ -1054,6 +1054,7 @@
     const identity = st.pub_id != null ? `id:${st.pub_id}` : `started:${st.created || ''}`;
     if (identity !== progressIdentity) { progressIdentity = identity; previousSendStates = new Map(); }
     const running = job && job.state === "running";
+    const status = running ? (job.cancel ? "Отменяю…" : "Публикуется…") : job?.state === "cancelled" ? "Отменено" : "Готово";
     const ok = st.dests.filter((x) => x.state === "done").length, bad = st.dests.filter((x) => x.state === "error").length;
     const uncertain = st.dests.filter((x) => x.state === "error" && x.outcome !== "not_sent").length;
     const pct = value => Math.max(0, Math.min(100, Math.round((Number(value) || 0) * 100)));
@@ -1074,11 +1075,12 @@
       const unknownLabel = x.stash_options ? "Возможно, черновик уже создан в Sta.sh." : "Возможно, опубликовано.";
       const [ic, lbl] = (x.outcome === "prepared" ? ["✓", "Черновики готовы"] : x.state === "error" && x.outcome !== "not_sent" ? ["?", unknownLabel] : STATE_ICON[x.state]) || ["?", x.state];
       const warn = x.note && /⚠/.test(x.note);
+      const sending = running && (x.state === "running" || (x.originals_pending && x.message));
       return `<div class="prow ${x.state}"><span class="pic" title="${lbl}">${ic}</span>
         <div style="flex:1;min-width:0"><b translate="no">${esc(x.name)}</b><br>
           <span class="muted small">${esc((x.details || []).join(" · "))}</span>
-          ${x.state === "running" ? `<div class="progress thin progress-active" role="progressbar" aria-label="${esc(x.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(x.progress)}"><div style="width:${pct(x.progress)}%"></div></div>` : ""}
-          ${x.state === "running" && x.message ? `<span class="small">${esc(x.message)} ${Math.round((x.progress || 0) * 100)}%</span>` : ""}
+          ${sending ? `<div class="progress thin progress-active" role="progressbar" aria-label="${esc(x.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(x.progress)}"><div style="width:${pct(x.progress)}%"></div></div>` : ""}
+          ${sending && x.message ? `<span class="small">${esc(x.message)} ${Math.round((x.progress || 0) * 100)}%</span>` : ""}
           ${x.state === "error" ? `<br><span class="err small">${x.outcome !== "not_sent" ? esc(unknownLabel) + " " : ""}${esc(x.message)}</span>` : ""}
           ${(() => { const m = /снимок экрана: ([\w.-]+\.png)/.exec((x.message || "") + " " + (x.note || "")); return m ? `<figure class="shot"><img src="/bdebug/${encodeURIComponent(m[1])}?t=${tok()}" alt="Снимок экрана"><figcaption class="muted small">Так выглядела страница в момент ошибки — пришлите этот снимок, если непонятно, что пошло не так.</figcaption></figure>` : ""; })()}
           ${x.note ? `<br><span class="small ${warn ? "warn" : "muted"}">${esc(x.note)}</span>` : ""}
@@ -1087,7 +1089,7 @@
         ${x.link && /^https?:/.test(x.link) ? `<a href="#" class="small" data-open="${esc(x.link)}">Открыть</a>` : ""}</div>`;
     };
     return `<div class="head"><div><h1 translate="no">${esc(st.title || "Публикация")}</h1>
-        <p class="muted">${ratingPill(st.rating)} ${running ? "Публикуется…" : "Готово"} · ${ok} из ${st.dests.length} ${bad ? `· <span class="err">ошибок: ${bad}</span>` : ""}</p></div></div>
+        <p class="muted">${ratingPill(st.rating)} ${status} · ${ok} из ${st.dests.length} ${bad ? `· <span class="err">ошибок: ${bad}</span>` : ""}</p></div></div>
       ${running ? `<div class="send-overall"><div class="progress progress-active" role="progressbar" aria-label="Публикация" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(job.progress)}"><div style="width:${pct(job.progress)}%"></div></div><span class="send-flight" style="left:${pct(job.progress)}%" aria-hidden="true"><svg viewBox="0 0 32 32" width="30" height="30" focusable="false"><path d="M3 12 29 3 20 29 13 19Z" fill="var(--card)" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m3 12 10 7L29 3Z" fill="currentColor" fill-opacity=".24"/><path d="m13 19 7 10L29 3Z" fill="currentColor" fill-opacity=".55"/><path d="M29 3 13 19 10 26l7-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>` : ""}
       <div class="send-dests" aria-label="Состояние площадок">${st.dests.slice().sort((a,b)=>Number(b.state==="done"&&!/возможно|скорее всего|не удалось/i.test(b.note||""))-Number(a.state==="done"&&!/возможно|скорее всего|не удалось/i.test(a.note||""))).map(indicator).join("")}</div>
       ${running ? `<p><button class="btn small" data-pa="job-cancel" data-key="publish" ${job.cancel ? "disabled" : ""}>${job.cancel ? "Отменяю…" : "Отменить"}</button> <span class="muted small">Уже вышедшие посты останутся — отменится то, что ещё не отправлено.</span></p>` : ""}

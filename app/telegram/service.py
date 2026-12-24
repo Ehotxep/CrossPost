@@ -70,8 +70,33 @@ class TgService:
         if user:
             with self._lock:
                 self._busy += 1
+        else:
+            import time
+            from app.jobs import Cancelled
+            from core.retry import check_cancel
+            try:
+                check_cancel()
+            except Cancelled:
+                coro.close()
+                raise
         fut = asyncio.run_coroutine_threadsafe(coro, self._loop)
         try:
+            if not user:
+                # The publication's cancellation check is thread-local. Telethon may
+                # be reconnecting without invoking a single progress callback.
+                deadline = time.monotonic() + timeout
+                while not fut.done():
+                    try:
+                        check_cancel()
+                    except Cancelled:
+                        if fut.cancel():
+                            raise
+                        break  # A confirmed result won the race with cancellation.
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise concurrent.futures.TimeoutError()
+                    concurrent.futures.wait([fut], timeout=min(0.25, remaining))
+                return fut.result()
             return fut.result(timeout)
         except concurrent.futures.TimeoutError:
             fut.cancel()

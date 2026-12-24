@@ -54,9 +54,13 @@ class Jobs:
                    "started": time.time(), "finished": None, "cancel": False}
             self._jobs[key] = job
 
+        cancel_observed = False
+
         def report(progress=None, message=None):
+            nonlocal cancel_observed
             with self._lock:
                 if job["cancel"] and not (progress is not None and progress >= 1.0):
+                    cancel_observed = True
                     raise Cancelled()
                 if progress is not None:
                     job["progress"] = max(0.0, min(1.0, float(progress)))
@@ -69,7 +73,12 @@ class Jobs:
                 with perf.track(key):
                     fn(report, *args)
                 with self._lock:
-                    job.update(state="done", progress=1.0, finished=time.time())
+                    # The publisher handles cancellation per destination so it can persist
+                    # confirmed posts and mark the remaining destinations as unsent.
+                    if key == "publish" and cancel_observed:
+                        job.update(state="cancelled", message="Отменено", finished=time.time())
+                    else:
+                        job.update(state="done", progress=1.0, finished=time.time())
             except Cancelled:
                 with self._lock:
                     job.update(state="cancelled", message="Отменено", finished=time.time())
