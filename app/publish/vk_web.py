@@ -9,6 +9,7 @@ import os
 import re
 import time
 
+from core.retry import check_cancel
 from app.publish import browser as B
 from core.common import PlatformError
 
@@ -589,6 +590,7 @@ def post(group_id: str, files: list[str], text: str, dry_run: bool = False, head
             if not btn:
                 raise PlatformError("не нашла кнопку «Опубликовать»")
             log("публикую")
+            check_cancel()
             first_label = (btn.inner_text() or "").strip().lower()
             btn.click()
             sent["v"] = not first_label.startswith("далее")
@@ -596,6 +598,7 @@ def post(group_id: str, files: list[str], text: str, dry_run: bool = False, head
             if first_label.startswith("далее"):   # бывает два шага: «Далее» → «Опубликовать»
                 nxt = _find_in(page, PUBLISH[:1], 5000)
                 if nxt:
+                    check_cancel()
                     nxt.click()
                     sent["v"] = True
             progress(0.85)

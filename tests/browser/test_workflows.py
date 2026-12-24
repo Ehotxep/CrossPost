@@ -1287,6 +1287,38 @@ main()
         finally:
             close_page(page, self.id())
 
+    def test_delivery_can_check_and_cancel_just_one_destination(self):
+        page = self.new_page()
+        try:
+            page.goto(self.base, wait_until="networkidle")
+            page.evaluate("""() => {
+                CP.S.view='post'; CP.S.postMode='progress';
+                CP.S.pubState={pub_id:121,title:'Test',rating:'sfw',dests:[
+                    {key:'discord:0',name:'Discord',state:'running',progress:.3,details:[]},
+                    {key:'floofgens',name:'Floofgens',state:'queued',details:[]}
+                ]};
+                CP.S.pubJob={state:'running',progress:.15}; CP.render();
+            }""")
+            calls = []
+            def handle(route):
+                calls.append(route.request.post_data_json)
+                route.fulfill(json={"ok":True,"result":{"pub_id":121,"at":111,"items":[
+                    {"key":"discord:0","name":"Discord","check":{"total":1,"found":1,"confirmed":True}}]}})
+            page.route("**/api/post_delivery_status", handle)
+            page.locator(".delivery-status summary").click()
+            page.locator('[data-pa="delivery-one"][data-key="discord:0"]').click()
+            page.get_by_text("Подтверждено на площадке", exact=False).wait_for(timeout=5000)
+            def cancel(route):
+                calls.append(route.request.post_data_json)
+                route.fulfill(json={"ok":True,"result":True})
+            page.route("**/api/post_cancel_destination", cancel)
+            page.locator('[data-pa="cancel-dest"][data-key="floofgens"]').click()
+            page.get_by_text("Отмена запрошена", exact=True).wait_for(timeout=5000)
+            self.assertTrue(page.locator('[data-pa="cancel-dest"][data-key="discord:0"]').is_enabled())
+            self.assertEqual(calls, [{"pub_id":121,"key":"discord:0"},{"pub_id":121,"key":"floofgens"}])
+        finally:
+            close_page(page, self.id())
+
     def test_cancelled_png_upload_keeps_the_post_and_offers_only_originals(self):
         page = self.new_page()
         try:

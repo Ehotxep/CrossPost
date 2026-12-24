@@ -7,6 +7,7 @@ import re
 import time
 from urllib.parse import urlparse, urljoin
 
+from core.retry import check_cancel
 from app.publish import browser as B
 from app.publish.browser_targets import valid_community
 from core.common import NotPublishedError, PublicationUnknown
@@ -268,6 +269,7 @@ def x_post(files, text, *, dry_run=False, nsfw=False, headless=False, progress=l
                 raise NotPublishedError('X: содержимое изменилось перед отправкой')
             toast=page.locator('[data-testid="toast"]').filter(has_text=re.compile(r'(Your (post|Tweet) was sent|Пост отправлен|Твит отправлен|Ваш[а-я ]* (пост|твит).*отправлен)',re.I))
             before=set(toast.locator('a[href]').evaluate_all('els=>els.map(e=>e.href)'))
+            check_cancel()
             submitted=True
             button.click(timeout=10000)
             deadline=time.monotonic()+60
@@ -367,6 +369,7 @@ def post(platform, files, title, text, *, community='FurAI', flair='', nsfw=Fals
             before = set(page.locator('a[href]').evaluate_all('els=>els.map(e=>e.href)'))
             log('публикую')
             # Mark before click: a timeout inside click can still follow a delivered submit.
+            check_cancel()
             submitted = True
             button.click()
             deadline = time.monotonic() + 60

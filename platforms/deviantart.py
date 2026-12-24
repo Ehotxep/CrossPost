@@ -186,8 +186,7 @@ def publish(c: dict, files, title: str, text: str, tags, rating: str, progress=N
         raise PlatformError("DeviantArt не принимает откровенный контент")
     from app.publish.da_access import requested
     prepare_only = requested(c)
-    if prepare_only:
-        already = dict(already or {})
+    already = dict(already or {})
     from core import retry
     tok = _token(c)
     auth = {"Authorization": f"Bearer {tok}"}
@@ -197,7 +196,7 @@ def publish(c: dict, files, title: str, text: str, tags, rating: str, progress=N
     for i, (name, data, mime) in enumerate(files):
         t = base if len(files) == 1 else f"{base[:TITLE_MAX - 8]} ({i + 1}/{len(files)})"
         key = str(i)
-        if prepare_only and key in already:
+        if key in already:
             urls.append(already[key])
             continue
         sub = {"title": t[:TITLE_MAX], "artist_comments": text or "",
@@ -245,7 +244,11 @@ def publish(c: dict, files, title: str, text: str, tags, rating: str, progress=N
         if c.get("gallery_id"):
             pub["galleryids[]"] = [c["gallery_id"]]
         res = _json(retry.post(f"{API}/stash/publish", idempotent=False, what="DeviantArt: публикация", data=pub, headers=auth, timeout=120), "публикация")
-        urls.append({"url": res.get("url") or "", "id": res.get("deviationid") or ""})
+        item = {"url": res.get("url") or "", "id": res.get("deviationid") or ""}
+        urls.append(item)
+        if confirmed:
+            already[key] = item
+            confirmed(dict(already))
         if progress:
             progress((i + 1) / len(files))
     return urls

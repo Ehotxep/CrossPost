@@ -57,5 +57,9 @@ def post(c: dict, images, p) -> list[str]:
         if r.status_code in (400, 401, 403, 404, 413, 415, 422):
             raise NotPublishedError(f"Discord отказал в публикации: HTTP {r.status_code}")
         msg = check_json(r, NAME)
+        if "_receipt" in c and msg.get("id") and msg.get("webhook_id") and msg.get("channel_id"):
+            c["_receipt"].update(id=str(msg["id"]), webhook=str(msg["webhook_id"]), channel=str(msg["channel_id"]),
+                                 attachments=[str(a["id"]) for a in msg.get("attachments", []) if a.get("id")],
+                                 expected=len(images))
         results.append(f"сообщение {msg.get('id')} в канале {msg.get('channel_id')}")
     return results

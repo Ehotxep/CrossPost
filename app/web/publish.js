@@ -431,31 +431,66 @@
       if (check?.limited) parts.push("достигнут лимит загрузки для проверки");
       if (!d.sending && (d.originals_pending || check?.expected) && !(check?.expected && check.matched === check.expected))
         parts.push("PNG не подтверждены полностью. Проверьте ответы и комментарии перед досылкой");
-    } else if (!d.sending) {
+    } else if (check?.total) {
+      parts.push(check.confirmed ? "Подтверждено на площадке" : "Подтвердить всё не удалось");
+      if (check.total > 1) parts.push("Найдено " + check.found + " из " + check.total);
+      if (check.expected_files != null) parts.push("Вложения " + check.attachments + " из " + check.expected_files);
+      if (Object.keys(check.recovered || {}).length) parts.push("Найдено по содержимому файла. Проверьте автора и теги");
+      if (!check.confirmed) parts.push("Проверьте площадку перед повтором");
+    } else if (!d.sending || check?.error) {
       const state = d.state === "error" ? (d.outcome === "not_sent" ? "Не отправлено" : "Результат неизвестен. Проверьте площадку") :
         d.outcome === "prepared" ? "Черновики готовы" :
         ({queued:"В очереди", running:"Начата отправка", done:"Опубликовано"}[d.state] || "Результат неизвестен");
       parts.push(state + " · По журналу");
+      if (check?.error) parts.push(({no_receipt:"Нет идентификатора для сверки", disabled:"Площадка отключена",
+        access:"Проверьте подключение аккаунта", draft:"Проверьте Sta.sh", timeout:"Время проверки истекло",
+        unavailable:"Нет ответа или доступа"})[check.error] || "Не удалось проверить");
+      if (d.verified) parts.push("Ранее подтверждено на площадке");
     }
     if (d.sending && !(check?.expected && check.matched === check.expected)) parts.push((d.message || "Отправка") + " " + Math.round(d.progress*100) + "%" + idleText(d, at));
     return parts.join(" · ");
   }
+  function deliveryRows(pubId) {
+    const s = S(), live = s.pubState?.pub_id === +pubId ? s.pubState : null;
+    const history = s.hist?.find?.(r => r.id === +pubId);
+    const log = [s.journalPageLog,s.publicationLog].find(r => r?.pub_id === +pubId);
+    const saved = live?.checks || log?.checks || history?.checks || {};
+    const dests = live?.dests || log?.dests || history?.dests || [];
+    const manual = s.deliveryChecks?.[pubId];
+    const rows = new Map();
+    for (const d of dests) {
+      const entry = saved[d.key];
+      if (entry && (!d.source_pub_id || d.source_pub_id === +pubId))
+        rows.set(d.key, {...d, receipt:d.key.startsWith("telegram:"), ...entry});
+    }
+    for (const d of manual?.items || []) {
+      if ((rows.get(d.key)?.at || 0) > d.at) continue;
+      const current = dests.find(x => x.key === d.key);
+      if (current?.attempt && d.attempt !== current.attempt) continue;
+      rows.set(d.key, d);
+    }
+    return [...rows.values()];
+  }
   function deliveryHtml(pubId, dests) {
     if (!pubId) return "";
-    const check = S().deliveryChecks?.[pubId];
-    const tg = dests.some(d => d.key?.startsWith("telegram:") && d.key !== "telegram:group");
+    const check = S().deliveryChecks?.[pubId], items = deliveryRows(pubId);
+    const targets = dests.filter(d => !d.source_pub_id || d.source_pub_id === +pubId);
+    const tg = targets.some(d => d.key?.startsWith("telegram:") && d.key !== "telegram:group");
+    const disabled = check?.busy ? "disabled" : "";
     return `<div class="delivery-status" style="margin:12px 0;max-width:900px">
-      <button class="btn small" data-pa="delivery" data-id="${+pubId}" ${check?.busy?"disabled":""}>Проверить отправку</button>
+      <button class="btn small" data-pa="delivery" data-id="${+pubId}" ${disabled}>Проверить отправку</button>
+      ${targets.length > 1 ? `<details class="more"><summary>Проверить одного получателя</summary>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;padding:8px 0">${targets.map(d=>`<button class="btn small" data-pa="delivery-one" data-id="${+pubId}" data-key="${esc(d.key)}" ${disabled}>${esc(d.name || d.key)}</button>`).join("")}</div></details>`:""}
       ${tg?'<span class="small muted"> Telegram может загрузить до 64 МБ для сверки оригиналов.</span>':""}
-      <div role="status" class="small">${check?.busy ? "Проверяю отправку…" : check?.error ? esc(check.error) :
-        check?.items ? `<p class="muted">Состояние на ${esc(new Date(check.at*1000).toLocaleString())}</p>
-        ${check.items.map(d => `<p><b translate="no">${esc(d.name || d.key)}</b> · ${esc(deliveryText(d, check.at))}</p>`).join("")}` : ""}</div>
+      <div role="status" class="small">${check?.busy ? "Проверяю отправку…" : check?.error ? esc(check.error) : ""}
+        ${items.map(d => `<p><time class="muted">${esc(new Date(d.at*1000).toLocaleString())}</time> · <b translate="no">${esc(d.name || d.key)}</b> · ${esc(deliveryText(d, d.at))}</p>`).join("")}</div>
     </div>`;
   }
   function resendBlocked(pubId) {
-    const check = S().deliveryChecks?.[pubId];
-    const pending = check?.items?.filter(d => d.originals_pending);
-    return check?.busy || (pending?.length && pending.every(d => d.check?.expected && d.check.matched === d.check.expected));
+    const s = S(), pending = (s.pubState?.pub_id === +pubId ? s.pubState : s.hist?.find?.(r=>r.id === +pubId))?.dests?.filter(d=>d.originals_pending) || [];
+    const items = deliveryRows(pubId);
+    return s.deliveryChecks?.[pubId]?.busy || (pending.length && pending.every(d => items.some(x =>
+      (x.key === d.key || (!x.key && pending.length === 1)) && (x.verified || (x.check?.expected && x.check.matched === x.check.expected)))));
   }
   function journalHtml(pubId, location) {
     if (!pubId) return "";
@@ -469,11 +504,11 @@
       ${current ? journalDetailsHtml(log) : ""}`:''}</div></section>`;
   }
   function journalDetailsHtml(log) {
-    const labels = {created:"Создано",queued:"В очереди",running:"Выполняется",done:"Готово",error:"Ошибка"};
+    const labels = {check:"Проверка",created:"Создано",queued:"В очереди",running:"Выполняется",done:"Готово",error:"Ошибка"};
     function result(d) {
       if (d.state === "done") {
         if (d.originals_pending) {
-          const check = S().deliveryChecks?.[log.pub_id]?.items?.find(item => item.key === d.key)?.check;
+          const check = deliveryRows(log.pub_id).find(item => item.key === d.key)?.check;
           return check?.expected && check.matched === check.expected ? "Опубликовано, оригиналы найдены" : "Опубликовано, PNG ждут досылки";
         }
         return d.outcome === "prepared" ? "Черновики готовы" : "Опубликовано";
@@ -1132,6 +1167,7 @@
           ${x.state === "error" ? `<br><span class="err small">${x.outcome !== "not_sent" ? esc(unknownLabel) + " " : ""}${esc(x.message)}</span>` : ""}
           ${(() => { const m = /снимок экрана: ([\w.-]+\.png)/.exec((x.message || "") + " " + (x.note || "")); return m ? `<figure class="shot"><img src="/bdebug/${encodeURIComponent(m[1])}?t=${tok()}" alt="Снимок экрана"><figcaption class="muted small">Так выглядела страница в момент ошибки — пришлите этот снимок, если непонятно, что пошло не так.</figcaption></figure>` : ""; })()}
           ${x.note ? `<br><span class="small ${warn ? "warn" : "muted"}">${esc(x.note)}</span>` : ""}
+          ${running && st.pub_id && (sending || x.state === "queued") ? `<div><button class="btn small ghost" data-pa="cancel-dest" data-id="${+st.pub_id}" data-key="${esc(x.key)}" ${x.cancel_requested?"disabled":""}>${x.cancel_requested?"Отмена запрошена":"Отменить здесь"}</button></div>` : ""}
           ${stashDraftLinks(x)}
           ${x.stash_options && x.state === "error" && x.outcome !== "not_sent" ? '<a href="#" class="small" data-open="https://sta.sh/">Проверить черновики в Sta.sh</a>' : ""}</div>
         ${x.link && /^https?:/.test(x.link) ? `<a href="#" class="small" data-open="${esc(x.link)}">Открыть</a>` : ""}</div>`;
@@ -2687,6 +2723,19 @@
         await loading;
         return true;
       }
+      case "cancel-dest": {
+        const id = +a.dataset.id, key = a.dataset.key;
+        a.disabled = true;
+        try {
+          if (await api("post_cancel_destination", {pub_id:id,key}) && s.pubState?.pub_id === id) {
+            const target = s.pubState.dests.find(d=>d.key === key);
+            if (target) target.cancel_requested = true;
+          }
+        } catch (err) { C().toast(err.message,"error"); }
+        C().softRender();
+        return true;
+      }
+      case "delivery-one":
       case "delivery": {
         const id = +a.dataset.id, checks = s.deliveryChecks ||= {};
         if (checks[id]?.busy) return true;
@@ -2704,10 +2753,15 @@
           const resend = drawer.querySelector('[data-pa="resend"]');
           if (resend) resend.disabled = !!resendBlocked(id);
         };
-        checks[id] = {busy:true};
+        const previous = checks[id]?.items || [];
+        checks[id] = {busy:true,items:previous};
         paint();
-        try { checks[id] = await api("post_delivery_status", {pub_id:id}); }
-        catch (err) { checks[id] = {error:err.message}; }
+        try {
+          const key = a.dataset.key;
+          const res = await api("post_delivery_status", key ? {pub_id:id,key} : {pub_id:id});
+          const updated = res.items.map(item=>({...item,at:res.at}));
+          checks[id] = {items:key ? [...previous.filter(d=>d.key !== key),...updated] : updated};
+        } catch (err) { checks[id] = {error:err.message,items:previous}; }
         paint();
         return true;
       }
@@ -3077,7 +3131,7 @@
         s.publishing = false; C().render(); return true;
       }
       case "resend": if (resendBlocked(+a.dataset.id)) return true;
-        if (s.deliveryChecks?.[a.dataset.id]?.items?.some(d => d.originals_pending && d.check?.matched) &&
+        if (deliveryRows(+a.dataset.id).some(d => d.originals_pending && d.check?.matched) &&
             !confirm("Часть PNG уже найдена в Telegram. Досылка всех оригиналов может создать дубли. Продолжить?")) return true;
         try { await api("post_resend_originals", { pub_id: +a.dataset.id }); } catch (err) { C().toast(err.message, "error"); return true; }
         { const st = await api("post_state"); s.pubState = st.state; s.pubJob = st.job; } s.view = "post"; s.postMode = "progress"; await C().loadInfo(); C().startPoll(); C().render(); return true;

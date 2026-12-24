@@ -58,6 +58,19 @@ class SocialBrowser(unittest.TestCase):
         cls.pw.stop()
         cls.tmp.cleanup()
 
+    def test_read_only_permalink_checks_require_platform_and_matching_post(self):
+        from app.publish import delivery
+        for site, url, html in (
+                ('vk', 'https://vk.com/wall-10_28', '<div data-post-id="-10_28">post</div>'),
+                ('reddit', 'https://www.reddit.com/r/FurAI/comments/abc123/art/', '<shreddit-post id="t3_abc123">post</shreddit-post>'),
+                ('joyreactor', 'https://joyreactor.cc/post/123', '<div id="postContainer123">post</div>'),
+                ('x', 'https://x.com/artist/status/123', '<article data-testid="tweet"><a href="/artist/status/123"><time>today</time></a></article>')):
+            with self.subTest(site=site), self.fixture(site) as page:
+                page.route('**/*', lambda route: route.fulfill(content_type="text/html", body=html))
+                self.assertTrue(delivery._browser(site, url))
+                self.assertFalse(delivery._browser(site, url.replace("https://", "https://wrong.invalid/")))
+                self.assertFalse(delivery._browser(site, url.replace("https://", "http://")))
+
     @contextmanager
     def fixture(self, platform, html=None):
         context = self.browser.new_context()

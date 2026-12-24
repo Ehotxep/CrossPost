@@ -16,6 +16,10 @@ CREATE TABLE IF NOT EXISTS saved_drafts (
 CREATE TABLE IF NOT EXISTS image_fingerprints (
     key TEXT PRIMARY KEY, path TEXT, mtime INTEGER, size INTEGER, hash TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS publication_checks (
+    pub_id INTEGER NOT NULL, dest TEXT NOT NULL, attempt TEXT NOT NULL, at REAL NOT NULL,
+    result TEXT NOT NULL, verified INTEGER NOT NULL, PRIMARY KEY(pub_id, dest, attempt)
+);
 CREATE TABLE IF NOT EXISTS publication_events (
     id INTEGER PRIMARY KEY AUTOINCREMENT, pub_id INTEGER NOT NULL,
     at TEXT NOT NULL, dest TEXT, state TEXT, message TEXT

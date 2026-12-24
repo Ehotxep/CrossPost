@@ -7,6 +7,8 @@
   signature  — добавлять подпись (по умолчанию да)
   exclude    — ключи мест, выключенных вручную для этого поста
 """
+from contextlib import contextmanager
+import uuid
 import hashlib
 import json
 import os
@@ -24,7 +26,7 @@ from app.publish import settings as S
 from app.publish import e6ai as E6
 from app.publish import booru as B
 from app.publish import hashtags as HT
-from app.publish import prep, tg_bot, uploads
+from app.publish import delivery, prep, tg_bot, uploads
 from app.publish.tg_mt import BotSessionBusy, PngUnconfirmed
 from core.common import PlatformError, NotPublishedError
 from core.images import load_original
@@ -688,6 +690,12 @@ def start(draft: dict, report) -> None:
                        "draft": draft, "dests": dests, "skipped": [d for d in p["dests"] if not d["will"]],
                        "running": True, "kind": p["kind"]})
     _save_pub()
+    with _exclusive(state()["pub_id"]):
+        _prepare_history(draft, files)
+        _run(draft, report, only=None)
+
+
+def _prepare_history(draft, files):
     try:   # постоянная миниатюра — история не зависит от того, где лежат файлы
         from app.publish import storage
         storage.make_pub_thumb(state()["pub_id"], files)
@@ -700,13 +708,17 @@ def start(draft: dict, report) -> None:
     except Exception:
         from app.applog import log
         log("публикация: не удалось сохранить прогноз")
-    _run(draft, report, only=None)
 
 
 def extend(draft: dict, report) -> None:
     """Дослать опубликованный пост на площадки, куда он не ушёл. Остаётся ОДНА публикация: в истории и календаре —
     одна запись, у которой просто прибавились места."""
     pub_id = int(draft["extend"])
+    with _exclusive(pub_id):
+        return _extend(draft, report, pub_id)
+
+
+def _extend(draft, report, pub_id):
     row = _pub_row(pub_id)
     if not row:
         raise PlatformError("Публикация не найдена")
@@ -760,6 +772,12 @@ def _retry_originals(key, d, tg, ch, media, res, report, max_wait=None, progress
                  journal_event=left == pause)
             report(message=f"{d['name']}: ждём перед повтором…")
             time.sleep(1)
+        live = state() or {}
+        evidence = delivery.saved(live.get("pub_id"), live.get("dests", [])).get(key, {})
+        if evidence.get("verified"):
+            return dict(res, originals_failed=False, note="Все оригиналы найдены. Досылка не нужна")
+        if evidence.get("check", {}).get("matched"):
+            return dict(res, originals_failed=True, note="Часть PNG уже найдена. Автоматический повтор остановлен.")
         report(message=f"{d['name']}: догружаю PNG…")
         _set(key, message=f"догружаю PNG-оригиналы (попытка {attempt + 1})…", progress=0.6)
         try:
@@ -782,9 +800,6 @@ def _retry_originals(key, d, tg, ch, media, res, report, max_wait=None, progress
 
 def _load_pub(pub_id: int) -> None:
     """Загружает опубликованный пост из истории в текущее состояние (после перезапуска программы)."""
-    st = state()
-    if st and st.get("pub_id") == int(pub_id):
-        return
     row = _pub_row(pub_id)
     if not row:
         raise PlatformError("Публикация не найдена")
@@ -797,6 +812,116 @@ def _load_pub(pub_id: int) -> None:
         _state.update({"pub_id": int(pub_id), "created": row["created"], "title": row["title"] or "", "text": row["text"] or "",
                        "rating": row["rating"], "files": json.loads(row["files"] or "[]"), "draft": draft or {},
                        "dests": B.destinations(row["dests"]), "skipped": [], "running": False, "kind": ""})
+
+
+def cancel_destination(pub_id, key):
+    """Cancel only the selected target of the current job, never a later publication."""
+    with _state_lock:
+        if not _state.get("running") or _state.get("pub_id") != pub_id:
+            return False
+        for d in _state["dests"]:
+            if d["key"] != key:
+                continue
+            if d["state"] not in ("queued", "running") and not d.get("resending"):
+                return False
+            d["cancel_requested"] = True
+            return True
+    return False
+
+
+class _TargetCancelled(Cancelled):
+    pass
+
+
+def _check_target(key):
+    with _state_lock:
+        if any(d["key"] == key and d.get("cancel_requested") for d in _state["dests"]):
+            raise _TargetCancelled()
+
+
+def _publication_lock(pub_id):
+    from app.telegram.backend import SessionLock
+    return SessionLock(data_dir() / f"publication-{int(pub_id)}.lock")
+
+
+@contextmanager
+def _exclusive(pub_id):
+    if not pub_id:
+        yield
+        return
+    lock = _publication_lock(pub_id)
+    if not lock.try_acquire():
+        raise PlatformError("Публикация ещё выполняется в другом окне или фоновом процессе")
+    try:
+        yield
+    finally:
+        lock.release()
+
+
+def recover_interrupted():
+    """Only recover abandoned sends. A separate worker can still own the publication."""
+    for row in db.query("""SELECT id,dests FROM publications WHERE
+                           EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(dests) THEN dests ELSE '[]' END)
+                           WHERE json_extract(value,'$.state') IN ('queued','running')
+                              OR json_extract(value,'$.resending')=1)"""):
+        lock = _publication_lock(row["id"])
+        if not lock.try_acquire():
+            continue
+        try:
+            dests = json.loads(row["dests"])
+            for d in dests:
+                if not isinstance(d, dict) or not d.get("key"):
+                    continue
+                if d.get("state") not in ("running", "queued") and not d.get("resending"):
+                    continue
+                d.pop("cancel_requested", None)
+                d.pop("resending", None)
+                if d.get("message_ids") and d["key"].startswith("telegram:"):
+                    d.update(state="done", outcome="sent", message="")
+                elif d["state"] == "queued" and d.get("attempt") and not (d.get("post_refs") or d.get("da_works")):
+                    d.update(state="error", outcome="not_sent", message="Отправка прервана до запуска")
+                else:
+                    # Old builds did not always checkpoint before the first network request.
+                    d.update(state="error", outcome="unknown", message="Отправка прервана. Проверьте площадку перед повтором.")
+            with db.tx() as c:
+                c.execute("UPDATE publications SET dests=? WHERE id=? AND dests=?",
+                          (json.dumps(dests, ensure_ascii=False), row["id"], row["dests"]))
+        finally:
+            lock.release()
+
+
+STALL_SECONDS = 60
+
+
+def _watch_delivery(pub_id, stop):
+    seen = {}
+    while not stop.wait(2):
+        st = state() or {}
+        if st.get("pub_id") != pub_id or not st.get("running"):
+            return
+        for d in st.get("dests", []):
+            at, key = d.get("activity_at"), d["key"]
+            if not at or not (d["state"] == "running" or d.get("resending")):
+                continue
+            if time.time() - at < STALL_SECONDS or seen.get(key) == at:
+                continue
+            seen[key] = at
+            try:
+                delivery_status(pub_id, tg_bot.TG_SERVICE, key, automatic=True)
+            except Exception:
+                from app.applog import log
+                log("Не удалось проверить задержавшуюся отправку")
+
+
+@contextmanager
+def _watching(pub_id):
+    stop = threading.Event()
+    if pub_id:
+        threading.Thread(target=_watch_delivery, args=(pub_id, stop), daemon=True, name="check-stalled").start()
+    try:
+        yield
+    finally:
+        stop.set()
 
 
 def _fingerprint(data):
@@ -816,20 +941,26 @@ def _legacy_originals(row):
         return []  # At least one of the originals has expired.
 
 
-def delivery_status(pub_id, tg):
+def delivery_status(pub_id, tg, key=None, automatic=False):
     """Read-only snapshot. Never load history into the running publisher or start a retry."""
     row = _pub_row(pub_id)
     if not row:
         raise PlatformError("Публикация не найдена")
     live = state() or {}
     active = live.get("pub_id") == pub_id and live.get("running")
+    if automatic and not active:
+        return None
     dests = live["dests"] if active else B.destinations(row["dests"])
+    if key is not None:
+        dests = [d for d in dests if d["key"] == key]
+        if not dests:
+            raise PlatformError("Получатель не найден")
     checked_at = time.time()
     items, posts = [], []
     legacy = None
     for d in dests:
         key = d["key"]
-        item = {k: d[k] for k in ("key", "name", "state", "outcome", "originals_pending") if k in d}
+        item = {k: d[k] for k in ("key", "name", "state", "outcome", "originals_pending", "attempt") if k in d}
         items.append(item)
         if active and (d["state"] == "running" or (d.get("originals_pending") and d.get("message"))):
             item.update(sending=True, progress=d.get("progress", 0), message=mask_secrets(d.get("message") or ""),
@@ -838,9 +969,12 @@ def delivery_status(pub_id, tg):
             item["receipt"] = True
             posts.append(d)
 
+    other = [d for d in dests if not d["key"].startswith("telegram:") and d["state"] != "queued"
+             and d.get("outcome") != "not_sent"]
+    checks = delivery.check_many(other)
     if posts:
         try:
-            configured = bool(tg.keys())
+            configured = bool(tg and tg.keys())
             requests = []
             for d in posts:
                 hashes = d.get("original_hashes")
@@ -861,16 +995,41 @@ def delivery_status(pub_id, tg):
                                  results.get(item["key"], {"error": "unavailable"}))
                 if item.get("originals_pending") and legacy == [] and item["check"].get("post") and not item["check"].get("expected"):
                     item["check"]["error"] = "missing_originals"
+    for item, dest in zip(items, dests):
+        if item["key"] in checks:
+            item["check"] = checks[item["key"]]
+        if automatic and "check" not in item:
+            item["check"] = {"error": "no_receipt"}
+        if item.get("check"):
+            delivery.save(pub_id, item["key"], dest.get("attempt", ""), checked_at, item["check"])
+        if automatic:
+            from app.publish import journal
+            check = item.get("check", {})
+            msg = "Автопроверка после минуты без изменений. "
+            msg += ("Публикация найдена" if check.get("confirmed") or check.get("post")
+                    else "Результат не подтверждён. Повтор не запускался")
+            journal.record(pub_id, item["key"], "check", msg)
+    receipts = delivery.saved(pub_id, dests)
+    for item in items:
+        if receipts.get(item["key"], {}).get("verified"):
+            item["verified"] = True
     return {"pub_id": pub_id, "at": checked_at, "items": items}
 
 
 def resend_originals(pub_id: int, report) -> None:
     """Дослать PNG-оригиналы к уже вышедшим постам Telegram. Новых постов не создаёт."""
+    with _exclusive(pub_id), _watching(pub_id):
+        _resend(pub_id, report)
+
+
+def _resend(pub_id, report):
     _load_pub(pub_id)
     st = state()
     cfg = S.load()
     tg = cfg["telegram"]
-    todo = [d for d in st["dests"] if d.get("originals_pending") and d.get("message_ids")]
+    checks = delivery.saved(pub_id, st["dests"])
+    todo = [d for d in st["dests"] if d.get("originals_pending") and d.get("message_ids")
+            and not checks.get(d["key"], {}).get("verified")]
     if not todo:
         raise PlatformError("Досылать нечего — все PNG уже отправлены")
     draft = st.get("draft") or {}
@@ -887,11 +1046,16 @@ def resend_originals(pub_id: int, report) -> None:
         raise PlatformError("Файлы поста уже удалены (они хранятся неделю после публикации) — PNG придётся добавить вручную")
     from core import retry as network_retry
     _set(running=True)
-    network_retry.set_cancel_check(lambda: report())
+    def poll():
+        _check_target(key)
+        report()
+
+    network_retry.set_cancel_check(poll)
     try:
         for i, d in enumerate(todo):
             key = d["key"]
-            _set(key, message="догружаю PNG-оригиналы…", progress=0.0)
+            _set(key, message="догружаю PNG-оригиналы…", progress=0.0, resending=True, cancel_requested=False)
+            _save_pub()
             try:
                 report(message=f"{d['name']}: PNG…", progress=i / len(todo))
                 chs = tg["channels"]
@@ -903,11 +1067,16 @@ def resend_originals(pub_id: int, report) -> None:
 
                 res = tg_bot.send_originals_only(tg, ch, originals, d["chat_id"], int(d["message_ids"][0]),
                                                  lambda m, _k=key: _set(_k, message=m + "…"), oids, progress=png_progress)
+            except _TargetCancelled:
+                _set(key, message="", note="Досылка отменена. Проверьте Telegram перед досылкой PNG.")
+                continue
             except Cancelled:
                 _set(key, message="", note="Досылка отменена. Проверьте Telegram перед досылкой PNG.")
                 raise
             except Exception as e:  # noqa: BLE001
                 res = {"ok": False, "note": mask_secrets(f"⚠ PNG не отправлены: {e}")}
+            finally:
+                _set(key, resending=False, cancel_requested=False)
             if res["ok"]:
                 note = res["note"] + (f" · {len(lost)} файл(ов) уже удалено, их PNG нет" if lost else "")
                 _set(key, message="", originals_pending=False, note=note, progress=1.0)
@@ -928,6 +1097,12 @@ def needs_verification(dest: dict) -> bool:
 
 
 def retry(report, confirm_unknown: bool = False, pub_id: int | None = None) -> None:
+    pid = int(pub_id) if pub_id is not None else (state() or {}).get("pub_id")
+    with _exclusive(pid):
+        return _retry(report, confirm_unknown, pid)
+
+
+def _retry(report, confirm_unknown, pub_id):
     if pub_id is not None:
         row = _pub_row(int(pub_id))
         if not row:
@@ -947,18 +1122,38 @@ def retry(report, confirm_unknown: bool = False, pub_id: int | None = None) -> N
         if d["state"] == "error" and d.get("message_ids") and d["key"].startswith("telegram:") and d["key"] != "telegram:group":
             _set(d["key"], state="done", message="", originals_pending=True)
     st = state()
-    failed = [d["key"] for d in st["dests"] if d["state"] == "error" and (confirm_unknown or not needs_verification(d))]
+    checks = delivery.saved(pub_id, st["dests"])
+    failed = [d["key"] for d in st["dests"] if d["state"] == "error"
+              and not checks.get(d["key"], {}).get("verified") and (confirm_unknown or not needs_verification(d))]
     if not failed:
+        if any(d["state"] == "error" and checks.get(d["key"], {}).get("verified") for d in st["dests"]):
+            raise PlatformError("Публикация уже найдена. Повтор остановлен.")
         if any(d.get("originals_pending") for d in st["dests"]):
-            return resend_originals(st["pub_id"], report)
+            with _watching(st["pub_id"]):
+                return _resend(st["pub_id"], report)
         raise PlatformError("Нет мест для безопасного повтора. Проверьте площадки: возможно, пост уже опубликован.")
     for k in failed:
-        _set(k, state="queued", message="", note="", outcome=None)
+        if k in B.PLATFORMS:
+            target = next(d for d in st["dests"] if d["key"] == k)
+            refs = list(target.get("post_refs") or [])
+            recovered = checks.get(k, {}).get("check", {}).get("recovered", {})
+            while str(len(refs)) in recovered:
+                pid = int(recovered[str(len(refs))])
+                refs.append(dict(post_id=pid, url=f"{S.BOORU[k]}/posts/{pid}", duplicate=True,
+                                 sent_at=st["created"]))
+            _set(k, post_refs=refs)
+        _set(k, state="queued", message="", note="", outcome=None, cancel_requested=False)
     _set(running=True)
     _run(st["draft"], report, only=set(failed))
 
 
 def _run(draft, report, only):
+    pid = (state() or {}).get("pub_id")
+    with _watching(pid):
+        _send(draft, report, only)
+
+
+def _send(draft, report, only):
     from app.publish.templates import effective
     cfg = effective(S.load(), draft)
     st = state()
@@ -971,6 +1166,9 @@ def _run(draft, report, only):
         fl = [f for f in all_files if f["id"] in keep]
         return fl, (_kind(fl) if fl else "images")
     todo = [d for d in st["dests"] if only is None or d["key"] in only]
+    for dest in todo:
+        _set(dest["key"], attempt=uuid.uuid4().hex)
+    _save_pub()
     total = max(len(todo), 1)
     media_cache = {}
 
@@ -1029,8 +1227,15 @@ def _run(draft, report, only):
         media_cache[platform] = m
         return m
 
+    overall_report = report
+
     def one(n, d):
             key = d["key"]
+
+            def report(**kw):
+                _check_target(key)
+                overall_report(**kw)
+
             files, kind = _sel(d.get("platform") or key.split(":")[0])
             started = False
             booru_uploading = False
@@ -1040,6 +1245,8 @@ def _run(draft, report, only):
                 _set(_key, progress=frac)
                 cur = state()["dests"]
                 try:
+                    if frac >= 1:
+                        return  # Persist a successful submit even if cancellation just arrived.
                     report(progress=sum((1.0 if x["state"] in ("done", "error") else float(x.get("progress") or 0)) for x in cur if x["key"] in keys) / total)
                 except Cancelled:   # прогресс зовут из потоков загрузки (asyncio): туда BaseException пускать нельзя
                     raise _Stop("отменено")
@@ -1055,10 +1262,12 @@ def _run(draft, report, only):
                 report(message=f"{d['name']}…")   # здесь же останавливает «Отмена», пока место ещё не началось
                 started = True
                 _set(key, state="running", message="готовлю файлы…", progress=0.0, outcome="unknown")
+                _save_pub()  # Crash after this point must never be treated as a queued, safe retry.
                 if not files:
                     raise PlatformError("для этой площадки нет файлов с подходящей меткой версии")
                 if kind == "mixed":
                     raise PlatformError("GIF и видео публикуются по одному, без картинок рядом")
+                _check_target(key)
                 if key.startswith("telegram:") and key != "telegram:group":
                     tg = cfg["telegram"]
                     ch = tg["channels"][int(key.split(":")[1])]
@@ -1124,11 +1333,16 @@ def _run(draft, report, only):
                     post = core_common.Post(text=signed_text(cfg, draft, "discord"), title=title_for(cfg, draft, "discord"), mature=mature)
                     media = media_for("discord", lambda m: _set(key, message=m + "…"))
                     _set(key, message="отправляю…"); prog(0.3)
-                    D.post(dict(dc, webhook_urls=[w["url"]]), media, post)
+                    receipt = {}
+                    D.post(dict(dc, webhook_urls=[w["url"]], _receipt=receipt), media, post)
+                    _set(key, discord_receipt=receipt)
                     _set(key, state="done", message="", note="отправлено в канал")
                 elif key in B.PLATFORMS:
-                    e6 = cfg[key]
+                    e6 = dict(cfg[key])
                     if not e6.get("enabled") or not e6.get("username") or not e6.get("api_key"):
+                        if not d.get("post_refs"):
+                            _set(key, state="error", outcome="not_sent", message="Площадка выключена или не подключена")
+                            raise _Done()
                         raise NotPublishedError(f"{E6.name(e6)}: площадка выключена или не подключена")
                     cur = state()
                     sources = B.sources_for(cfg, key, cur["dests"])
@@ -1137,8 +1351,24 @@ def _run(draft, report, only):
                         e_title, t, _ = variant(cfg, draft, key)
                         desc = ((f"[b]{e_title}[/b]\n" if e_title else "") + t).strip()
                     parent, first, dup, recovered = None, None, 0, 0
-                    post_refs = []
+                    post_refs = list(d.get("post_refs") or [])
+                    ids = [f["id"] for f in files]
+                    if post_refs and d.get("file_ids") != ids:
+                        raise PlatformError("Состав файлов изменился. Проверьте уже опубликованные работы.")
+                    _set(key, file_ids=ids)
+                    hashes = dict(d.get("booru_hashes") or {})
+
+                    def checkpoint_hash(digest):
+                        hashes[str(i)] = digest
+                        _set(key, booru_hashes=dict(hashes))
+                        _save_pub()
+
+                    e6["_on_digest"] = checkpoint_hash
                     for i, f in enumerate(files):
+                        if i < len(post_refs):
+                            parent = parent or post_refs[i]["post_id"]
+                            first = first or post_refs[i]["url"]
+                            continue
                         _set(key, message=f"загружаю оригинал {i + 1} из {len(files)}…")
                         tags6 = e6_tags(cfg, draft, f["id"], key)
                         if kind in ("gif", "video"):
@@ -1232,7 +1462,17 @@ def _run(draft, report, only):
                         _set(key, stash_drafts=items)
                         _save_pub()
 
-                    kwargs = {"already": current.get("stash_drafts", {}), "confirmed": checkpoint} if paid else {}
+                    ids = [f["id"] for f in files]
+                    if (current.get("da_works") or current.get("stash_drafts")) and current.get("file_ids", ids) != ids:
+                        raise PlatformError("Состав файлов изменился. Проверьте DeviantArt.")
+                    _set(key, file_ids=ids)
+
+                    def published(items):
+                        _set(key, da_works=items, deviation_ids=[x["id"] for x in items.values() if x["id"]])
+                        _save_pub()
+
+                    kwargs = {"already": current.get("stash_drafts" if paid else "da_works", {}),
+                              "confirmed": checkpoint if paid else published}
                     urls = DA.publish(da, up, title_for(cfg, draft, "deviantart"), signed_text(cfg, draft, "deviantart"), tags,
                                       draft["rating"], progress=prog, **kwargs)
                     if paid:
@@ -1317,6 +1557,8 @@ def _run(draft, report, only):
                     if current.get("post_refs"):
                         _set(key, state="error", outcome="unknown", message="Отменено — часть файлов уже опубликована",
                              link=current.get("link") or current["post_refs"][0]["url"])
+                    elif current.get("da_works"):
+                        _set(key, state="error", outcome="unknown", message="Отменено — часть работ уже опубликована")
                     elif not started or isinstance(e, E6.UploadCancelled) or (key in B.PLATFORMS and not booru_uploading):
                         _set(key, state="error", outcome="not_sent", message="Отменено — не отправлено")
                     else:
@@ -1334,6 +1576,7 @@ def _run(draft, report, only):
             current = next(x for x in state()["dests"] if x["key"] == key)
             if needs_verification(current) and not current.get("post_refs"):
                 _set(key, note="⚠ Возможно, опубликовано. Проверьте площадку перед повтором.")
+            _set(key, cancel_requested=False)
             if key in posted:
                 posted[key].set()   # и при ошибке — чтобы пересылка в группу не ждала вечно
             _save_pub()
@@ -1348,8 +1591,14 @@ def _run(draft, report, only):
         try:
             med = media_for("telegram")
             report(message="Загружаю PNG-оригиналы в Telegram…")
-            tg_bot.wait_originals(tgc, med["originals"], med["original_ids"], UNATTENDED_WAIT if draft.get("_scheduled_run") else None,
-                                  lambda f, msg: report(progress=0.5 * f, message=msg))
+            def on_preupload(f, msg):
+                if not any(d["key"].startswith("telegram:") and d["key"] != "telegram:group"
+                           and not d.get("cancel_requested") and d["state"] == "queued" for d in state()["dests"]):
+                    raise PlatformError("Отправка в Telegram отменена до публикации")
+                report(progress=0.5 * f, message=msg)
+
+            tg_bot.wait_originals(tgc, med["originals"], med["original_ids"],
+                                  UNATTENDED_WAIT if draft.get("_scheduled_run") else None, on_preupload)
         except PlatformError as e:   # без оригиналов пост в Telegram не выходит; остальные площадки идут как обычно
             for d in list(todo):
                 if d["key"].startswith("telegram:"):
@@ -1365,19 +1614,41 @@ def _run(draft, report, only):
         for d in todo:
             _set(d["key"], message="")
 
-    # Порядок: все лёгкие посты сразу и параллельно (каналы Telegram, Discord, ВК), PNG-оригиналы в Telegram
-    # догружаются следом внутри своих потоков, пересылка в группу ждёт только сам пост, e6ai — последним
-    # (ему нужны ссылки на вышедшие посты для источников).
-    from concurrent.futures import ThreadPoolExecutor
+    # Booru sources need the public post URL, not completion of its PNG replies.
+    from concurrent.futures import ThreadPoolExecutor, wait
     keys = {d["key"] for d in todo}
     posted = {d["key"]: threading.Event() for d in todo if d["key"].startswith("telegram:") and d["key"] != "telegram:group"}
     first_wave = [(n, d) for n, d in enumerate(todo) if d["key"] not in B.PLATFORMS]
     last = [(n, d) for n, d in enumerate(todo) if d["key"] in B.PLATFORMS]
-    if first_wave:
-        with ThreadPoolExecutor(max_workers=len(first_wave), thread_name_prefix="publish") as ex:
-            list(ex.map(lambda nd: one(*nd), first_wave))
-    for n, d in last:
+
+    def after_sources(n, d, earlier):
+        # Only depend on earlier sites to avoid cycles when two boards cite each other.
+        options = cfg[d["key"]]
+        selected = options.get("source_platforms") or {}
+        if options.get("with_sources", True):
+            for source, future in earlier.items():
+                platform = source.split(":")[0]
+                if source == "telegram:group" or platform == "discord" or not selected.get(platform, True):
+                    continue
+                while not future.done():
+                    try:
+                        _check_target(d["key"])
+                        overall_report()
+                    except Cancelled:
+                        return one(n, d)  # Normalise cancellation with the other targets.
+                    if source in posted:
+                        if posted[source].wait(.2):
+                            break
+                    else:
+                        wait([future], timeout=.2)
         one(n, d)
+
+    with ThreadPoolExecutor(max_workers=max(1, len(todo)), thread_name_prefix="publish") as ex:
+        futures = {d["key"]: ex.submit(one, n, d) for n, d in first_wave}
+        for n, d in last:
+            futures[d["key"]] = ex.submit(after_sources, n, d, dict(futures))
+        for future in futures.values():
+            future.result()
     _set(running=False)
     _save_pub()
     st = state()
@@ -1419,9 +1690,16 @@ def _friendly(key: str, msg: str) -> str:
 
 def history(limit: int = 50) -> list[dict]:
     rows = db.query("SELECT * FROM publications ORDER BY id DESC LIMIT ?", (limit,))
+    checks = {}
+    for entry in db.query("SELECT * FROM publication_checks WHERE pub_id IN (SELECT id FROM publications ORDER BY id DESC LIMIT ?)", (limit,)):
+        checks.setdefault(entry["pub_id"], {})[(entry["dest"], entry["attempt"])] = entry
     for r in rows:
         r["files"] = json.loads(r["files"] or "[]")
         r["dests"] = B.destinations(r["dests"])
+        for d in r["dests"]:
+            entry = checks.get(r["id"], {}).get((d["key"], d.get("attempt", "")))
+            if entry:
+                r.setdefault("checks", {})[d["key"]] = delivery.unpack(entry)
         r.pop("draft", None)
     return rows
 

@@ -171,6 +171,132 @@ class PublicationSafety(unittest.TestCase):
                 if confirmed in responses:
                     self.assertEqual(first["link"], confirmed["url"])
 
+    def test_telegram_post_releases_floofgens_before_png_and_cancel_is_local(self):
+        from types import SimpleNamespace
+        runner = self.runner
+        cfg = runner.S.load()
+        cfg["telegram"].update(channels=[{"id":"-1001", "originals":"reply"}], originals_first=False)
+        cfg["floofgens"].update(enabled=True, username="test", api_key="test", with_sources=True,
+                                source_platforms={"telegram":True})
+        draft = {"rating":"sfw", "signature":False}
+        runner._state.update(created="2026-01-01", title="", text="", rating="sfw", files=[], draft=draft, running=True,
+                             dests=[dict(key=k, platform=k.split(":")[0], name=k, state="queued")
+                                    for k in ("telegram:0", "floofgens")])
+        runner._save_pub()
+        pid = runner.state()["pub_id"]
+        file = dict(id="fixture", path=Path("art.png"), name="art.png", kind="image")
+        ready = threading.Event()
+        observations = []
+        def publish(*args):
+            args[-1](dict(chat_id="-1001", link="https://t.me/fixture/42", message_ids=[42]))
+            observations.append(ready.wait(3))
+            from core.retry import check_cancel
+            check_cancel()
+            return {}
+        def upload(*args):
+            observations.append(args[4])
+            observations.append(runner.cancel_destination(pid+1, "telegram:0"))
+            observations.append(runner.cancel_destination(pid, "telegram:0"))
+            ready.set()
+            return dict(url="https://floofgens.net/posts/123", post_id=123, duplicate=True)
+        with patch.object(runner.S, "load", return_value=cfg), patch.object(runner, "_files", return_value=[file]), \
+             patch.object(runner.prep, "get_light", return_value=SimpleNamespace()), \
+             patch.object(runner, "load_original", return_value=SimpleNamespace(data=b"png")), \
+             patch.object(runner.tg_bot, "publish_channel", side_effect=publish), \
+             patch.object(runner, "e6_tags", return_value=[]), patch.object(runner.E6, "upload", side_effect=upload):
+            runner._run(draft, Mock(), None)
+        self.assertEqual(observations, [["https://t.me/fixture/42"],False,True,True])
+        tg, fg = runner.state()["dests"]
+        self.assertTrue(tg["originals_pending"])
+        self.assertEqual((tg["state"],fg["state"]), ("done","done"))
+
+    def test_stalled_check_runs_once_and_verified_file_blocks_retry_after_restart(self):
+        runner = self.runner
+        runner._state.update(created="2026-01-01", title="", text="", rating="sfw", files=[], draft={"rating":"sfw"},
+                             running=True, dests=[dict(key="floofgens",name="FG",state="running",attempt="abc",
+                                                       activity_at=time.time()-90,file_ids=["foo"],booru_hashes={"0":"a"*32})])
+        runner._save_pub()
+        pid = runner.state()["pub_id"]
+        stop = Mock()
+        stop.wait.side_effect = [False,False,True]
+        cfg = runner.S.load()
+        cfg["modules"]["floofgens"] = True
+        cfg["floofgens"].update(enabled=True, username="test", api_key="secret")
+        with patch.object(runner.S, "load", return_value=cfg), \
+             patch.object(runner.E6, "_find_uploaded_file", return_value={"post_id":111}) as search:
+            runner._watch_delivery(pid,stop)
+        search.assert_called_once()
+        runner._state.clear()
+        with runner._exclusive(pid):
+            runner.recover_interrupted()
+            self.assertEqual(json.loads(runner._pub_row(pid)["dests"])[0]["state"],"running")
+        runner.recover_interrupted()
+        from app.publish import journal
+        saved = journal.detail(pid)
+        self.assertTrue(saved["checks"]["floofgens"]["verified"])
+        self.assertEqual(saved["dests"][0]["outcome"],"unknown")
+        self.assertNotIn("secret",json.dumps(saved))
+        with patch.object(runner, "_run") as send, self.assertRaises(runner.PlatformError):
+            runner.retry(Mock(), confirm_unknown=True, pub_id=pid)
+        send.assert_not_called()
+
+    def test_booru_retry_continues_after_last_confirmed_file(self):
+        runner = self.runner
+        cfg = runner.S.load()
+        cfg["floofgens"].update(enabled=True, username="test", api_key="test")
+        draft = dict(rating="sfw", signature=False)
+        files = [dict(id=str(i),path=Path(str(i)+".png"),name=str(i)+".png",kind="image") for i in range(2)]
+        runner._state.update(created="2026-01-01", title="", text="", rating="sfw", files=[], draft=draft,
+                             dests=[dict(key="floofgens",name="FG",state="error",outcome="unknown",file_ids=["0","1"],
+                                         post_refs=[dict(post_id=123,url="https://floofgens.net/posts/123")])])
+        runner._save_pub()
+        with patch.object(runner.S, "load", return_value=cfg), patch.object(runner, "_files", return_value=files), \
+             patch.object(runner,"e6_tags", return_value=[]), patch.object(runner.E6, "upload",
+                 return_value=dict(url="https://floofgens.net/posts/124",post_id=124,duplicate=True)) as upload:
+            runner.retry(Mock(),confirm_unknown=True)
+        self.assertEqual(upload.call_count,1)
+        self.assertEqual((upload.call_args.args[1], upload.call_args.args[6]),("1.png",123))
+        self.assertEqual([r["post_id"] for r in runner.state()["dests"][0]["post_refs"]],[123,124])
+
+    def test_read_only_checks_match_exact_receipts_and_do_not_store_secrets(self):
+        from app.publish import delivery
+        from platforms import discord
+        from types import SimpleNamespace
+        cfg = self.runner.S.load()
+        hook = "https://discord.com/api/webhooks/55/private_token"
+        cfg["discord"]["webhooks"] = [{"url":hook}]
+        receipt = {}
+        msg = dict(id="123",channel_id="88",webhook_id="55",attachments=[dict(id="77")])
+        image = SimpleNamespace(name="file.png",data=b"png",mime="image/png")
+        with patch("core.retry.post", return_value=Mock(status_code=200)), patch.object(discord,"check_json",return_value=msg):
+            discord.post(dict(webhook_urls=[hook], _receipt=receipt), [image], SimpleNamespace(title="",text="t",mature=False))
+        self.assertNotIn("private_token",json.dumps(receipt))
+        dest = dict(key="discord:0",discord_receipt=receipt)
+        uri="at://did:plc:fixture/app.bsky.feed.post/123"
+        cfg["vk"].update(method="api",access_token="test")
+        with patch.object(delivery,"_get") as get, patch("platforms.deviantart._token",return_value="test"):
+            get.return_value=msg
+            self.assertTrue(delivery.probe(cfg,dest)["confirmed"])
+            get.return_value=dict(msg,attachments=[])
+            self.assertFalse(delivery.probe(cfg,dest)["confirmed"])
+            get.return_value={"posts":[{"uri":uri+"4"}]}
+            self.assertFalse(delivery.probe(cfg,dict(key="bluesky",uri=uri))["confirmed"])
+            get.return_value={"posts":[{"uri":uri}]}
+            self.assertTrue(delivery.probe(cfg,dict(key="bluesky",uri=uri))["confirmed"])
+            get.return_value={"response":{"items":[{"id":123,"owner_id":-10}]}}
+            self.assertTrue(delivery.probe(cfg,dict(key="vk",link="https://vk.com/wall-10_123"))["confirmed"])
+            get.return_value={"metadata":[{"deviationid":"abc"}]}
+            self.assertFalse(delivery.probe(cfg,dict(key="deviantart",deviation_ids=["abc","def"]))["confirmed"])
+            self.assertEqual(delivery.probe(cfg,dict(key="deviantart",outcome="prepared")),{"error":"draft"})
+            for site in ("e6ai", "floofgens", "e621"):
+                cfg["modules"][site]=True
+                legacy = dict(key=site, state="error", post_refs=[{"post_id":123}])
+                self.assertFalse(delivery.probe(cfg, legacy).get("confirmed"))
+                get.return_value={"post":{"id":123,"flags":{"deleted":True}}}
+                self.assertFalse(delivery.probe(cfg,dict(key=site,state="done",post_refs=[{"post_id":123}]))["confirmed"])
+                get.return_value={"post":{"id":123}}
+                self.assertTrue(delivery.probe(cfg,dict(key=site,state="done",post_refs=[{"post_id":123}]))["confirmed"])
+
     def test_delivery_snapshot_does_not_publish_or_switch_jobs(self):
         runner, tg = self.runner, Mock()
         tg.keys.return_value = None

@@ -54,4 +54,9 @@ def detail(pub_id):
         for key in ("message", "note"):
             if d.get(key):
                 d[key] = mask_secrets(d[key])
-    return {"pub_id": pub_id, "events": read(pub_id), "dests": shown}
+    from app.publish import delivery
+    checks = delivery.saved(pub_id, dests)
+    result = {"pub_id": pub_id, "events": read(pub_id), "dests": shown}
+    if checks:
+        result["checks"] = checks
+    return result

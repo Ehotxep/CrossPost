@@ -133,7 +133,8 @@ def sources_for(cfg, site, rows):
         if platform not in settings.PLATFORM_MODULES or platform == site or selected.get(platform, True) is not True:
             continue
         link = dest.get('link')
-        if dest.get('state') != 'done' or not isinstance(link, str):
+        posted = (platform == 'telegram' and dest.get('state') == 'running' and dest.get('message_ids'))
+        if (dest.get('state') != 'done' and not posted) or not isinstance(link, str):
             continue
         link = link.strip()
         try:

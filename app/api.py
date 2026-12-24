@@ -16,6 +16,8 @@ class Api:
         self.jobs = Jobs()
         self.window = None  # окно pywebview, если приложение запущено в окне
         self.tg = TgService()
+        from app.publish import runner
+        runner.recover_interrupted()
 
     def call(self, name: str, args: dict):
         from app import backups
@@ -1318,9 +1320,13 @@ class Api:
         from app.publish import journal
         return journal.publications(offset, problems_only)
 
-    def post_delivery_status(self, pub_id: int):
+    def post_delivery_status(self, pub_id: int, key: str | None = None):
         from app.publish import runner
-        return runner.delivery_status(int(pub_id), self.tg)
+        return runner.delivery_status(int(pub_id), self.tg, key)
+
+    def post_cancel_destination(self, pub_id: int, key: str):
+        from app.publish import runner
+        return runner.cancel_destination(int(pub_id), key)
 
     def post_journal(self, pub_id: int):
         from app.publish import journal
@@ -1582,7 +1588,11 @@ class Api:
 
     def post_state(self):
         from app.publish import runner
-        return {"job": self.jobs.get("publish"), "state": runner.state()}
+        from app.publish import delivery
+        st = runner.state()
+        if st:
+            st["checks"] = delivery.saved(st.get("pub_id"), st["dests"])
+        return {"job": self.jobs.get("publish"), "state": st}
 
     def post_history(self):
         from app.publish import runner

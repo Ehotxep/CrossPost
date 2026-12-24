@@ -117,6 +117,8 @@ def upload(cfg, path, tags, rating: str, sources=(), description: str = "", pare
         for chunk in iter(lambda: f.read(1024 * 1024), b''):
             digest.update(chunk)
         digest = digest.hexdigest()
+        if cfg.get("_on_digest"):
+            cfg["_on_digest"](digest)
         f.seek(0)
         from core import retry   # После обрыва не повторяем отправку автоматически.
         try:
