@@ -105,6 +105,68 @@ class PublicationSafety(unittest.TestCase):
         self.state_patch.start()
         self.addCleanup(self.state_patch.stop)
 
+    def test_one_post_reaches_each_enabled_platform_with_its_own_result(self):
+        from app.publish import e6check, social_web, vk_web
+        from platforms import bluesky, deviantart
+        from PIL import Image
+
+        r = self.runner
+        cfg = r.S.load()
+        for platform in r.S.PLATFORM_MODULES:
+            cfg['modules'][platform] = cfg[platform]['enabled'] = True
+        cfg['telegram'].update(bot_token='fixture', channels=[dict(id='@fixture', rating='sfw', originals='none')])
+        cfg['discord']['webhooks'] = [dict(url='https://example.invalid/hook', rating='sfw')]
+        cfg['vk'].update(method='browser', group_id='123', browser_ok=True)
+        cfg['reddit'].update(browser_ok=True, communities={'example': True, 'second': True})
+        cfg['joyreactor'].update(browser_ok=True, ai_tags=['fixture'])
+        cfg['x']['browser_ok'] = True
+        uid = '0123456789abcdef'
+        path = Path(self.tmp.name) / 'landscape.png'
+        Image.new('RGB', (96, 64), 'blue').save(path)
+        file = dict(id=uid, path=path, name=path.name, kind='image', size=path.stat().st_size)
+        draft = dict(files=[uid], title='Landscape', text='Sky', rating='sfw', signature=False,
+                     hashtags=[], tagger=False, booru_posts={})
+        for site in r.B.PLATFORMS:
+            cfg[site].update(username='fixture', api_key='fixture', constant_tags=[site + '_artist'])
+            tags = ['zero_pictured', 'sky', 'blue_sky', 'landscape']
+            meta = {'nocont': True}
+            meta['ok'] = e6check.signature(tags + cfg[site]['constant_tags'], 'sfw', meta)
+            draft['booru_posts'][site] = dict(tags={uid: tags}, meta={uid: meta})
+
+        def board(options, path, tags, rating, sources, description, parent):
+            return dict(url=options['base'] + '/posts/123', post_id=123, duplicate=False)
+
+        tokens = {'bluesky': {'accessJwt': 'fixture'}, 'deviantart': {'access_token': 'fixture'}}
+        telegram = dict(link='https://t.me/fixture/1', chat_id=123, message_ids=[1], note='')
+        with patch.object(r.S, 'load', return_value=cfg), \
+             patch.object(r.core_common, 'load_token', side_effect=tokens.get), \
+             patch.object(r, '_files', return_value=[file]), patch.object(r, '_prepare_history'), \
+             patch.object(r.prep, 'get_light', return_value=Mock(data=b'jpeg')), \
+             patch.object(r.tg_bot, 'publish_channel', return_value=telegram) as tg, \
+             patch.object(r.D, 'post') as dc, \
+             patch.object(vk_web, 'post', return_value={'link': 'https://vk.com/wall-123_1'}) as vk, \
+             patch.object(bluesky, 'post', return_value={'link': 'https://bsky.app/profile/example/post/1', 'uri': 'at://fixture'}) as bs, \
+             patch.object(deviantart, 'publish', return_value=[{'url': 'https://www.deviantart.com/example/art/1', 'id': '1'}]) as da, \
+             patch.object(social_web, 'post', return_value={'link': 'https://example.invalid/post'}) as social, \
+             patch.object(r.E6, 'upload', side_effect=board) as upload:
+            r.start(draft, Mock())
+        state = r.state()
+        self.assertFalse(state['running'])
+        self.assertFalse(state['skipped'])
+        self.assertEqual({d['platform'] for d in state['dests']}, set(r.S.PLATFORM_MODULES))
+        self.assertEqual([d for d in state['dests'] if d['state'] != 'done'], [])
+        for sender in (tg, dc, vk, bs, da):
+            sender.assert_called_once()
+        self.assertCountEqual([c.args[0] for c in social.call_args_list], ['reddit', 'reddit', 'joyreactor', 'x'])
+        self.assertCountEqual([c.kwargs['community'] for c in social.call_args_list if c.args[0] == 'reddit'],
+                              ['example', 'second'])
+        self.assertCountEqual([c.args[0]['site_name'] for c in upload.call_args_list], r.B.PLATFORMS)
+        for call in upload.call_args_list:
+            self.assertIn(call.args[0]['site_name'] + '_artist', call.args[2])
+            self.assertIn(telegram['link'], call.args[4])
+        saved = json.loads(r._pub_row(state['pub_id'])['dests'])
+        self.assertCountEqual([d['key'] for d in saved], [d['key'] for d in state['dests']])
+
     def test_ambiguous_creation_request_is_never_repeated_automatically(self):
         import requests
         from core import retry

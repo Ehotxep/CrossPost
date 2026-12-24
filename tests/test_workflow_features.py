@@ -92,6 +92,48 @@ class WorkflowFeatures(unittest.TestCase):
         self.assertEqual([f['id'] for f in comp['files']], ['0123456789abcdef'])
         self.assertIn('JPEG', comp['files'][0]['transform'])
 
+    def test_all_recipients_respect_ratings_and_restore_telegram_forwarding(self):
+        draft = self.discord()
+        channels = [dict(id='@main', rating='sfw'), dict(id='@other', rating='nsfw')]
+        self.settings.update('telegram', dict(enabled=True, channels=channels, bot_token='fixture',
+                                              group=dict(id='@group', sfw_topic=7)))
+        self.settings.update('modules', {'x': True})
+        self.settings.update('x', {'enabled': True, 'browser_ok': True})
+        draft['exclude'] = ['telegram:0', 'telegram:1', 'telegram:group', 'discord:0', 'x']
+        item = self.templates.save('Recipients', draft)
+        self.assertCountEqual(self.templates.get(item['id'])['draft']['exclude'], draft['exclude'])
+        plan = self.runner.plan(draft)
+        self.assertTrue(plan['errors'])
+        self.assertCountEqual(plan['selectable'], ['telegram:0', 'telegram:group', 'discord:0', 'x'])
+        draft['exclude'] = [k for k in draft['exclude'] if k not in plan['selectable']]
+        selected = self.runner.plan(draft)
+        self.assertFalse(selected['errors'])
+        self.assertCountEqual([d['key'] for d in selected['dests'] if d['will']], plan['selectable'])
+        draft.update(rating='explicit', exclude=['x', 'telegram:0', 'telegram:1'])
+        self.assertEqual(self.runner.plan(draft)['selectable'], ['telegram:1', 'discord:0'])
+
+    def test_bulk_selection_excludes_unavailable_and_previously_processed_targets(self):
+        draft = self.discord()
+        self.settings.update('reddit', {'enabled': True, 'browser_ok': True,
+                                        'communities': {'FurAI': False, 'aiyiff': False}})
+        self.settings.update('discord', {'webhooks': [dict(url=f'https://example.invalid/{i}') for i in range(3)]})
+        prior = [dict(key='discord:0', platform='discord', state='done'),
+                 dict(key='discord:1', platform='discord', state='error', outcome='unknown')]
+        with patch.object(self.runner, '_pub_row', return_value={'dests': json.dumps(prior)}):
+            plan = self.runner.plan(dict(draft, extend=1))
+        self.assertEqual(plan['selectable'], ['discord:2'])
+        self.assertIn('сообщество', next(d['reason'] for d in plan['dests'] if d['key'] == 'reddit'))
+
+    def test_bulk_selection_ignores_destinations_without_a_matching_file_version(self):
+        draft = self.discord()
+        self.settings.update('modules', {'targeting': True, 'x': True})
+        self.settings.update('x', {'enabled': True, 'browser_ok': True})
+        self.settings.update('versions', {'x': ['en'], 'discord': ['ru']})
+        draft.update(multi=True, marks={draft['files'][0]: 'ru'}, exclude=['x', 'discord:0'])
+        self.assertEqual(self.runner.plan(draft)['selectable'], ['discord:0'])
+        draft['marks'] = {}
+        self.assertCountEqual(self.runner.plan(draft)['selectable'], ['discord:0', 'x'])
+
     def test_template_channel_exclusions_follow_channel_ids_after_reordering(self):
         channels = [{'id': '@first', 'rating': 'sfw'}, {'id': '@second', 'rating': 'sfw'}]
         self.settings.update('telegram', {'channels': channels, 'enabled': True})

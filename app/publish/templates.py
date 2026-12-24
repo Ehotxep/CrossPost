@@ -58,7 +58,7 @@ def _path():
 
 
 def _targets(cfg):
-    out = {k: k for k in ('vk', 'bluesky', 'deviantart', 'e6ai', 'e621', 'floofgens', 'joyreactor')}
+    out = {k: k for k in OPTIONS if k not in ('telegram', 'discord', 'reddit')}
     for i, ch in enumerate(cfg['telegram']['channels']):
         out[f'telegram:{i}'] = 'telegram:' + str(ch['id'])
     out['telegram:group'] = 'telegram:group:' + str(cfg['telegram']['group'].get('id', ''))

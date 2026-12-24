@@ -475,6 +475,61 @@ main()
             close_page(page, self.id())
             config_path.write_bytes(original_config)
 
+    def test_bulk_recipient_selection_keeps_tag_review_and_does_not_publish(self):
+        config = Path(self.tmp.name) / 'publish.json'
+        original = config.read_bytes()
+        page = self.new_page(viewport={'width': 1280, 'height': 720})
+        try:
+            sites = ['e6ai', 'e621', 'floofgens']
+            self.api('pub_save', section='discord', changes={'enabled': True, 'webhooks': [
+                {'name': 'General', 'url': 'https://example.invalid/first', 'rating': 'sfw'},
+                {'name': 'Restricted', 'url': 'https://example.invalid/second', 'rating': 'nsfw'},
+            ]})
+            for site in sites:
+                self.api('modules_set', key=site, on=True)
+                self.api('pub_e6ai', site=site, username=site+'fixture', api_key='fixture-key')
+            buffer = io.BytesIO()
+            Image.new('RGB', (48, 48), 'blue').save(buffer, format='PNG')
+            image = self.session.post(self.base+'/upload?name=recipients.png', headers=self.headers,
+                                      data=buffer.getvalue()).json()['result']
+            page.goto(self.base, wait_until='networkidle')
+            page.evaluate("""async image => {
+              CP.S.view='post'; CP.S.postMode='edit';
+              CP.S.draft={files:[image], title:'Landscape', text:'Sky', rating:'sfw', signature:false,
+                exclude:['e6ai','e621','floofgens','disabled'], booru_posts:{}};
+              await Pub.load('post'); CP.render();
+            }""", image)
+            initial = self.api('post_state')['state']
+            page.locator('[data-pa=select-all]').click()
+            page.locator('#e6card').wait_for()
+            self.assertEqual(page.evaluate('CP.S.draft.exclude'), ['disabled'])
+            self.assertEqual(page.locator('[data-pa=review-tags]').count(), 3)
+            self.assertTrue(page.locator('#pubside [data-pa=publish]').is_disabled())
+            page.locator('[data-pa=review-tags][data-site=floofgens]').click()
+            page.wait_for_function("CP.S.booruTagSite === 'floofgens'")
+            page.locator('[data-pa=select-none]').click()
+            page.wait_for_function("!CP.S.selectingRecipients && CP.S.plan.dests.every(d => !d.will)")
+            self.assertEqual(page.locator('#e6card').count(), 0)
+            self.assertTrue(page.locator('#pubside [data-pa=publish]').is_disabled())
+            page.locator('[data-pa=rating][data-val=erotic]').click()
+            page.wait_for_function("CP.S.plan.rating === 'erotic'")
+            self.assertFalse(page.locator('[data-pa=toggle][data-key="discord:1"]').is_checked())
+            self.assertTrue(page.locator('#pubside [data-pa=publish]').is_disabled())
+            self.assertEqual(self.api('post_state')['state'], initial)
+            page.locator('[data-detail-key="recipient-setup"] summary').click()
+            page.locator('#pubside [data-view-link=platforms][data-tab=reddit]').click()
+            page.locator('#bt-reddit-enabled').wait_for()
+            self.assertEqual(page.evaluate('CP.S.platSec'), 'reddit')
+            page.locator('#nav [data-view="post"]').click()
+            page.locator('[data-pa=select-all]').wait_for()
+            page.set_viewport_size({'width': 390, 'height': 844})
+            self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'), 390)
+        finally:
+            close_page(page, self.id())
+            restore = config.with_suffix('.restore')
+            restore.write_bytes(original)
+            restore.replace(config)
+
     def test_all_booru_switches_create_tag_panel_and_link_opens_correct_site(self):
         old=self.api('pub_settings')
         config_path=Path(self.tmp.name)/'publish.json'

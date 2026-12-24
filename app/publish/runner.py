@@ -317,6 +317,7 @@ def plan(draft: dict) -> dict:
     use("telegram")
     tg = cfg["telegram"]
     configured = []
+    group_has_topic = False
     if tg["enabled"] and tg["bot_token"] and (tg["channels"] or tg["group"].get("id")):
         configured.append("telegram")
         spoiler = mature and tg.get("spoiler_nsfw", True)
@@ -344,6 +345,7 @@ def plan(draft: dict) -> dict:
         g = tg["group"]
         if g.get("id"):
             topic = g.get("nsfw_topic") if mature else g.get("sfw_topic")
+            group_has_topic = bool(topic)
             ttitle = (g.get("nsfw_topic_title") if mature else g.get("sfw_topic_title")) or (f"тема {topic}" if topic else "")
             name = f"Telegram · {g.get('title') or 'группа'}" + (f" → «{ttitle}»" if ttitle else "")
             want = "nsfw" if mature else "sfw"
@@ -412,6 +414,8 @@ def plan(draft: dict) -> dict:
             continue
         configured.append(platform)
         communities = [n for n, enabled in options['communities'].items() if enabled and BT.valid_community(n)] if platform == 'reddit' else ['']
+        if not communities:
+            add("reddit", "reddit", "Reddit", False, "выберите хотя бы одно сообщество в настройках Reddit", toggle=False)
         for community in communities:
             key = f'reddit:{community}' if community else platform
             name = f'Reddit · r/{community}' if community else ('X' if platform=='x' else 'JoyReactor')
@@ -514,7 +518,9 @@ def plan(draft: dict) -> dict:
                 configured.append(platform)
                 name = f"{E6.name(e6)} · {e6['username']}"
                 ok6, why6 = media_need(platform) if anim else (True, "")
-                if not ok6:
+                if platform in problems:
+                    add(platform, platform, name, False, problems[platform], toggle=False)
+                elif not ok6:
                     add(platform, platform, name, False, why6, toggle=False)
                 elif files:
                     from app.publish import e6check
@@ -555,7 +561,7 @@ def plan(draft: dict) -> dict:
     order = S.platform_order(cfg)   # площадки — в порядке, который выбрал пользователь (внутри площадки — как были)
     dests.sort(key=lambda d: order.index(d["platform"]) if d["platform"] in order else len(order))
     for d in dests:
-        if d["will"] and d["platform"] in problems:
+        if d["can_toggle"] and d["platform"] in problems:
             d.update(will=False, reason=problems[d["platform"]], can_toggle=False, need=[])
     for d in dests:
         if d["key"] in uncertain:
@@ -563,12 +569,16 @@ def plan(draft: dict) -> dict:
         if d["key"] in done:
             d.update(will=False, off=False, can_toggle=False, need=[], done=True, reason="черновики уже подготовлены" if d.get("stash_options") else "уже опубликовано")
     will = [d for d in dests if d["will"]]
-    if done and files and not will:
-        errors.append("Новых мест нет — включите площадку, куда дослать пост")
-    elif files and rating in S.RATINGS and configured and not will:
-        errors.append("С этим рейтингом пост никуда не уйдёт")
+    if files and rating in S.RATINGS and configured and not will and not errors:
+        errors.append("Новых мест нет — включите площадку, куда дослать пост" if done else
+                      "Нет доступных получателей. Проверьте выбор площадок и ограничения поста.")
+    # A group can become available when the same action re-enables its source channel.
+    selectable = [d["key"] for d in dests if d["can_toggle"]]
+    if (group_has_topic and "telegram:group" not in (done | uncertain)
+            and "telegram:group" not in selectable and any(k.startswith("telegram:") for k in selectable)):
+        selectable.append("telegram:group")
     return {"kind": _kind(all_files) if all_files else "images", "mature": mature, "rating": rating, "dests": dests, "errors": errors,
-            "not_configured": missing, "configured": configured, "notes": notes,
+            "not_configured": missing, "configured": configured, "selectable": selectable, "notes": notes,
             "texts": {p: signed_text(cfg, draft, p) for p in tuple(p for p in S.PLATFORM_MODULES if p not in B.PLATFORMS)},
             # заголовок и язык текста каждой площадки: предпросмотр показывает ровно то, что уйдёт
             "titles": {p: title_for(cfg, draft, p) for p in S.PLATFORM_MODULES},

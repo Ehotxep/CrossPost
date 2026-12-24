@@ -132,7 +132,7 @@
     const s = S();
     const key = draftKey(), ticket=requests.begin("plan",key);
     if (s.reviewKey !== key) { s.composition = null; s.readiness = null; s.duplicateResult=null; s.reviewKey = key; }
-    try { const plan=await C().api("post_plan", { draft: apiDraft() }); if(!requests.current(ticket,draftKey()))return; s.plan=plan;s.planErr = ""; scheduleFc(); }
+    try { const plan=await C().api("post_plan", { draft: apiDraft() }); if(!requests.current(ticket,draftKey()))return; s.plan=plan;s.planKey=key;s.planErr = ""; scheduleFc(); }
     catch (e) {
       if(!requests.current(ticket,draftKey()))return;
       s.plan = null; s.planErr = e.message;
@@ -1040,22 +1040,24 @@
     const s = S(), p = s.plan, d = draft();
     if (!s.pub) return `<p class="muted">Загрузка…</p>`;
     if (!p) return `<h2>Публикация</h2>${s.planErr ? `<p class="err">${esc(s.planErr)}</p>` : `<p class="muted">Считаю…</p>`}`;
-    const isNeed = (x) => !x.will && !x.off && x.need && x.need.length;
+    const isNeed = (x) => !x.will && !x.off && x.can_toggle && x.need?.length;
+    const selectable = new Set(p.selectable || []);
+    const chosen = p.dests.filter(x => x.will || isNeed(x));
     const will = p.dests.filter((x) => x.will), off = p.dests.filter((x) => x.off), skip = p.dests.filter((x) => !x.will && !x.off && !isNeed(x) && !x.done);
     const doneL = p.dests.filter((x) => x.done);
     const needs = p.dests.filter(isNeed);
     const row = (x) => `<label class="drow ${x.will ? "" : isNeed(x) ? "needrow" : "dim"}">${C().pbadge(x.platform, { cls: x.will || isNeed(x) ? "" : "off" })}
         <span class="dn"><b translate="no">${esc(BOORUS.includes(x.platform) ? x.name : x.name.replace(/^[^·]+· /, ""))}</b><span>${x.will ? esc(x.details.join(", ")) : esc(x.reason)}${isNeed(x) ? ` · <a href="#" data-pa="e6need" data-site="${esc(x.platform)}">к тегам</a>` : ""}</span></span>
-        <span class="tgl"><input type="checkbox" ${x.will || isNeed(x) ? "checked" : ""} ${x.can_toggle || x.off ? "" : "disabled"} data-pa="toggle" data-key="${esc(x.key)}" aria-label="${esc(x.name)}"></span></label>`;
+        <span class="tgl"><input type="checkbox" ${x.will || isNeed(x) ? "checked" : ""} ${x.can_toggle && !s.publishing && !s.selectingRecipients ? "" : "disabled"} data-pa="toggle" data-key="${esc(x.key)}" aria-label="${esc(x.name)}"></span></label>`;
     // пока пост только собирается, «выберите рейтинг» и «добавьте картинки» — не ошибки, а подсказки:
     // красным они становятся, только если нажать «Опубликовать» раньше времени
-    const soft = (e) => /рейтинг|Добавьте/.test(e);
-    const e6wait = (e) => /^(e6ai|e621): теги не готовы/.test(e);   // это уже видно в строке e6ai выше
+    const soft = (e) => /^(Выберите рейтинг поста|Добавьте картинки)/.test(e);
+    const e6wait = (e) => needs.some(x => e.startsWith(x.name.split(" · ")[0] + ": теги не готовы"));
     const noPlat = Array.isArray(p.configured) && !p.configured.length;   // ни одной подключённой и включённой площадки
     const errs = (p.errors || []).filter((e) => (!soft(e) || s.tried) && !e6wait(e) && !(noPlat && /Ни одна площадка не настроена/.test(e)));
     let h = `<div class="postside-actions side-sec"><div class="head"><h2>Публикация</h2>${will.length ? `<span class="muted small">${will.length} ${C().plural(will.length, "место", "места", "мест")}</span>` : ""}</div>`;
     const hard = (p.errors || []).filter((e) => !soft(e));
-    const can = !hard.length && (will.length || !d.rating) && !s.publishing && s.e6Change?.draft !== d;
+    const can = !hard.length && (will.length || !d.rating) && !s.publishing && !s.selectingRecipients && s.e6Change?.draft !== d;
     if (d.editing_schedule) {
       h += `<button class="btn primary big" data-pa="schedule-save" ${can && will.length ? "" : "disabled"}>Сохранить изменения в очереди</button>`;
     } else if (d.extend) {
@@ -1074,20 +1076,39 @@
     h += `<div class="postside-check">${queueButton}<button class="btn small" data-pa="post-check" aria-expanded="${s.postPanel==='checks'}" aria-controls="post-tools" ${s.pubBusy==='features'?'disabled':''}>${s.pubBusy==='features'?'Проверяю…':window.I18N.key('post.check')}</button>
       ${s.readiness && !s.readiness.ready || s.composition?.errors?.length?'<p class="err small" role="alert">Есть замечания — откройте проверку поста.</p>':''}
       ${s.readiness?.ready?'<span class="ok small">Локальные проверки пройдены</span>':''}</div>`;
-    if (hard.some(e6wait) && hard.length === (p.errors || []).filter(e6wait).length) h += `<p class="small warnline">${BL()} ждёт теги: заполните форму «Теги ${BL()}» или выключите ${BL()} для этого поста.</p>`;
+    if (needs.length) h += `<div class="postside-check"><span class="small warnline">Нужно подтвердить теги</span>
+        ${needs.map(x => `<button class="btn small" data-pa="review-tags" data-site="${esc(x.platform)}">${esc(x.name.split(" · ")[0])}</button>`).join("")}</div>`;
     if (s.schedMsg) h += `<p class="ok small">${esc(s.schedMsg)}. <a href="#" data-view-link="history">Открыть публикации</a></p>`;
     h += `</div><div class="postside-details side-sec">`;
     if (noPlat) h += `<div class="nohint" role="note"><b>Некуда публиковать</b><span>Ни одна площадка не подключена или не включена. Добавьте площадки в настройках — и здесь появится список мест.</span>
-        <button class="btn primary small" data-view-link="settings" data-tab="telegram">Открыть настройки площадок</button></div>`;
+        <button class="btn primary small" data-view-link="settings" data-tab="features">Открыть настройки площадок</button></div>`;
     if (noPlat) { /* подсказка выше; список мест пока пуст */ }
     else if (!d.rating) h += `<p class="muted small">Выберите рейтинг — здесь появится список мест.</p>`;
     else {
+      if (selectable.size) {
+        const busy = s.publishing || s.selectingRecipients || s.e6Change?.draft === d;
+        h += `<div class="head recipient-tools">
+          <span class="muted small"><span>Выбрано получателей</span> ${chosen.length} / ${selectable.size}</span>
+          <div class="postside-check">
+            <button class="btn small" data-pa="select-all" ${busy || chosen.length === selectable.size ? "disabled" : ""}>Выбрать всех доступных</button>
+            <button class="btn small" data-pa="select-none" ${busy || !chosen.length ? "disabled" : ""}>Снять выбор</button>
+          </div></div>`;
+      }
+      if (chosen.some(x => x.platform === "e621")) h += '<span class="small warnline">На e621 ИИ-арт запрещён правилами сайта</span>';
       h += `<div class="dlist">${will.map(row).join("")}${needs.map(row).join("")}${off.map(row).join("")}</div>`;
       if (doneL.length) h += `<div class="dlist donel"><span class="muted small">Уже обработано</span>${doneL.map((x) => `<div class="drow dim">${C().pbadge(x.platform, { cls: "" })}
         <span class="dn"><b translate="no">${esc(x.name.replace(/^[^·]+· /, ""))}</b><span>✓ ${esc(x.reason)}</span></span></div>`).join("")}</div>`;
       if (skip.length) h += `<details class="more"><summary>Не уйдёт: ${skip.length}</summary><div class="dlist">${skip.map(row).join("")}</div></details>`;
     }
-    if (p.not_configured.length && !noPlat) h += `<span class="muted small">Не подключены: ${esc(p.not_configured.join(", "))}. <a href="#" data-view-link="platforms" data-tab="telegram">Настроить</a></span>`;
+    const missing = (window.SetupGuide?.status(s.pub) || []).filter(({key}) =>
+      s.pub.modules?.[key] !== false && !p.configured?.includes(key) &&
+      (!d.profile?.platforms || d.profile.platforms.includes(key)));
+    if (missing.length) h += `<details class="more" data-detail-key="recipient-setup" ${(s.editorDetails?.["recipient-setup"] ?? noPlat) ? "open" : ""}>
+      <summary><span>Настроить подключение</span> · ${missing.length}</summary>
+      ${missing.map(({key, name, message}) => `<div class="head">
+        <a href="#" data-view-link="platforms" data-tab="${key}">${esc(name)}</a><span class="small muted">${esc(message)}</span>
+      </div>`).join("")}</details>`;
+    if (!noPlat) h += '<a class="small" href="#" data-view-link="settings" data-tab="features">Мои площадки</a>';
     if (errs.length) h += `<ul class="errs">${errs.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>`;
     if (d.rating && will.some(x => x.key.startsWith("telegram:") && x.key !== "telegram:group")) {
       h += `<details class="more postside-forecast" data-detail-key="post-forecast"
@@ -2916,6 +2937,33 @@
         };
         poll(); return true;
       }
+      case "select-all":
+      case "select-none": {
+        if (s.publishing || s.selectingRecipients || s.e6Change?.draft === d) return true;
+        s.selectingRecipients = true;
+        paintSide();
+        let showTags;
+        try {
+          if (s.planKey !== draftKey()) await refreshPlan();
+          if (s.draft !== d || !s.plan || s.planKey !== draftKey() || s.view !== "post") return true;
+          const targets = new Set(s.plan.selectable);
+          const off = d.exclude || [];
+          const all = act === "select-all";
+          if (all) showTags = BOORUS.find(k => targets.has(k) && off.includes(k));
+          // Keep excluded targets excluded even if changing the rating makes them eligible later.
+          d.exclude = all ? off.filter(k => !targets.has(k))
+                          : [...new Set([...off, ...s.plan.dests.map(x => x.key)])];
+          saveDraft();
+          await refreshPlan();
+        } finally {
+          s.selectingRecipients = false;
+          if (s.draft === d && s.view === "post") C().render();
+        }
+        if (showTags && s.draft === d && s.view === "post" && !d.exclude.includes(showTags))
+          await selectBooruTags(showTags, true);
+        return true;
+      }
+      case "review-tags":
       case "e6need": { await selectBooruTags(a.dataset.site || BN()); const el = document.getElementById("e6card"); if (el) el.scrollIntoView({ behavior: "smooth", block: "start" }); return true; }
       case "e6run": await loadTags(true, true); return true;
       case "file-view": s.viewFile=a.dataset.id;closeFileMenu();C().render();return true;
