@@ -412,6 +412,51 @@
         ${p.files.map(f => `<div class="row" style="align-items:flex-start;margin:8px 0"><img src="/uthumb/${encodeURIComponent(f.id)}?t=${tok()}" width="72" alt="" onerror="this.style.display='none'"><div><b translate="no">${esc(f.name)}</b> · ${esc(f.kind)} · ${Math.round((f.size || 0)/1024)} КБ<br><span class="muted small">${esc(f.transform)}</span>${f.alt ? `<p class="small">Alt: ${esc(f.alt)}</p>` : ""}${f.tags.length ? `<p class="small">Теги: ${esc(f.tags.join(" "))}</p>` : ""}</div></div>`).join("")}</div></details>`).join("")}` : ""}
       ${s.pubErr && s.pubErr.features ? C().problemHtml(s.pubErr.features) : ""}</section>`;
   }
+  function idleText(d, now = Date.now()/1000) {
+    const seconds = Math.floor(now - d.activity_at);
+    if (!d.activity_at || seconds < 15) return "";
+    return " · Без изменений " + (seconds >= 60 ? Math.floor(seconds/60) + " мин " : "") + seconds%60 + " с";
+  }
+  function deliveryText(d, at) {
+    const check = d.check, parts = [];
+    if (d.receipt) {
+      parts.push(check?.post ? "Пост найден в Telegram" : "Telegram принял пост при отправке");
+      if (check?.post === false) parts.push("сейчас видны не все сообщения поста или нет доступа");
+      if (check?.expected) parts.push("PNG совпали по содержимому — " + check.matched + " из " + check.expected);
+      if (d.originals_pending && check?.expected && check.matched === check.expected) parts.push("Все оригиналы найдены. Досылка не нужна");
+      if (check?.error === "login") parts.push("для проверки в Telegram войдите через API в «Настройки → Telegram → Статистика»");
+      if (check?.error === "missing_originals") parts.push("не удалось восстановить исходный набор файлов для сверки");
+      if (check?.error === "timeout") parts.push("время проверки истекло");
+      if (check?.error === "unavailable") parts.push("не удалось прочитать сообщения Telegram");
+      if (check?.limited) parts.push("достигнут лимит загрузки для проверки");
+      if (!d.sending && (d.originals_pending || check?.expected) && !(check?.expected && check.matched === check.expected))
+        parts.push("PNG не подтверждены полностью. Проверьте ответы и комментарии перед досылкой");
+    } else if (!d.sending) {
+      const state = d.state === "error" ? (d.outcome === "not_sent" ? "Не отправлено" : "Результат неизвестен. Проверьте площадку") :
+        d.outcome === "prepared" ? "Черновики готовы" :
+        ({queued:"В очереди", running:"Начата отправка", done:"Опубликовано"}[d.state] || "Результат неизвестен");
+      parts.push(state + " · По журналу");
+    }
+    if (d.sending && !(check?.expected && check.matched === check.expected)) parts.push((d.message || "Отправка") + " " + Math.round(d.progress*100) + "%" + idleText(d, at));
+    return parts.join(" · ");
+  }
+  function deliveryHtml(pubId, dests) {
+    if (!pubId) return "";
+    const check = S().deliveryChecks?.[pubId];
+    const tg = dests.some(d => d.key?.startsWith("telegram:") && d.key !== "telegram:group");
+    return `<div class="delivery-status" style="margin:12px 0;max-width:900px">
+      <button class="btn small" data-pa="delivery" data-id="${+pubId}" ${check?.busy?"disabled":""}>Проверить отправку</button>
+      ${tg?'<span class="small muted"> Telegram может загрузить до 64 МБ для сверки оригиналов.</span>':""}
+      <div role="status" class="small">${check?.busy ? "Проверяю отправку…" : check?.error ? esc(check.error) :
+        check?.items ? `<p class="muted">Состояние на ${esc(new Date(check.at*1000).toLocaleString())}</p>
+        ${check.items.map(d => `<p><b translate="no">${esc(d.name || d.key)}</b> · ${esc(deliveryText(d, check.at))}</p>`).join("")}` : ""}</div>
+    </div>`;
+  }
+  function resendBlocked(pubId) {
+    const check = S().deliveryChecks?.[pubId];
+    const pending = check?.items?.filter(d => d.originals_pending);
+    return check?.busy || (pending?.length && pending.every(d => d.check?.expected && d.check.matched === d.check.expected));
+  }
   function journalHtml(pubId, location) {
     if (!pubId) return "";
     const s=S(), log=s.publicationLog, current=log && log.pub_id===+pubId;
@@ -427,7 +472,10 @@
     const labels = {created:"Создано",queued:"В очереди",running:"Выполняется",done:"Готово",error:"Ошибка"};
     function result(d) {
       if (d.state === "done") {
-        if (d.originals_pending) return "Опубликовано, PNG ждут досылки";
+        if (d.originals_pending) {
+          const check = S().deliveryChecks?.[log.pub_id]?.items?.find(item => item.key === d.key)?.check;
+          return check?.expected && check.matched === check.expected ? "Опубликовано, оригиналы найдены" : "Опубликовано, PNG ждут досылки";
+        }
         return d.outcome === "prepared" ? "Черновики готовы" : "Опубликовано";
       }
       if (d.state === "error") return d.outcome === "not_sent" ? "Можно повторить" : "Проверьте результат на площадке";
@@ -466,7 +514,7 @@
       ${s.journalPageBusy ? '<p class="muted" role="status">Загружаю журнал…</p>' : ""}
       ${page ? `<ul class="journal-entries">${page.items.map(item => `<li><button class="btn small ghost" aria-expanded="${log?.pub_id === item.id}" data-pa="journal-list-detail" data-id="${item.id}" ${disabled}>
       <time>${esc(new Date(item.created).toLocaleString())}</time> · #${item.id}${item.title ? ` · <span translate="no">${esc(item.title)}</span>` : ""}${item.problems ? ` · <span class="err">Проблемы: ${item.problems}</span>` : ""}</button>
-      ${log?.pub_id === item.id ? `<div class="journal-body">${journalDetailsHtml(log)}</div>` : ""}</li>`).join("") || (page.problemsOnly ? "<li>Нет публикаций с проблемами.</li>" : "<li>Публикаций пока нет.</li>")}</ul>
+      ${log?.pub_id === item.id ? `<div class="journal-body">${deliveryHtml(log.pub_id, log.dests)}${journalDetailsHtml(log)}</div>` : ""}</li>`).join("") || (page.problemsOnly ? "<li>Нет публикаций с проблемами.</li>" : "<li>Публикаций пока нет.</li>")}</ul>
       <div class="row">
       ${page.offset ? `<button class="btn small" data-pa="journal-list-prev" ${disabled}>Новее</button>` : ""}
       ${page.has_more ? `<button class="btn small" data-pa="journal-list-next" ${disabled}>Старее</button>` : ""}
@@ -1080,7 +1128,7 @@
         <div style="flex:1;min-width:0"><b translate="no">${esc(x.name)}</b><br>
           <span class="muted small">${esc((x.details || []).join(" · "))}</span>
           ${sending ? `<div class="progress thin progress-active" role="progressbar" aria-label="${esc(x.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(x.progress)}"><div style="width:${pct(x.progress)}%"></div></div>` : ""}
-          ${sending && x.message ? `<span class="small">${esc(x.message)} ${Math.round((x.progress || 0) * 100)}%</span>` : ""}
+          ${sending && x.message ? `<span class="small">${esc(x.message)} ${Math.round((x.progress || 0) * 100)}%${idleText(x)}</span>` : ""}
           ${x.state === "error" ? `<br><span class="err small">${x.outcome !== "not_sent" ? esc(unknownLabel) + " " : ""}${esc(x.message)}</span>` : ""}
           ${(() => { const m = /снимок экрана: ([\w.-]+\.png)/.exec((x.message || "") + " " + (x.note || "")); return m ? `<figure class="shot"><img src="/bdebug/${encodeURIComponent(m[1])}?t=${tok()}" alt="Снимок экрана"><figcaption class="muted small">Так выглядела страница в момент ошибки — пришлите этот снимок, если непонятно, что пошло не так.</figcaption></figure>` : ""; })()}
           ${x.note ? `<br><span class="small ${warn ? "warn" : "muted"}">${esc(x.note)}</span>` : ""}
@@ -1093,6 +1141,7 @@
       ${running ? `<div class="send-overall"><div class="progress progress-active" role="progressbar" aria-label="Публикация" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(job.progress)}"><div style="width:${pct(job.progress)}%"></div></div><span class="send-flight" style="left:${pct(job.progress)}%" aria-hidden="true"><svg viewBox="0 0 32 32" width="30" height="30" focusable="false"><path d="M3 12 29 3 20 29 13 19Z" fill="var(--card)" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m3 12 10 7L29 3Z" fill="currentColor" fill-opacity=".24"/><path d="m13 19 7 10L29 3Z" fill="currentColor" fill-opacity=".55"/><path d="M29 3 13 19 10 26l7-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>` : ""}
       <div class="send-dests" aria-label="Состояние площадок">${st.dests.slice().sort((a,b)=>Number(b.state==="done"&&!/возможно|скорее всего|не удалось/i.test(b.note||""))-Number(a.state==="done"&&!/возможно|скорее всего|не удалось/i.test(a.note||""))).map(indicator).join("")}</div>
       ${running ? `<p><button class="btn small" data-pa="job-cancel" data-key="publish" ${job.cancel ? "disabled" : ""}>${job.cancel ? "Отменяю…" : "Отменить"}</button> <span class="muted small">Уже вышедшие посты останутся — отменится то, что ещё не отправлено.</span></p>` : ""}
+      ${deliveryHtml(st.pub_id, st.dests)}
       <section class="card" style="max-width:900px">${st.dests.map(row).join("")}
         ${st.skipped && st.skipped.length ? `<details class="more"><summary>Пропущено: ${st.skipped.length}</summary><div class="dlist">${st.skipped.map((x) => `<div class="small"><b translate="no">${esc(x.name)}</b> — <span class="muted">${esc(x.reason)}</span></div>`).join("")}</div></details>` : ""}
       </section>
@@ -1100,7 +1149,7 @@
       <div style="display:flex;gap:10px;flex-wrap:wrap">
         ${!running && bad > uncertain ? `<button class="btn primary" data-pa="retry">Повторить подтверждённые отказы</button>` : ""}
         ${!running && uncertain ? `<button class="btn" data-pa="retry-checked">Проверить перед повтором (${uncertain})</button>` : ""}
-        ${!running && st.pub_id && st.dests.some((d) => d.originals_pending) ? `<button class="btn primary" data-pa="resend" data-id="${st.pub_id}" data-tip="Пост уже вышел — досылаем только PNG-оригиналы, нового поста не будет">Дослать PNG</button>` : ""}
+        ${!running && st.pub_id && st.dests.some((d) => d.originals_pending) ? `<button class="btn primary" data-pa="resend" ${resendBlocked(st.pub_id)?"disabled":""} data-id="${st.pub_id}" data-tip="Пост уже вышел — досылаем только PNG-оригиналы, нового поста не будет">Дослать PNG</button>` : ""}
         ${!running && st.pub_id ? `<button class="btn" data-pa="extend" data-id="${st.pub_id}" data-tip="Отправить этот же пост туда, куда он не ушёл — без второго поста в истории">Дослать на другие площадки</button>` : ""}
         ${!running ? `<button class="btn ${bad ? "" : "primary"}" data-pa="newpost">Новый пост</button><button class="btn" data-pa="backedit">Вернуться к посту</button>` : ""}
       </div>
@@ -1494,7 +1543,7 @@
   }
   function drawerHtml(key) {
     const s = S(), [kind, idStr] = String(key).split(":"), id = +idStr;
-    let img = "", title = "", sub = "", badges = "", big = "";
+    let img = "", title = "", sub = "", badges = "", big = "", delivery = "";
     if (kind === "cal") {   // пост с площадки (ВК, Bluesky, e6ai…) или склейка копий — данные берём из самого календаря
       const it = calItems()[String(key).slice(4)] || {};
       title = (it.text || "").split("\n")[0].slice(0, 80);
@@ -1505,13 +1554,14 @@
       badges = (it.pub_ids||[]).map(pid=>`<button class="btn small" data-pa="pstat" data-id="${pid}">Публикация #${pid} · статистика и редактирование</button>`).join("");
     } else if (kind === "pub") {
       const r = (s.hist || []).find((x) => x.id === id);
+      delivery = deliveryHtml(id, r?.dests || []);
       const d = (s.pstat || {})[key];
       title = r ? (r.title || (r.text || "").split("\n")[0].slice(0, 80)) : (d && d.title) || "Публикация";
       const x = (s.histSum || {})[String(id)] || {};
       img = `<span class="hthumb">${pubThumb(r || { id, files: [] })}${r ? C().badges({ kind: pubKind(r), n: (r.files || []).length, rank: x.rank, scope: "за месяц", index: x.index, est: x.fresh, sm: true }) : ""}</span>`;
       big = `/pbig/${id}?t=${tok()}`;
       sub = r ? `${new Date(r.created).toLocaleString(LOC)} ${ratingPill(r.rating)}` : "";
-      badges = r ? destBadges(r.dests) + (r.dests.some((d) => d.state === "error" && d.outcome !== "not_sent") ? `<button class="btn small" data-pa="retry-checked" data-id="${id}">Проверить перед повтором</button>` : "") + (r.dests.some((d) => d.originals_pending) ? `<button class="btn small" style="align-self:flex-start" data-pa="resend" data-id="${id}" data-tip="Пост уже вышел — досылаем только PNG-оригиналы, нового поста не будет">Дослать PNG</button>` : "") + `<button class="btn small" style="align-self:flex-start" data-pa="extend" data-id="${id}" data-tip="Отправить этот пост на площадки, куда он не ушёл">Дослать на другие площадки</button>` : "";
+      badges = r ? destBadges(r.dests) + (r.dests.some((d) => d.state === "error" && d.outcome !== "not_sent") ? `<button class="btn small" data-pa="retry-checked" data-id="${id}">Проверить перед повтором</button>` : "") + (r.dests.some((d) => d.originals_pending) ? `<button class="btn small" style="align-self:flex-start" data-pa="resend" ${resendBlocked(id)?"disabled":""} data-id="${id}" data-tip="Пост уже вышел — досылаем только PNG-оригиналы, нового поста не будет">Дослать PNG</button>` : "") + `<button class="btn small" style="align-self:flex-start" data-pa="extend" data-id="${id}" data-tip="Отправить этот пост на площадки, куда он не ушёл">Дослать на другие площадки</button>` : "";
     } else {
       const d = (s.pstat || {})[key] || {};
       title = d.title || "Пост";
@@ -1528,7 +1578,7 @@
             ${s.calendarDrawerItem?.atoms?.length ? `<button class="btn small ghost" data-pa="cal-hide" ${s.calendarVisibilityBusy ? "disabled" : ""}>Удалить из календаря</button>` : ""}
             ${(() => { const d = (s.pstat || {})[key] || {}; if (kind === "pub" || kind === "cal") return ""; const t = d.text && d.text.length > (title || "").length ? esc(d.text.slice(0, 140)) : ""; const hint = !d.preview && d.media !== "text" ? "Превью нет: файла не было в выгрузке. Сделайте экспорт канала с включёнными фото и видео и импортируйте снова — превью добавятся." : ""; return t || hint ? `<span class="muted small"><span translate="no">${t}</span>${t && hint ? "<br>" : ""}${hint}</span>` : ""; })()}</div>
           <button class="icon-btn" data-pa="pstat-close" aria-label="Закрыть">${C().ICON.close}</button></div>
-        <div class="db">${String(key).startsWith("cal:") ? calStatHtml(String(key).slice(4)) : pstatHtml(key)}${kind === "pub" ? journalHtml(id,'history') : ""}</div></aside>`;
+        <div class="db">${String(key).startsWith("cal:") ? calStatHtml(String(key).slice(4)) : pstatHtml(key)}${kind === "pub" ? delivery + journalHtml(id,'history') : ""}</div></aside>`;
   }
   function calStatHtml(ik) {
     const it = calItems()[ik];
@@ -2637,6 +2687,30 @@
         await loading;
         return true;
       }
+      case "delivery": {
+        const id = +a.dataset.id, checks = s.deliveryChecks ||= {};
+        if (checks[id]?.busy) return true;
+        const paint = () => {
+          const button = document.querySelector(`[data-pa="delivery"][data-id="${id}"]`);
+          if (!button) return;
+          const drawer = button.closest(".drawer");
+          if (!drawer) return C().softRender();
+          // softRender skips open drawers. Preserve the scroll position and any edits.
+          const current = button.closest(".delivery-status");
+          const content = document.createElement("template");
+          content.innerHTML = deliveryHtml(id, (s.hist || []).find(x => x.id === id)?.dests || []);
+          window.I18N.dom(content.content);
+          current.replaceWith(content.content);
+          const resend = drawer.querySelector('[data-pa="resend"]');
+          if (resend) resend.disabled = !!resendBlocked(id);
+        };
+        checks[id] = {busy:true};
+        paint();
+        try { checks[id] = await api("post_delivery_status", {pub_id:id}); }
+        catch (err) { checks[id] = {error:err.message}; }
+        paint();
+        return true;
+      }
       case "journal-list-detail": {
         const pubId = +a.dataset.id;
         if (s.journalPageLog?.pub_id === pubId) s.journalPageLog = null;
@@ -3002,7 +3076,10 @@
         } catch (err) { s.planErr = err.message; alert(err.message); }
         s.publishing = false; C().render(); return true;
       }
-      case "resend": try { await api("post_resend_originals", { pub_id: +a.dataset.id }); } catch (err) { C().toast(err.message, "error"); return true; }
+      case "resend": if (resendBlocked(+a.dataset.id)) return true;
+        if (s.deliveryChecks?.[a.dataset.id]?.items?.some(d => d.originals_pending && d.check?.matched) &&
+            !confirm("Часть PNG уже найдена в Telegram. Досылка всех оригиналов может создать дубли. Продолжить?")) return true;
+        try { await api("post_resend_originals", { pub_id: +a.dataset.id }); } catch (err) { C().toast(err.message, "error"); return true; }
         { const st = await api("post_state"); s.pubState = st.state; s.pubJob = st.job; } s.view = "post"; s.postMode = "progress"; await C().loadInfo(); C().startPoll(); C().render(); return true;
       case "vnext": s.nextMark = a.dataset.val || ""; C().render(); return true;
       case "vbrush": s.brush = s.brush === a.dataset.val ? "" : a.dataset.val; C().render(); return true;

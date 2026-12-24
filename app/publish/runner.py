@@ -7,6 +7,7 @@
   signature  — добавлять подпись (по умолчанию да)
   exclude    — ключи мест, выключенных вручную для этого поста
 """
+import hashlib
 import json
 import os
 import threading
@@ -597,6 +598,8 @@ def _set(key=None, *, journal_event=True, **kw):
                     if journal_event and any(k in kw and kw[k] != d.get(k) for k in ("state", "message", "note")):
                         event = (_state.get("pub_id"), key, kw.get("state", d.get("state")),
                                  kw.get("message") or kw.get("note") or kw.get("state") or "")
+                    if any(k in kw and kw[k] != d.get(k) for k in ("state", "message", "progress")):
+                        d["activity_at"] = time.time()
                     d.update(kw)
     if event:
         try:
@@ -796,6 +799,71 @@ def _load_pub(pub_id: int) -> None:
                        "dests": B.destinations(row["dests"]), "skipped": [], "running": False, "kind": ""})
 
 
+def _fingerprint(data):
+    return [len(data), hashlib.sha256(data).hexdigest()]
+
+
+def _legacy_originals(row):
+    """Older releases saved no hashes. Never guess a subset from today's targeting rules."""
+    draft = json.loads(row.get("draft") or "null") or {}
+    if draft.get("multi"):
+        return []
+    files = draft.get("files") or json.loads(row.get("files") or "[]")
+    ids = [f["id"] if isinstance(f, dict) else f for f in files]
+    try:
+        return [_fingerprint(load_original(uploads.path_of(uid), T.BOT_FILE_LIMIT).data) for uid in ids]
+    except (OSError, ValueError, PlatformError):
+        return []  # At least one of the originals has expired.
+
+
+def delivery_status(pub_id, tg):
+    """Read-only snapshot. Never load history into the running publisher or start a retry."""
+    row = _pub_row(pub_id)
+    if not row:
+        raise PlatformError("Публикация не найдена")
+    live = state() or {}
+    active = live.get("pub_id") == pub_id and live.get("running")
+    dests = live["dests"] if active else B.destinations(row["dests"])
+    checked_at = time.time()
+    items, posts = [], []
+    legacy = None
+    for d in dests:
+        key = d["key"]
+        item = {k: d[k] for k in ("key", "name", "state", "outcome", "originals_pending") if k in d}
+        items.append(item)
+        if active and (d["state"] == "running" or (d.get("originals_pending") and d.get("message"))):
+            item.update(sending=True, progress=d.get("progress", 0), message=mask_secrets(d.get("message") or ""),
+                        activity_at=d.get("activity_at"))
+        if key.startswith("telegram:") and d.get("message_ids") and d.get("chat_id"):
+            item["receipt"] = True
+            posts.append(d)
+
+    if posts:
+        try:
+            configured = bool(tg.keys())
+            requests = []
+            for d in posts:
+                hashes = d.get("original_hashes")
+                if configured and d.get("originals_pending") and not hashes:
+                    if legacy is None:
+                        legacy = _legacy_originals(row)
+                    hashes = legacy
+                requests.append(dict(key=d["key"], chat=int(d["chat_id"]), ids=d["message_ids"],
+                                     text_id=d.get("edit_message_id"), bot=d.get("edit_bot_id"),
+                                     mode=d.get("original_mode"), hashes=hashes or []))
+            results = tg.verify_delivery(requests) if configured else None
+        except Exception:
+            # A failed check cannot invalidate a receipt or expose a network exception.
+            results = {}
+        for item in items:
+            if item.get("receipt"):
+                item["check"] = ({"error": "login"} if results is None else
+                                 results.get(item["key"], {"error": "unavailable"}))
+                if item.get("originals_pending") and legacy == [] and item["check"].get("post") and not item["check"].get("expected"):
+                    item["check"]["error"] = "missing_originals"
+    return {"pub_id": pub_id, "at": checked_at, "items": items}
+
+
 def resend_originals(pub_id: int, report) -> None:
     """Дослать PNG-оригиналы к уже вышедшим постам Telegram. Новых постов не создаёт."""
     _load_pub(pub_id)
@@ -949,6 +1017,7 @@ def _run(draft, report, only):
                      "photos": [prep.get_light(f["id"], f["path"], light, max_bytes=T.PHOTO_MAX_BYTES, max_sum=T.PHOTO_MAX_SUM) for f in files]}
                 if any(ch.get("originals", "reply") != "none" for ch in cfg["telegram"]["channels"]):
                     m["originals"] = [load_original(f["path"], T.BOT_FILE_LIMIT) for f in files]
+                    m["original_hashes"] = [_fingerprint(o.data) for o in m["originals"]]
                     m["original_ids"] = [f["id"] for f in files]   # по ним найдутся залитые заранее (MTProto)
             else:
                 m = {"kind": kind, "file": files[0]["path"]}
@@ -1000,6 +1069,8 @@ def _run(draft, report, only):
                         _set(_key, link=out["link"], chat_id=out["chat_id"], message_ids=out["message_ids"],
                              **{k: v for k, v in out.items() if k.startswith("edit_")},
                              originals_pending=originals_pending,
+                             original_mode=ch.get("originals", "reply") if originals_pending else None,
+                             original_hashes=media.get("original_hashes") if originals_pending else None,
                              message="пост вышел, догружаю PNG-оригиналы…" if originals_pending else "пост вышел")
                         try:
                             _save_pub()

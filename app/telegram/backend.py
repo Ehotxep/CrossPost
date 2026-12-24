@@ -4,6 +4,7 @@
 поэтому логику импорта можно проверять на имитации без настоящего Telegram.
 """
 import asyncio
+import hashlib
 import os
 import time
 from pathlib import Path
@@ -394,6 +395,66 @@ class TelethonBackend:
                 seen_groups.add(key)
             except Exception:  # превью не критично
                 pass
+
+    async def verify_delivery(self, posts, timeout=25):
+        """Only read messages already identified by local Telegram receipts."""
+        results = {p["key"]: {"error": "timeout"} for p in posts}
+        budget = {"remaining": 64 * 1024 * 1024}
+        try:
+            async with asyncio.timeout(timeout):
+                if not await self.is_authorized():
+                    return None
+                for post in posts:
+                    result = results[post["key"]]
+                    try:
+                        peer = await self.client.get_input_entity(post["chat"])
+                        ids = set(post["ids"])
+                        if post["text_id"]:
+                            ids.add(post["text_id"])
+                        messages = await self.client.get_messages(peer, ids=list(ids))
+                        found = {m.id for m in messages if m and m.chat_id == post["chat"]}
+                        result["post"] = ids <= found
+                        if result["post"] and post["hashes"]:
+                            await self._check_originals(peer, post, result, budget)
+                        result.pop("error")
+                    except Exception:
+                        result["error"] = "unavailable"
+        except TimeoutError:
+            pass  # Keep any positive evidence collected before the deadline.
+        return results
+
+    async def _check_originals(self, peer, post, result, budget):
+        from telethon import utils
+        first = post["ids"][0]
+        missing = [tuple(pair) for pair in post["hashes"]]
+        result.update(expected=len(missing), matched=0)
+        # Comments may have fallen back to a direct channel reply.
+        for comments in (False, True):
+            if comments and post["mode"] == "reply":
+                break
+            chat, parent = peer, first
+            if comments:
+                chat, parent = await self.client._get_comment_data(peer, first)
+            chat_id = utils.get_peer_id(chat)
+            query = {"reply_to": parent} if comments else {"min_id": parent}
+            async for m in self.client.iter_messages(chat, limit=80, **query):
+                if m.chat_id != chat_id or m.reply_to_msg_id != parent or not m.document:
+                    continue
+                if not (m.post and not comments) and str(m.sender_id) != str(post["bot"] or ""):
+                    continue
+                size = m.document.size
+                if not any(n == size for n, _ in missing):
+                    continue
+                if size > budget["remaining"]:
+                    result["limited"] = True
+                    continue
+                budget["remaining"] -= size
+                data = await self.client.download_media(m, file=bytes)
+                if data and (fingerprint := (len(data), hashlib.sha256(data).hexdigest())) in missing:
+                    missing.remove(fingerprint)
+                    result["matched"] += 1
+                    if not missing:
+                        return
 
     async def latest_id(self, chat_id: str) -> int:
         await self.connect()

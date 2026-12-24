@@ -1318,6 +1318,10 @@ class Api:
         from app.publish import journal
         return journal.publications(offset, problems_only)
 
+    def post_delivery_status(self, pub_id: int):
+        from app.publish import runner
+        return runner.delivery_status(int(pub_id), self.tg)
+
     def post_journal(self, pub_id: int):
         from app.publish import journal
         return journal.detail(int(pub_id))

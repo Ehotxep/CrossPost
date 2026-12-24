@@ -112,7 +112,7 @@ main()
         from contextlib import closing
 
         dest = {"key": "telegram:0", "name": "Telegram fixture", "state": "done",
-                "originals_pending": True, "note": "Файл сессии бота Telegram занят"}
+                "chat_id": "-1001000000001", "message_ids": [42], "originals_pending": True, "note": "Файл сессии бота Telegram занят"}
         with closing(sqlite3.connect(Path(self.tmp.name) / "posts.db")) as conn, conn:
             pub_id = conn.execute(
                 "INSERT INTO publications(created,title,text,files,dests,draft) VALUES (?,?,?,?,?,?)",
@@ -137,6 +137,8 @@ main()
             page.get_by_text("Файл сессии бота Telegram занят", exact=True).wait_for()
             self.assertTrue(page.get_by_text("Опубликовано, PNG ждут досылки").is_visible())
             self.assertTrue(page.get_by_text("Догружаю PNG", exact=False).is_visible())
+            page.get_by_role("button", name="Проверить отправку", exact=True).click()
+            page.locator(".delivery-status").get_by_text("для проверки в Telegram", exact=False).wait_for(timeout=5000)
             self.assertFalse(page.get_by_text("hidden post body").count())
             self.assertEqual(page.locator('[data-pa="journal-list-detail"]').count(), 1)
             page.evaluate("() => CP.store.flush()")
@@ -159,6 +161,9 @@ main()
             page.on('request', lambda request: calls.append(request.url) if request.url.endswith('/api/pub_stats_summary') else None)
             page.evaluate("async()=>{CP.S.view='history';await Pub.load('history');CP.render()}")
             self.assertEqual(len(calls), 1)
+            page.evaluate("async()=>{await Pub.openDrawer('pub:1')}")
+            page.locator('.drawer [data-pa="delivery"]').click()
+            page.locator('.drawer .delivery-status').get_by_text("По журналу", exact=False).wait_for(timeout=5000)
         finally:
             close_page(page, self.id())
 
@@ -1291,18 +1296,34 @@ main()
                 CP.S.view='post'; CP.S.postMode='progress';
                 CP.S.pubState={pub_id:42,title:'Test',rating:'sfw',dests:[
                     {key:'telegram:0',name:'Telegram',state:'done',originals_pending:true,
-                     message:'Досылаю PNG',progress:.62,details:[]}
+                     message:'Досылаю PNG',progress:.62,activity_at:Date.now()/1000-130,details:[]}
                 ]};
                 CP.S.pubJob={state:'running',progress:.62}; CP.render();
             }""")
             bar = page.locator('[role=progressbar][aria-label="Telegram"]')
             self.assertEqual(bar.get_attribute('aria-valuenow'), '62')
+            self.assertIn("Без изменений 2 мин", page.locator(".prow").inner_text())
+            self.assertTrue(page.locator('[data-pa=delivery]').is_enabled())
             page.evaluate("CP.S.pubJob={state:'cancelled',cancel:true};CP.render()")
             self.assertIn('Отменено', page.locator('.head').filter(has_text='Test').inner_text())
             self.assertEqual(bar.count(), 0)
             self.assertEqual(page.locator('[data-pa=job-cancel]').count(), 0)
             self.assertEqual(page.locator('[data-pa=retry]').count(), 0)
             self.assertTrue(page.locator('[data-pa=resend]').is_visible())
+            held = []
+            page.route("**/api/post_delivery_status", lambda route: held.append(route))
+            page.locator('[data-pa=delivery]').click()
+            page.get_by_text("Проверяю отправку…").wait_for(timeout=5000)
+            self.assertTrue(page.locator('[data-pa=resend]').is_disabled())
+            self.assertEqual(held[0].request.post_data_json, {"pub_id": 42})
+            held[0].fulfill(json={"ok": True, "result": {"pub_id": 42, "at": 1000, "items": [
+                {"name": "Telegram", "receipt": True, "originals_pending": True,
+                 "check": {"post": True, "expected": 1, "matched": 1}}]}})
+            page.get_by_text("Досылка не нужна", exact=False).wait_for(timeout=5000)
+            self.assertTrue(page.locator('[data-pa=resend]').is_disabled())
+            page.evaluate("CP.S.pubState.pub_id=43;CP.render()")
+            self.assertFalse(page.get_by_text("Досылка не нужна", exact=False).count())
+            self.assertTrue(page.locator('[data-pa=resend]').is_enabled())
         finally:
             close_page(page, self.id())
 

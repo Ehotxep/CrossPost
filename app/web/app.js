@@ -30,7 +30,7 @@
   // чтение данных (открыть экран, обновить список) — без «✓ готово», только индикатор
   const READ = new Set(["activity", "calendar_month", "e6_form", "e6_initial", "e6_learned", "e6db_status", "info", "insights_overview",
     "job", "media_status", "pick_files", "pick_folder", "post_best_times", "post_detail", "post_forecast", "post_history", "post_plan",
-    "post_prep", "post_preupload", "post_scheduled", "post_state", "post_tags", "pub_da_galleries", "pub_da_state", "pub_settings",
+    "post_delivery_status", "post_prep", "post_preupload", "post_scheduled", "post_state", "post_tags", "pub_da_galleries", "pub_da_state", "pub_settings",
     "pub_stats", "pub_stats_summary", "pub_tg_known", "pub_tg_topics", "storage_info", "tag_cats", "tag_search", "tagger_status",
     "tg_channels", "tg_status", "tg_status_quick", "trends_forecast", "trends_overview", "worker_status", "stats_overview", "open_url",
     "news", "news_read", "modules"]);

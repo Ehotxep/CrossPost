@@ -514,6 +514,9 @@ class TgService:
             r["members"] = e.get("members")
         return rows
 
+    def verify_delivery(self, posts):
+        return self._run(self.backend().verify_delivery(posts), timeout=30)
+
     def forum_topics(self, chat_id: str) -> list[dict]:
         return self._run(self.backend().forum_topics(str(chat_id)), 60)
 

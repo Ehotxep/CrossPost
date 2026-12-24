@@ -171,6 +171,126 @@ class PublicationSafety(unittest.TestCase):
                 if confirmed in responses:
                     self.assertEqual(first["link"], confirmed["url"])
 
+    def test_delivery_snapshot_does_not_publish_or_switch_jobs(self):
+        runner, tg = self.runner, Mock()
+        tg.keys.return_value = None
+        runner._state.update(created="2026-01-01", title="", text="hidden", rating="sfw", files=[],
+                             running=True, dests=[
+                                 dict(key="telegram:0", name="Channel", state="running", originals_pending=True,
+                                      edit_text="hidden", chat_id="-1001000000001", message_ids=[42]),
+                                 dict(key="floofgens", name="FG", state="queued")])
+        runner._set("telegram:0", message="PNG", progress=.21)
+        stamp = runner.state()["dests"][0]["activity_at"]
+        runner._set("telegram:0", progress=.21)
+        runner._save_pub()
+        before = runner.state()
+        pub_id = before["pub_id"]
+        saved = runner._pub_row(pub_id)
+        result = runner.delivery_status(pub_id, tg)
+        post, waiting = result["items"]
+        self.assertEqual((post["progress"], post["activity_at"], post["sending"]), (.21, stamp, True))
+        self.assertTrue(post["receipt"])
+        self.assertEqual(post["check"], {"error": "login"})
+        self.assertEqual(waiting["state"], "queued")
+        self.assertNotIn("hidden", json.dumps(result))
+        self.assertNotIn("message_ids", post)
+        tg.verify_delivery.assert_not_called()
+        self.assertEqual(before, runner.state())
+        self.assertEqual(saved, runner._pub_row(pub_id))
+        runner._set(pub_id=pub_id+1)
+        tg.keys.return_value = True
+        tg.verify_delivery.side_effect = ValueError("sensitive")
+        post = runner.delivery_status(pub_id, tg)["items"][0]
+        self.assertEqual(post["state"], "done")
+        self.assertNotIn("sending", post)
+        self.assertEqual(post["check"], {"error": "unavailable"})
+        self.assertEqual(runner.state()["pub_id"], pub_id+1)
+
+    def test_delivery_legacy_pending_uses_original_files_or_leaves_unknown(self):
+        from types import SimpleNamespace
+        runner, tg = self.runner, Mock()
+        runner._state.update(created="2026-01-01", title="", text="", rating="sfw", files=[dict(id="old")],
+                             running=False, dests=[dict(key="telegram:0", state="done", originals_pending=True,
+                                                        chat_id="-1001000000001", message_ids=[42])])
+        runner._save_pub()
+        pub_id = runner.state()["pub_id"]
+        tg.verify_delivery.return_value = {"telegram:0": {"post": True, "expected": 1, "matched": 1}}
+        with patch.object(runner.uploads, "path_of", return_value=Path("old")), \
+             patch.object(runner, "load_original", return_value=SimpleNamespace(data=b"png")):
+            post = runner.delivery_status(pub_id, tg)["items"][0]
+        self.assertEqual(tg.verify_delivery.call_args.args[0][0]["hashes"], [runner._fingerprint(b"png")])
+        self.assertEqual(post["check"]["matched"], 1)
+        self.assertTrue(post["originals_pending"])
+        tg.verify_delivery.return_value = {"telegram:0": {"post": True}}
+        post = runner.delivery_status(pub_id, tg)["items"][0]
+        self.assertEqual(tg.verify_delivery.call_args.args[0][0]["hashes"], [])
+        self.assertEqual(post["check"], {"post": True, "error": "missing_originals"})
+
+    def test_telegram_delivery_requires_parent_author_and_exact_bytes(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from app.telegram.backend import TelethonBackend
+        from telethon.tl.types import InputPeerChannel
+
+        backend = object.__new__(TelethonBackend)
+        backend.is_authorized = AsyncMock(return_value=True)
+        channel, group = -1001000000001, -1001000000002
+        post = dict(key="tg", ids=[42, 43], text_id=41, chat=channel, mode="comments",
+                    bot="99", hashes=[self.runner._fingerprint(b"png")]*2)
+
+        def msg(mid, chat=channel, reply=42, sender=99, data=b"png"):
+            return SimpleNamespace(chat_id=chat, id=mid, reply_to_msg_id=reply, sender_id=sender, post=False,
+                                   document=SimpleNamespace(size=len(data)), data=data)
+
+        async def replies(peer, **kwargs):
+            if peer.channel_id == 1000000001:
+                for item in (msg(44, reply=43), msg(45, sender=55), msg(46, chat=group),
+                             msg(47, data=b"larger"), msg(48, data=b"bad"), msg(49)):
+                    yield item
+            else:
+                yield msg(51, chat=group, reply=50)
+
+        client = backend.client = Mock()
+        client.get_input_entity = AsyncMock(return_value=InputPeerChannel(1000000001, 0))
+        client.get_messages = AsyncMock(return_value=[msg(41), msg(42), msg(43)])
+        client.iter_messages = replies
+        client._get_comment_data = AsyncMock(return_value=(InputPeerChannel(1000000002, 0), 50))
+        client.download_media = AsyncMock(side_effect=lambda m, file: m.data)
+        result = asyncio.run(backend.verify_delivery([post]))["tg"]
+        self.assertEqual(result, {"post": True, "matched": 2, "expected": 2})
+        self.assertEqual([call.args[0].id for call in client.download_media.call_args_list], [48, 49, 51])
+        result = asyncio.run(backend.verify_delivery([dict(post, mode="reply")]))["tg"]
+        self.assertEqual(result["matched"], 1)
+        limited = {}
+        client.download_media.reset_mock()
+        asyncio.run(backend._check_originals(InputPeerChannel(1000000001, 0), post, limited, {"remaining": 2}))
+        self.assertEqual(limited, {"limited": True, "matched": 0, "expected": 2})
+        client.download_media.assert_not_called()
+        client.get_messages.return_value = [msg(41, chat=group), msg(42), msg(43)]
+        self.assertEqual(asyncio.run(backend.verify_delivery([post]))["tg"], {"post": False})
+        client.send_file.assert_not_called()
+        client.send_message.assert_not_called()
+
+    def test_delivery_timeout_preserves_post_without_claiming_png(self):
+        import asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from app.telegram.backend import TelethonBackend
+
+        backend = object.__new__(TelethonBackend)
+        backend.is_authorized = AsyncMock(return_value=True)
+        backend.client = SimpleNamespace(get_input_entity=AsyncMock(return_value=1),
+                                         get_messages=AsyncMock(return_value=[SimpleNamespace(chat_id=1, id=42)]))
+
+        async def stall(*args):
+            await asyncio.sleep(20)
+
+        backend._check_originals = stall
+        post = dict(key="tg", chat=1, ids=[42], text_id=None, hashes=[[1, "hash"]])
+        result = asyncio.run(backend.verify_delivery([post], timeout=.05))
+        self.assertEqual(result["tg"], {"post": True, "error": "timeout"})
+
     def test_confirmed_telegram_post_is_saved_before_png_upload(self):
         from types import SimpleNamespace
 
@@ -192,12 +312,14 @@ class PublicationSafety(unittest.TestCase):
             self.assertEqual(saved["state"], "done")
             self.assertEqual(saved["message_ids"], [42])
             self.assertTrue(saved["originals_pending"])
+            self.assertEqual(saved["original_hashes"], [runner._fingerprint(b"png")])
+            self.assertEqual(saved["original_mode"], "comments")
             return confirmed
 
         with patch.object(runner.S, "load", return_value=cfg), \
              patch.object(runner, "_files", return_value=[file]), \
              patch.object(runner.prep, "get_light", return_value=SimpleNamespace()), \
-             patch.object(runner, "load_original", return_value=SimpleNamespace()), \
+             patch.object(runner, "load_original", return_value=SimpleNamespace(data=b"png")), \
              patch.object(runner.tg_bot, "publish_channel", side_effect=publish):
             runner._run(draft, Mock(), only=None)
         saved = json.loads(runner._pub_row(pub_id)["dests"])[0]
