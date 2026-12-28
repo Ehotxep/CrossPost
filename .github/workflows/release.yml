@@ -33,6 +33,10 @@ jobs:
 
       - name: Собрать архив и контрольную сумму
         run: python tools/make_release.py
+      - name: Build and verify differential updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/make_patches.py
 
       - name: Текст выпуска из CHANGELOG.md
         run: |

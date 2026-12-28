@@ -83,5 +83,15 @@
     }
   }
 
-  window.PostState = {capture, copyBooruTags, reorderFiles, LatestRequests};
+  // Each recipient contributes one share, including failures that finished processing.
+  function sendPercent(rows, fallback = 0) {
+    const clamp = n => Math.min(1, Math.max(0, Number(n) || 0));
+    if (!rows?.length) return Math.round(100 * clamp(fallback));
+    const fraction = d => d.resending || d.state === 'running' ? clamp(d.progress)
+      : d.state === 'done' || d.state === 'error' ? 1 : 0;
+    const value = Math.round(rows.reduce((sum, d) => sum + fraction(d), 0) * 100 / rows.length);
+    return rows.some(d => d.resending || ['running','queued'].includes(d.state)) ? Math.min(99, value) : value;
+  }
+
+  window.PostState = {sendPercent, capture, copyBooruTags, reorderFiles, LatestRequests};
 })();

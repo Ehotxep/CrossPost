@@ -155,8 +155,11 @@ class Api:
                 try:
                     from app.publish import runner
                     st = runner.state() or {}
-                    out[-1]["subs"] = [{"platform": d.get("platform"), "name": d.get("name", "").split(" · ")[-1], "state": d.get("state"),
-                                        "progress": 1.0 if d.get("state") in ("done", "error") else (d.get("progress") or 0)}
+                    active = [d for d in st.get("dests", []) if d.get("resending") or d.get("state") == "running"]
+                    if active and j["state"] == "running" and not j.get("cancel"):
+                        out[-1]["message"] = " · ".join(d.get("name", "") for d in active)
+                    out[-1]["subs"] = [{"platform": d.get("platform"), "name": d.get("name", "").split(" · ")[-1], "state": "running" if d.get("resending") else d.get("state"),
+                                        "progress": 1.0 if not d.get("resending") and d.get("state") in ("done", "error") else (d.get("progress") or 0)}
                                        for d in st.get("dests") or []]
                 except Exception:
                     pass
@@ -196,29 +199,33 @@ class Api:
 
     def update_set(self, check: bool = True):
         from app import updates
-        return updates.set_check(check)
+        updates.set_check(check)
+        return self._update_info()
 
-    def update_channel(self, channel: str):
+    def update_channel(self, channel: str, level: str | None = None):
         from app import updates
         job = self.jobs.get("app:update")
         if job and job.get("state") == "running":
             raise ValueError("Дождитесь окончания загрузки обновления")
-        updates.set_channel(channel)
+        updates.set_channel(channel, level)
         updates.check(force=True)
         return self._update_info()
 
     def update_skip(self, version: str = ""):
         from app import updates
-        return updates.skip(version)
+        updates.skip(version)
+        return self._update_info()
 
-    def update_prepare(self):
+    def update_prepare(self, version: str = ""):
         """Скачать и проверить новую версию (ничего не меняя). Дальше — update_apply."""
         from app import selfupdate
-        if not self.jobs.start("app:update", selfupdate.prepare):
+        if getattr(self, "_updating", False):
+            raise ValueError("Обновление уже устанавливается")
+        if not self.jobs.start("app:update", selfupdate.prepare, None, version):
             raise ValueError("Обновление уже скачивается")
         return True
 
-    def update_apply(self):
+    def update_apply(self, confirmed_version: str = ""):
         """Установить скачанную версию: остановить фоновую отправку, заменить файлы отдельным процессом, перезапуститься."""
         from app import selfupdate
         busy = [self.JOB_LABELS.get(k, (k,))[0] for k, j in self.jobs.all().items() if j["state"] == "running" and k != "app:update"]
@@ -228,7 +235,7 @@ class Api:
             raise ValueError("Обновление уже устанавливается")
         self._updating = True
         try:
-            res = selfupdate.apply()
+            res = selfupdate.apply(confirmed_version=confirmed_version)
         except BaseException:
             self._updating = False
             raise

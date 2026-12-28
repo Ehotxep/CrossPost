@@ -1,16 +1,13 @@
-"""Проверка новых версий: смотрим последний выпуск (Release) в репозитории на GitHub.
-
-Сама программа не обновляется — окно только сообщает «вышла версия X» и открывает страницу выпуска.
-Проверка — один раз при запуске (и по кнопке), её можно отключить. Запрос анонимный: работает, пока репозиторий публичный и в нём есть хотя бы один выпуск.
-"""
+"""Поиск выпусков Python в выбранном канале GitHub с учётом разрешённого уровня обновлений."""
 import json
 import re
 import threading
 import time
 
-from app import __version__
+from app import __version__, update_patch
 from app.paths import data_dir
 
+LEVELS = ("patch", "minor", "major")
 REPO = "Ehotxep/CrossPost"
 API = f"https://api.github.com/repos/{REPO}/releases/latest"
 _lock = threading.Lock()
@@ -29,6 +26,7 @@ def _load() -> dict:
         d = {}
     return {"check": d.get("check", True), "skip": d.get("skip", ""), "last": d.get("last", 0),
             "latest": d.get("latest"), "error": d.get("error", ""),
+            "level": d.get("level") if d.get("level") in LEVELS else "major",
             "channel": d.get("channel") if d.get("channel") in ("stable", "experimental") else "stable"}
 
 
@@ -87,38 +85,73 @@ def release_version(release: dict, channel: str) -> str:
     return versions[0]
 
 
-def fetch_release(channel: str) -> dict:
+def change_kind(source, target):
+    a, b = parse(source) + (0,), parse(target) + (0,)
+    return "major" if a[0] != b[0] else "minor" if a[1] != b[1] else "patch"
+
+
+def allowed(version, channel, level):
+    return (eligible(version, channel) and
+            LEVELS.index(change_kind(__version__, version)) <= LEVELS.index(level))
+
+
+def version_key(version):
+    return parse(version), int(version.split("-experimental.")[1]) if "-" in version else 0
+
+
+def package(release, version):
+    assets = {a["name"]: a for a in release.get("assets", []) if a.get("name")}
+    full = f"Crosspost-{version}.zip"
+    delta = update_patch.filename(__version__, version)
+    kind = change_kind(__version__, version)
+    size = assets.get(full, {}).get("size", 0)
+    patch = assets.get(delta, {})
+    use = (kind != "major" and version_channel(version) == version_channel(__version__)
+           and 0 < patch.get("size", 0) < size and delta + ".sha256" in assets
+           and re.fullmatch(r"sha256:[0-9a-f]{64}", patch.get("digest") or ""))
+    return {"kind": kind, "full_size": size, "patch_size": patch["size"] if use else 0}
+
+
+def fetch_release(channel: str, level=None) -> dict | None:
     import requests
-    url = API if channel == "stable" else f"https://api.github.com/repos/{REPO}/releases?per_page=100"
-    r = requests.get(url, timeout=15, headers={"Accept": "application/vnd.github+json", "User-Agent": f"Crosspost/{__version__}"})
-    if r.status_code == 404:
-        raise ValueError("выпусков пока нет или репозиторий закрыт")
-    if r.status_code in (403, 429):
-        raise ValueError("GitHub временно ограничил запросы — попробуйте позже")
-    r.raise_for_status()
-    data = r.json()
-    if channel == "stable":
-        release_version(data, channel)
-        return data
+    level = level or _load()["level"]
+    headers = {"Accept": "application/vnd.github+json", "User-Agent": f"Crosspost/{__version__}"}
+    latest_only = channel == "stable" and level == "major"
     candidates = []
-    for release in data:
-        try:
-            version = release_version(release, channel)
-            base, build = version.split("-experimental.", 1)
-            candidates.append(((parse(base), int(build)), release))
-        except (ValueError, TypeError):
-            continue
-    if not candidates:
-        raise ValueError("Экспериментальных сборок пока нет")
-    return max(candidates, key=lambda item: item[0])[1]
+    # A newer major version must not hide a compatible patch in the release list.
+    for page in range(1, 11):
+        url = API if latest_only else f"https://api.github.com/repos/{REPO}/releases?per_page=100&page={page}"
+        r = requests.get(url, timeout=15, headers=headers)
+        if r.status_code == 404:
+            raise ValueError("выпусков пока нет или репозиторий закрыт")
+        if r.status_code in (403, 429):
+            raise ValueError("GitHub временно ограничил запросы — попробуйте позже")
+        r.raise_for_status()
+        releases = r.json()
+        if latest_only:
+            release_version(releases, channel)
+            return releases
+        for release in releases:
+            try:
+                version = release_version(release, channel)
+            except (ValueError, TypeError):
+                continue
+            if LEVELS.index(change_kind(__version__, version)) <= LEVELS.index(level):
+                candidates.append((version_key(version), release))
+        if len(releases) < 100:
+            break
+    return max(candidates, key=lambda item: item[0])[1] if candidates else None
 
 
-def _fetch(channel: str = "stable") -> dict:
+def _fetch(channel: str = "stable") -> dict | None:
     j = fetch_release(channel)
+    if not j:
+        return None
+    version = release_version(j, channel)
     url = str(j.get("html_url") or "")
     if not url.startswith(f"https://github.com/{REPO}/"):
         url = f"https://github.com/{REPO}/releases"
-    return {"version": release_version(j, channel), "name": j.get("name") or "", "url": url,
+    return {"version": version, **package(j, version), "name": j.get("name") or "", "url": url,
             "notes": (j.get("body") or "").strip()[:800], "date": (j.get("published_at") or "")[:10]}
 
 
@@ -138,8 +171,10 @@ def check(force: bool = False) -> dict:
         except Exception as e:  # noqa: BLE001
             d["error"] = (str(e) if isinstance(e, ValueError) else "не удалось связаться с GitHub")[:160]
         d["last"] = time.time()
-        if _load()["channel"] == d["channel"]:
-            _save(d)
+        current = _load()
+        if (current["channel"], current["level"]) == (d["channel"], d["level"]):
+            current.update(latest=d["latest"], error=d["error"], last=d["last"])
+            _save(current)
     finally:
         _busy = False
     return status()
@@ -158,8 +193,10 @@ def check_async():
 def status() -> dict:
     d = _load()
     lt = d["latest"] or {}
-    has = bool(lt.get("version")) and eligible(lt["version"], d["channel"])
-    return {"current": __version__, "check": d["check"], "last": d["last"], "error": d["error"], "checking": _busy,
+    if lt.get("version"):
+        lt["kind"] = change_kind(__version__, lt["version"])
+    has = bool(lt.get("version")) and allowed(lt["version"], d["channel"], d["level"])
+    return {"current": __version__, "level": d["level"], "check": d["check"], "last": d["last"], "error": d["error"], "checking": _busy,
             "channel": d["channel"], "current_channel": version_channel(__version__), "latest": lt or None, "newer": has, "show": has and d["skip"] != lt.get("version"), "repo": REPO}
 
 
@@ -177,14 +214,16 @@ def skip(version: str) -> dict:
     return status()
 
 
-def set_channel(channel: str) -> dict:
+def set_channel(channel: str, level=None) -> dict:
+    if level is not None and level not in LEVELS:
+        raise ValueError("Неизвестный тип обновлений")
     if channel not in ("stable", "experimental"):
         raise ValueError("Неизвестный канал обновлений")
     with _lock:
         if _busy:
             raise ValueError("Дождитесь завершения проверки обновлений")
         d = _load()
-        if d["channel"] != channel:
-            d.update(channel=channel, latest=None, error="", last=0, skip="")
+        if d["channel"] != channel or (level and d["level"] != level):
+            d.update(channel=channel, level=level or d["level"], latest=None, error="", last=0, skip="")
             _save(d)
     return status()

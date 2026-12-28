@@ -83,3 +83,11 @@ test('file reordering uses insertion boundaries in both directions',()=>{
  assert.deepEqual(Array.from(reorder(files,2,3)),files);            // c after itself
  assert.deepEqual(Array.from(files),['a','b','c','d']);             // source is untouched
 });
+
+test('sending combines completed, failed, waiting and resending recipients',()=>{
+  const {sendPercent}=context().ctx.window.PostState;
+  assert.equal(sendPercent([{state:'done'},{state:'error'},{state:'queued'},{state:'running',progress:.4}]),60);
+  assert.equal(sendPercent([{state:'done',resending:true,progress:.45}]),45);
+  assert.equal(sendPercent([{state:'running',progress:1}]),99);
+  assert.equal(sendPercent([], .6),60);
+});

@@ -17,7 +17,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from app import __version__, updates
+from app import __version__, updates, update_patch
 from app.paths import app_dir, data_dir
 
 DL_PREFIX = f"https://github.com/{updates.REPO}/releases/download/"
@@ -53,7 +53,10 @@ def ready() -> dict | None:
         d = json.loads((_upd() / "ready.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    if not Path(d.get("root", "")).joinpath("app", "__init__.py").exists() or d.get("channel", "stable") != updates.status()["channel"] or not updates.eligible(d.get("version", ""), d.get("channel", "stable")):
+    policy = updates.status()
+    if (not d.get("tree") or not Path(d.get("root", "")).joinpath("app", "__init__.py").exists()
+            or d.get("channel", "stable") != policy["channel"]
+            or not updates.allowed(d.get("version", ""), policy["channel"], policy["level"])):
         return None
     return d
 
@@ -101,12 +104,14 @@ def _download(url: str, dest: Path, report, label: str, limit: int):
                             raise ValueError("файл слишком большой")
                         f.write(chunk)
                         report(0.05 + 0.6 * got / total if total else None,
-                               f"{label}: {got // (1 << 20)} из {total // (1 << 20)} МБ" if total else None)
+                               f"{label}: {(got + 999) // 1000} из {(total + 999) // 1000} КБ" if total else None)
                 if total and got < total:
                     raise requests.ConnectionError("соединение закрылось раньше времени")
                 return
         except (requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError) as e:
             attempt += 1
+            if "Crosspost-Patch-" in dest.name and attempt >= 2:
+                raise ValueError("Не удалось получить патч") from e
             for left in range(min(30, 2 * attempt), 0, -1):
                 report(message=f"{label}: обрыв связи, продолжу с {got // (1 << 20)} МБ через {left} с (попытка {attempt + 1})")
                 time.sleep(1)
@@ -156,6 +161,11 @@ def _check_tree(root: Path, want: str) -> str:
     for need in ("app/main.py", "app/api.py", "app/apply_update.py", "app/selfupdate.py", "Crosspost.bat", "requirements-app.txt"):
         if not (root / need).exists():
             raise ValueError(f"в архиве нет файла {need}")
+    if (root / "app/web").exists():
+        from app.web_assets import read_page
+        _, missing = read_page(root / "app/web")
+        if missing:
+            raise ValueError("В обновлении нет файлов интерфейса: " + ", ".join(missing))
     bad = []
     for f in root.rglob("*.py"):
         try:
@@ -167,50 +177,98 @@ def _check_tree(root: Path, want: str) -> str:
     return ver
 
 
-def prepare(report, release: dict | None = None):
+def _verified_asset(assets, name, folder, report, label):
+    path = folder / name
+    checksum = folder / (name + ".sha256")
+    _download(assets[checksum.name]["browser_download_url"], checksum, report, "Контрольная сумма", 4096)
+    expected = checksum.read_text(encoding="utf-8").split()
+    digest = assets[name].get("digest")
+    if not expected or not re.fullmatch("[a-fA-F0-9]{64}", expected[0]):
+        raise ValueError("Файл контрольной суммы повреждён")
+    if digest and digest != "sha256:" + expected[0].lower():
+        raise ValueError("Контрольная сумма не совпала с данными GitHub")
+    _download(assets[name]["browser_download_url"], path, report, label, MAX_ZIP)
+    report(0.7, "Проверяю контрольную сумму…")
+    if _sha256(path) != expected[0].lower():
+        path.unlink(missing_ok=True)
+        raise ValueError("Контрольная сумма не совпала — файл повреждён или подменён, ничего не установлено")
+    return path
+
+
+def _tree_digest(root):
+    digest = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise ValueError("Символическая ссылка в обновлении")
+        if path.is_file():
+            digest.update(path.relative_to(root).as_posix().encode() + b"\0" + _sha256(path).encode())
+    return digest.hexdigest()
+
+
+def prepare(report, release: dict | None = None, expected_version=""):
     """Скачать, проверить и подготовить обновление. Ничего в программе не меняет."""
     ok, why = can_update()
     if not ok:
         raise ValueError(why[:1].upper() + why[1:])
     report(0.02, "Запрашиваю выпуск…")
+    policy = updates.status()
+    channel = policy["channel"]
     rel = release or _release()
-    channel = updates.status()["channel"]
+    if not rel:
+        raise ValueError("Нет подходящих обновлений")
     ver = updates.release_version(rel, channel)
-    if not updates.eligible(ver, channel):
-        raise ValueError("У вас уже последняя версия")
-    assets = {a.get("name"): a.get("browser_download_url") for a in rel.get("assets") or []}
-    zname = f"Crosspost-{ver}.zip" if f"Crosspost-{ver}.zip" in assets else None
-    if not zname or f"{zname}.sha256" not in assets:
-        raise ValueError("в выпуске нет архива с контрольной суммой (.zip и .zip.sha256) — обновите вручную со страницы выпуска")
+    if expected_version and expected_version != ver:
+        raise ValueError("Список выпусков изменился. Проверьте обновления ещё раз.")
+    if not updates.allowed(ver, channel, policy["level"]):
+        raise ValueError("Нет подходящих обновлений")
+    assets = {a["name"]: a for a in rel.get("assets") or []}
+    full = f"Crosspost-{ver}.zip"
+    if full not in assets or full + ".sha256" not in assets:
+        raise ValueError("В выпуске нет архива с контрольной суммой")
     d = _upd()
     shutil.rmtree(d / "dl", ignore_errors=True)
     (d / "dl").mkdir()
     (d / "ready.json").unlink(missing_ok=True)
-    zpath, spath = d / "dl" / zname, d / "dl" / (zname + ".sha256")
-    _download(assets[f"{zname}.sha256"], spath, report, "Контрольная сумма", 4096)
-    m = re.search(r"\b[0-9a-fA-F]{64}\b", spath.read_text(encoding="utf-8", errors="replace"))
-    if not m:
-        raise ValueError("файл контрольной суммы повреждён")
-    _download(assets[zname], zpath, report, "Скачиваю", MAX_ZIP)
-    report(0.7, "Проверяю контрольную сумму…")
-    if _sha256(zpath).lower() != m.group(0).lower():
-        zpath.unlink(missing_ok=True)
-        raise ValueError("контрольная сумма не совпала — файл повреждён или подменён, ничего не установлено")
-    report(0.8, "Распаковываю…")
-    _unpack(zpath, d / "new")
-    root = _find_root(d / "new")
+    package = updates.package(rel, ver)
+    root, fallback = None, False
+    if package["patch_size"]:
+        import requests
+        import zlib
+        try:
+            name = update_patch.filename(__version__, ver)
+            path = _verified_asset(assets, name, d / "dl", report, "Скачиваю изменения")
+            report(0.8, "Восстанавливаю файлы обновления…")
+            shutil.rmtree(d / "new", ignore_errors=True)
+            staged = d / "new" / "Crosspost"
+            update_patch.restore(path, app_dir(), staged, __version__, ver, report)
+            _check_tree(staged, ver)
+            root = staged
+        except (ValueError, TypeError, KeyError, OSError, RuntimeError, zipfile.BadZipFile,
+                requests.RequestException, zlib.error, EOFError, OverflowError):
+            # Cancelled is a BaseException. Never turn cancellation into a full download.
+            fallback = True
+            report(0.02, "Патч не подошёл. Скачиваю полный архив…")
+    if root is None:
+        path = _verified_asset(assets, full, d / "dl", report, "Скачиваю полный архив")
+        report(0.8, "Распаковываю…")
+        _unpack(path, d / "new")
+        root = _find_root(d / "new")
+        _check_tree(root, ver)
     report(0.9, "Проверяю файлы…")
-    if updates.status()["channel"] != channel:
-        raise ValueError("Канал изменился во время скачивания — повторите проверку")
-    _check_tree(root, ver)
-    (d / "ready.json").write_text(json.dumps({"version": ver, "channel": channel, "root": str(root), "at": time.time()}, ensure_ascii=False), encoding="utf-8")
-    zpath.unlink(missing_ok=True)
+    current = updates.status()
+    if current["channel"] != channel or not updates.allowed(ver, channel, current["level"]):
+        raise ValueError("Настройки обновления изменились. Повторите проверку.")
+    record = {"version": ver, "channel": channel, "root": str(root), "at": time.time(),
+              "tree": _tree_digest(root), "patch": path.name != full, "fallback": fallback}
+    report(0.99, "Завершаю проверку…")
+    (d / "ready.json").write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
+    shutil.rmtree(d / "dl", ignore_errors=True)
     report(1.0, f"Версия {ver} скачана и проверена")
 
 
 # ---------------------------------------------------------------- установка
 
-def apply(stop_worker: bool = True, restart: bool = True) -> dict:
+def apply(stop_worker: bool = True, restart: bool = True, confirmed_version="") -> dict:
     """Остановить фоновую отправку и запустить замену файлов отдельным процессом. Вызывающий закрывает окно."""
     rd = ready()
     if not rd:
@@ -218,7 +276,13 @@ def apply(stop_worker: bool = True, restart: bool = True) -> dict:
     ok, why = can_update()
     if not ok:
         raise ValueError(why[:1].upper() + why[1:])
+    if confirmed_version and confirmed_version != rd["version"]:
+        raise ValueError("Подтвердите установку подготовленной версии")
+    if updates.change_kind(__version__, rd["version"]) == "major" and not confirmed_version:
+        raise ValueError("Подтвердите установку этой мажорной версии")
     root = Path(rd["root"]).resolve()
+    if not root.is_relative_to((_upd() / "new").resolve()) or _tree_digest(root) != rd.get("tree"):
+        raise ValueError("Подготовленные файлы изменились. Скачайте обновление заново.")
     _check_tree(root, rd["version"])   # файлы с диска могли измениться после проверки
     if stop_worker:
         from app import worker

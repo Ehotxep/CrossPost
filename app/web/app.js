@@ -396,15 +396,34 @@
     el.querySelector("[data-msg]").textContent = job.message || "";
   }
   // ----- окно «вышла новая версия» при запуске: установить / позже / пропустить -----
+  function packageHtml(u) {
+    const lt = u.latest;
+    if (!lt?.kind) return "";
+    const size = bytes => new Intl.NumberFormat(LOC, {style:"unit", unit:"kilobyte",
+      maximumFractionDigits:1}).format(bytes / 1000);
+    const title = {patch:"Исправление", minor:"Минорное обновление", major:"Мажорное обновление"}[lt.kind];
+    const ready = u.ready?.version === lt.version ? u.ready : null;
+    const partial = ready ? ready.patch : lt.patch_size;
+    return `<div class="update-package"><b>${title}</b>
+      ${partial ? `<span><span>Только изменения</span> · ${size(lt.patch_size)}</span>` : ""}
+      ${lt.full_size ? `<span class="muted"><span>Полный архив</span> · ${size(lt.full_size)}</span>` : ""}
+      ${ready?.fallback ? '<span>Патч не подошёл. Загружен полный архив.</span>' : ""}
+      ${lt.kind === "major" ? '<span class="warn">Возможны несовместимые изменения. Сохраните резервную копию данных.</span>' : ""}
+    </div>`;
+  }
+  function approveMajor(u) {
+    return u.latest.kind !== "major" ||
+      window.I18N.confirm("Установить мажорное обновление ", u.latest.version, "? Возможны несовместимые изменения. Сохраните резервную копию данных.");
+  }
   function updModal() {
     if (document.getElementById("langfirst")) return;   // сначала выбор языка (после него окно перезагружается)
     const u = S.info && S.info.update, old = document.getElementById("updmodal");
     const j = u && u.job, rd = u && u.ready && u.latest && u.ready.version === u.latest.version;
     if (u && u.show && !S.updPrompted && !(j && j.state === "running")) { S.updPrompted = true; S.updOpen = true; }   // один раз за запуск
     if (!u || !u.latest || !(S.updAuto || S.updOpen) || (!u.show && !S.updAuto)) { if (old) old.remove(); return; }
-    if (rd && S.updAuto && !S.updApplying && u.can) {   // скачано и проверено — человек уже нажал «Установить»
+    if (rd && S.updAuto === u.latest.version && !S.updApplying && u.can) {   // скачано и проверено — человек уже нажал «Установить»
       S.updApplying = true;
-      api("update_apply").catch((err) => { S.updApplying = false; S.updAuto = false; toast(err.message, "error"); updModal(); });
+      api("update_apply", {confirmed_version:S.updAuto}).catch((err) => { S.updApplying = false; S.updAuto = false; toast(err.message, "error"); updModal(); });
     }
     const lt = u.latest, e = window.CP.esc;
     let body, foot;
@@ -412,7 +431,7 @@
     else if (j && j.state === "running") { body = `<div class="progress thin"><div style="width:${Math.round((j.progress || 0) * 100)}%"></div></div><p class="muted small" style="margin:8px 0 0">${e(j.message || "Скачиваю…")}</p>`; foot = ""; }
     else {
       const err = S.updAuto && j && j.state === "error" ? `<p class="err">${e(j.error)}</p>` : "";
-      body = `<p>У вас версия ${e(u.current)}, вышла ${e(lt.version)}${lt.date ? ` (${e(lt.date)})` : ""}.</p>${lt.notes ? `<div class="notes">${e(lt.notes)}</div>` : ""}${err}
+      body = `<p>У вас версия ${e(u.current)}, вышла ${e(lt.version)}${lt.date ? ` (${e(lt.date)})` : ""}.</p>${packageHtml(u)}${lt.notes ? `<div class="notes">${e(lt.notes)}</div>` : ""}${err}
         <p class="muted small" style="margin:10px 0 0">${u.can ? "Установка займёт около минуты: Crosspost закроется и откроется заново. Данные и ключи не затрагиваются, прежняя версия сохраняется на случай отката." : "Обновление по кнопке здесь недоступно: " + e(u.why) + "."}</p>`;
       foot = `${u.can ? `<button class="btn primary" data-upd="install">Установить сейчас</button>` : `<button class="btn primary" data-upd="page">Страница выпуска</button>`}
         <button class="btn" data-upd="later">Напомнить позже</button><button class="btn ghost" data-upd="skip">Пропустить эту версию</button>`;
@@ -427,7 +446,13 @@
         if (a === "later") { S.updOpen = false; S.updAuto = false; updModal(); }
         else if (a === "page") await api("update_open");
         else if (a === "skip") { S.updOpen = false; S.info.update = await api("update_skip", { version: S.info.update.latest.version }); updBadge(); updModal(); if (S.view === "settings") render(); }
-        else if (a === "install") { S.updAuto = true; await api("update_prepare"); await loadInfo(); }
+        else if (a === "install") {
+          const current = S.info.update;
+          if (!approveMajor(current)) return;
+          S.updAuto = current.latest.version;
+          if (current.ready?.version !== S.updAuto) await api("update_prepare", {version:S.updAuto});
+          await loadInfo();
+        }
       } catch (err) { S.updAuto = false; toast(err.message, "error"); updModal(); }
     });
   }
@@ -457,6 +482,7 @@
     let st;
     if (u.newer) st = `<p><b>Вышла версия ${esc(lt.version)}</b>${lt.date ? ` <span class="muted">от ${esc(lt.date)}</span>` : ""}. У вас ${esc(u.current)}.</p>
       ${lt.notes ? `<div class="notes">${esc(lt.notes)}</div>` : ""}
+      ${packageHtml(u)}
       ${updAct(u)}`;
     else if (u.error && !lt) st = `<p class="muted">Не удалось проверить: ${esc(u.error)}.</p>`;
     else st = `<p class="muted">У вас последняя версия (${esc(u.current)}).${u.error ? ` Последняя проверка не удалась: ${esc(u.error)}.` : ""}</p>`;
@@ -465,6 +491,14 @@
         <option value="stable" ${u.channel !== "experimental" ? "selected" : ""}>Стабильный</option>
         <option value="experimental" ${u.channel === "experimental" ? "selected" : ""}>Экспериментальный</option></select>
         <p class="muted small">Экспериментальные сборки могут содержать ошибки. При возврате на стабильный канал может установиться более старая версия; заранее сохраните резервную копию данных. Выбор канала сам по себе ничего не устанавливает.</p></div>
+      <div class="field"><label for="update-level">Какие обновления предлагать</label>
+        <select id="update-level" ${u.checking || u.job?.state === "running" ? "disabled" : ""}>
+          <option value="patch" ${u.level === "patch" ? "selected" : ""}>Только исправления</option>
+          <option value="minor" ${u.level === "minor" ? "selected" : ""}>Исправления и минорные обновления</option>
+          <option value="major" ${!u.level || u.level === "major" ? "selected" : ""}>Все обновления, включая мажорные</option>
+        </select>
+        <p class="muted small">Если патч недоступен или не подходит, Crosspost скачает полный архив. Для мажорной версии потребуется подтверждение.</p>
+      </div>
       ${st}
       <div class="cardfoot"><button class="btn" data-action="upd-check" ${S.updBusy || u.checking ? "disabled" : ""}>${S.updBusy ? "Проверяю…" : "Проверить сейчас"}</button>
         <label class="tgl"><input type="checkbox" data-action="upd-auto" ${u.check ? "checked" : ""}><span>Проверять при запуске</span></label>
@@ -567,7 +601,7 @@
     actT = setTimeout(pollActs, list.some((x) => x.state === "running") ? 1000 : 4000);
   }
   function actHtml(x) {
-    const pct = x.progress == null ? null : Math.round(x.progress * 100);
+    const pct = x.key === "publish" ? window.PostState.sendPercent(x.subs, x.progress) : x.progress == null ? null : Math.round(x.progress * 100);
     const subs = (x.subs || []).map((d) => `<div class="asub">${pbadge(d.platform, { sm: true })}<span class="an" translate="no">${esc(d.name)}</span>
         <span class="ab"><i class="${d.state === "error" ? "bad" : d.state === "done" ? "ok" : ""}" style="width:${Math.round((d.progress || 0) * 100)}%"></i></span>
         <span class="ap">${d.state === "done" ? "✓" : d.state === "error" ? "✕" : Math.round((d.progress || 0) * 100) + "%"}</span></div>`).join("");
@@ -1821,10 +1855,11 @@
       try {
         if (act === "upd-check") { S.updBusy = true; render(); S.info.update = await api("update_check"); S.updBusy = false; }
         else if (act === "upd-open") await api("update_open");
-        else if (act === "upd-get") { await api("update_prepare"); await loadInfo(); }
+        else if (act === "upd-get") { await api("update_prepare", {version:S.info.update.latest.version}); await loadInfo(); }
         else if (act === "upd-apply") {
-          if (!confirm((S.info.update?.channel === "stable" && S.info.update?.current_channel === "experimental" ? "Вы возвращаетесь на стабильную версию, которая может быть старее. Сначала сохраните резервную копию данных.\n\n" : "") + "Установить обновление? Crosspost закроется и сам откроется заново. Несохранённый черновик поста может пропасть.")) return;
-          S.updApplying = true; render(); await api("update_apply"); return;
+          if (S.info.update.latest.kind !== "major" && !confirm((S.info.update?.channel === "stable" && S.info.update?.current_channel === "experimental" ? "Вы возвращаетесь на стабильную версию, которая может быть старее. Сначала сохраните резервную копию данных.\n\n" : "") + "Установить обновление? Crosspost закроется и сам откроется заново. Несохранённый черновик поста может пропасть.")) return;
+          if (!approveMajor(S.info.update)) return;
+          S.updApplying = true; render(); await api("update_apply", {confirmed_version:S.info.update.latest.version}); return;
         }
         else if (act === "upd-skip") S.info.update = await api("update_skip", { version: (S.info.update.latest || {}).version });
         else if (act === "upd-auto") S.info.update = await api("update_set", { check: a.checked });
@@ -1890,8 +1925,10 @@
     if (e.target.id === "pvbox") S.pvOpen = e.target.open;
   }, true);
   $main.addEventListener("change", async (e) => {
-    if(e.target.id === "update-channel") {
-      try { S.info.update = await api("update_channel", {channel:e.target.value}); }
+    if (["update-channel","update-level"].includes(e.target.id)) {
+      const args = e.target.id === "update-channel" ? {channel:e.target.value} :
+        {channel:S.info.update.channel, level:e.target.value};
+      try { S.info.update = await api("update_channel", args); }
       catch(err) { toast(err.message, "error"); }
       updBadge(); render(); return;
     }

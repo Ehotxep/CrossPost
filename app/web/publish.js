@@ -1158,14 +1158,25 @@
     const identity = st.pub_id != null ? `id:${st.pub_id}` : `started:${st.created || ''}`;
     if (identity !== progressIdentity) { progressIdentity = identity; previousSendStates = new Map(); }
     const running = job && job.state === "running";
-    const status = running ? (job.cancel ? "Отменяю…" : "Публикуется…") : job?.state === "cancelled" ? "Отменено" : "Готово";
-    const ok = st.dests.filter((x) => x.state === "done").length, bad = st.dests.filter((x) => x.state === "error").length;
-    const uncertain = st.dests.filter((x) => x.state === "error" && x.outcome !== "not_sent").length;
+    const total = window.PostState.sendPercent(st.dests, job?.progress);
+    const sending = x => running && (x.state === "running" || x.resending || (x.originals_pending && x.message));
+    const ambiguous = x => x.state === "error" && x.outcome !== "not_sent" ||
+      x.state === "done" && /возможно|скорее всего|не удалось найти|не удалось.*ссылк/i.test(x.note || "");
+    const bad = st.dests.filter(x => x.state === "error").length;
+    const uncertain = st.dests.filter(x => x.state === "error" && ambiguous(x)).length;
+    const pending = st.dests.some(x => x.originals_pending);
+    const finished = st.dests.filter(x => !sending(x) && ["done","error"].includes(x.state)).length;
+    const status = running ? (job.cancel ? "Отменяю…" : "Публикуется…") :
+      job?.state === "cancelled" ? "Отменено" : job?.state === "error" ? "Публикация прервалась" :
+      st.dests.some(ambiguous) ? "Проверьте результат" : bad ? "Есть ошибки" :
+      pending ? "PNG ждут досылки" : "Готово";
+    const check = s.deliveryChecks?.[st.pub_id];
+    const verified = new Map(deliveryRows(st.pub_id).map(d => [d.key, d]));
+    const tgHint = "Telegram может загрузить до 64 МБ для сверки оригиналов.";
+    const priority = x => sending(x) ? 0 : (ambiguous(x) || x.state === "error" || x.originals_pending) ? 1 : x.state === "queued" ? 2 : 3;
     const pct = value => Math.max(0, Math.min(100, Math.round((Number(value) || 0) * 100)));
     const indicator = x => {
-      const ambiguous = x.state === "error" && x.outcome !== "not_sent" ||
-        x.state === "done" && /возможно|скорее всего|не удалось найти|не удалось.*ссылк/i.test(x.note || "");
-      const state = ambiguous ? "uncertain" : ["queued", "running", "done", "error"].includes(x.state) ? x.state : "queued";
+      const state = sending(x) ? "running" : ambiguous(x) ? "uncertain" : ["queued", "running", "done", "error"].includes(x.state) ? x.state : "queued";
       const previous = previousSendStates.get(x.key);
       const justSent = x.outcome !== "prepared" && state === "done" && (previous === "running" || previous === "queued");
       const justFailed = state === "error" && (previous === "running" || previous === "queued");
@@ -1179,27 +1190,42 @@
       const unknownLabel = x.stash_options ? "Возможно, черновик уже создан в Sta.sh." : "Возможно, опубликовано.";
       const [ic, lbl] = (x.outcome === "prepared" ? ["✓", "Черновики готовы"] : x.state === "error" && x.outcome !== "not_sent" ? ["?", unknownLabel] : STATE_ICON[x.state]) || ["?", x.state];
       const warn = x.note && /⚠/.test(x.note);
-      const sending = running && (x.state === "running" || (x.originals_pending && x.message));
-      return `<div class="prow ${x.state}"><span class="pic" title="${lbl}">${ic}</span>
-        <div style="flex:1;min-width:0"><b translate="no">${esc(x.name)}</b><br>
-          <span class="muted small">${esc((x.details || []).join(" · "))}</span>
-          ${sending ? `<div class="progress thin progress-active" role="progressbar" aria-label="${esc(x.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(x.progress)}"><div style="width:${pct(x.progress)}%"></div></div>` : ""}
-          ${sending && x.message ? `<span class="small">${esc(x.message)} ${Math.round((x.progress || 0) * 100)}%${idleText(x)}</span>` : ""}
-          ${x.state === "error" ? `<br><span class="err small">${x.outcome !== "not_sent" ? esc(unknownLabel) + " " : ""}${esc(x.message)}</span>` : ""}
+      const live = sending(x), result = verified.get(x.key);
+      const state = live ? "running" : ambiguous(x) ? "uncertain" : x.state;
+      const label = live ? "Отправляется" : ambiguous(x) ? "Проверьте результат" :
+        x.originals_pending ? "PNG ждут досылки" : x.state === "done" && x.outcome !== "prepared" ? "Опубликовано" : lbl;
+      return `<div class="prow ${state}"><span class="pic" title="${esc(label)}">${live ? "◐" : ambiguous(x) ? "?" : ic}</span>
+        <div class="send-body"><div class="send-title"><b translate="no">${esc(x.name)}</b><span class="send-label">${esc(label)}</span></div>
+          ${x.details?.length ? `<span class="muted small">${esc(x.details.join(" · "))}</span>` : ""}
+          ${live ? `<div class="progress thin progress-active" role="progressbar" aria-label="${esc(x.name)}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(x.progress)}"><div style="width:${pct(x.progress)}%"></div></div>` : ""}
+          ${live && x.message ? `<span class="small">${esc(x.message)} ${pct(x.progress)}%${idleText(x)}</span>` : ""}
+          ${x.state === "error" ? `<span class="err small">${x.outcome !== "not_sent" ? esc(unknownLabel) + " " : ""}${esc(x.message)}</span>` : ""}
           ${(() => { const m = /снимок экрана: ([\w.-]+\.png)/.exec((x.message || "") + " " + (x.note || "")); return m ? `<figure class="shot"><img src="/bdebug/${encodeURIComponent(m[1])}?t=${tok()}" alt="Снимок экрана"><figcaption class="muted small">Так выглядела страница в момент ошибки — пришлите этот снимок, если непонятно, что пошло не так.</figcaption></figure>` : ""; })()}
-          ${x.note ? `<br><span class="small ${warn ? "warn" : "muted"}">${esc(x.note)}</span>` : ""}
-          ${running && st.pub_id && (sending || x.state === "queued") ? `<div><button class="btn small ghost" data-pa="cancel-dest" data-id="${+st.pub_id}" data-key="${esc(x.key)}" ${x.cancel_requested?"disabled":""}>${x.cancel_requested?"Отмена запрошена":"Отменить здесь"}</button></div>` : ""}
+          ${x.note ? `<span class="small ${warn ? "warn" : "muted"}">${esc(x.note)}</span>` : ""}
+          ${result ? `<span class="small send-result"><time>${esc(new Date(result.at*1000).toLocaleTimeString())}</time> · ${esc(deliveryText(result,result.at))}</span>` : ""}
           ${stashDraftLinks(x)}
           ${x.stash_options && x.state === "error" && x.outcome !== "not_sent" ? '<a href="#" class="small" data-open="https://sta.sh/">Проверить черновики в Sta.sh</a>' : ""}</div>
-        ${x.link && /^https?:/.test(x.link) ? `<a href="#" class="small" data-open="${esc(x.link)}">Открыть</a>` : ""}</div>`;
+        <div class="send-actions">
+          ${st.pub_id && st.dests.length > 1 ? `<button class="btn small" data-pa="delivery-one" data-id="${+st.pub_id}" data-key="${esc(x.key)}" ${check?.busy?"disabled":""} ${x.key?.startsWith("telegram:") ? `data-tip="${tgHint}"` : ""}>Проверить</button>` : ""}
+          ${running && st.pub_id && (live || x.state === "queued") ? `<button class="btn small ghost" data-pa="cancel-dest" data-id="${+st.pub_id}" data-key="${esc(x.key)}" ${x.cancel_requested || job.cancel?"disabled":""}>${x.cancel_requested?"Отмена запрошена":"Отменить здесь"}</button>` : ""}
+          ${x.link && /^https?:/.test(x.link) ? `<a href="#" class="btn small" data-open="${esc(x.link)}">Открыть</a>` : ""}</div></div>`;
     };
-    return `<div class="head"><div><h1 translate="no">${esc(st.title || "Публикация")}</h1>
-        <p class="muted">${ratingPill(st.rating)} ${status} · ${ok} из ${st.dests.length} ${bad ? `· <span class="err">ошибок: ${bad}</span>` : ""}</p></div></div>
-      ${running ? `<div class="send-overall"><div class="progress progress-active" role="progressbar" aria-label="Публикация" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct(job.progress)}"><div style="width:${pct(job.progress)}%"></div></div><span class="send-flight" style="left:${pct(job.progress)}%" aria-hidden="true"><svg viewBox="0 0 32 32" width="30" height="30" focusable="false"><path d="M3 12 29 3 20 29 13 19Z" fill="var(--card)" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m3 12 10 7L29 3Z" fill="currentColor" fill-opacity=".24"/><path d="m13 19 7 10L29 3Z" fill="currentColor" fill-opacity=".55"/><path d="M29 3 13 19 10 26l7-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>` : ""}
+    return `<div class="send-page"><section class="card send-summary">
+      <div class="head"><div><h1 translate="no">${esc(st.title || "Публикация")}</h1>
+        <div class="send-caption">${ratingPill(st.rating)} <b>${status}</b> · Обработано ${finished} из ${st.dests.length} ${bad ? `· <span class="err">ошибок: ${bad}</span>` : ""}</div></div>
+        ${running ? `<strong class="send-number">${total}%</strong>` : ""}</div>
+      ${running ? `<div class="send-overall"><div class="progress progress-active" role="progressbar" aria-label="Публикация" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${total}"><div style="width:${total}%"></div></div><span class="send-flight" style="left:${total}%" aria-hidden="true"><svg viewBox="0 0 32 32" width="30" height="30" focusable="false"><path d="M3 12 29 3 20 29 13 19Z" fill="var(--card)" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m3 12 10 7L29 3Z" fill="currentColor" fill-opacity=".24"/><path d="m13 19 7 10L29 3Z" fill="currentColor" fill-opacity=".55"/><path d="M29 3 13 19 10 26l7-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>` : ""}
       <div class="send-dests" aria-label="Состояние площадок">${st.dests.slice().sort((a,b)=>Number(b.state==="done"&&!/возможно|скорее всего|не удалось/i.test(b.note||""))-Number(a.state==="done"&&!/возможно|скорее всего|не удалось/i.test(a.note||""))).map(indicator).join("")}</div>
-      ${running ? `<p><button class="btn small" data-pa="job-cancel" data-key="publish" ${job.cancel ? "disabled" : ""}>${job.cancel ? "Отменяю…" : "Отменить"}</button> <span class="muted small">Уже вышедшие посты останутся — отменится то, что ещё не отправлено.</span></p>` : ""}
-      ${deliveryHtml(st.pub_id, st.dests)}
-      <section class="card" style="max-width:900px">${st.dests.map(row).join("")}
+      <div class="head delivery-status">
+        <div class="send-actions">
+          ${st.pub_id ? `<button class="btn small" data-pa="delivery" data-id="${+st.pub_id}" ${check?.busy?"disabled":""}>Проверить отправку</button>` : ""}
+          ${running ? `<button class="btn small ghost" data-pa="job-cancel" data-key="publish" ${job.cancel ? "disabled" : ""} data-tip="Уже вышедшие посты останутся — отменится то, что ещё не отправлено.">${job.cancel ? "Отменяю…" : "Отменить"}</button>` : ""}
+        </div>
+        ${st.dests.some(x => x.key?.startsWith("telegram:") && x.key !== "telegram:group") ? `<span class="muted small">${tgHint}</span>` : ""}
+        <div role="status" class="small">${check?.busy ? "Проверяю отправку…" : esc(check?.error || "")}
+          ${[...verified.values()].filter(d=>!d.key).map(d=>esc(deliveryText(d,d.at))).join("")}</div>
+      </div></section>
+      <section class="card send-list">${st.dests.slice().sort((a,b)=>priority(a)-priority(b)).map(row).join("")}
         ${st.skipped && st.skipped.length ? `<details class="more"><summary>Пропущено: ${st.skipped.length}</summary><div class="dlist">${st.skipped.map((x) => `<div class="small"><b translate="no">${esc(x.name)}</b> — <span class="muted">${esc(x.reason)}</span></div>`).join("")}</div></details>` : ""}
       </section>
       ${job && job.state === "error" ? `<p class="err">Публикация прервалась: ${esc(job.error)}</p>` : ""}
@@ -1210,8 +1236,8 @@
         ${!running && st.pub_id ? `<button class="btn" data-pa="extend" data-id="${st.pub_id}" data-tip="Отправить этот же пост туда, куда он не ушёл — без второго поста в истории">Дослать на другие площадки</button>` : ""}
         ${!running ? `<button class="btn ${bad ? "" : "primary"}" data-pa="newpost">Новый пост</button><button class="btn" data-pa="backedit">Вернуться к посту</button>` : ""}
       </div>
-      <p class="note">Обычный повтор отправит пост только туда, где подтверждён отказ. При неизвестном результате сначала проверьте площадку: пост мог уже появиться. Если пост уже вышел, а не дошли только PNG, они дошлются к нему же — второй пост не создаётся.</p>
-      ${journalHtml(st.pub_id,'progress')}`;
+      ${!running && (bad || pending) ? `<p class="note">Обычный повтор отправит пост только туда, где подтверждён отказ. При неизвестном результате сначала проверьте площадку: пост мог уже появиться. Если пост уже вышел, а не дошли только PNG, они дошлются к нему же — второй пост не создаётся.</p>` : ""}
+      ${journalHtml(st.pub_id,'progress')}</div>`;
   }
 
   function stashDraftLinks(destination) {

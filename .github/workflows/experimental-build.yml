@@ -38,6 +38,10 @@ jobs:
           p.write_text(text, encoding='utf-8')
           PY
       - run: python tools/make_release.py
+      - name: Build and verify differential updates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/make_patches.py
       - name: Publish separate prerelease
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1222,6 +1222,14 @@ main()
             self.assertEqual(calls, [{'channel':'experimental'}])
             self.assertEqual(page.locator('#update-channel').input_value(), 'experimental')
             self.assertIn('резервную копию', page.locator('#update-channel').locator('..').inner_text())
+            state.update(level='minor', newer=True, can=True,
+                         latest=dict(version='0.3.0-experimental.1', kind='minor', full_size=900000, patch_size=12000))
+            page.locator('#update-level').select_option('minor')
+            page.wait_for_function("CP.S.info.update.level === 'minor'")
+            self.assertEqual(calls[-1], {'channel':'experimental', 'level':'minor'})
+            package = page.locator('.update-package').inner_text()
+            for text in ('Минорное обновление', 'Только изменения', '12', 'Полный архив', '900'):
+                self.assertIn(text, package)
         finally:
             close_page(page, self.id())
 
@@ -1328,9 +1336,9 @@ main()
             self.assertEqual(page.locator('.send-dest.uncertain').count(), 2)
             self.assertEqual(page.locator('.send-dest.error').count(), 1)
             self.assertIn('VK: опубликовано', page.locator('.send-dest.done').get_attribute('aria-label'))
-            self.assertEqual(overall.get_attribute('aria-valuenow'), '38')
+            self.assertEqual(overall.get_attribute('aria-valuenow'), '74')
             self.assertEqual(row.get_attribute('aria-valuenow'), '42')
-            self.assertEqual(overall.locator('div').evaluate("el=>el.style.width"), '38%')
+            self.assertEqual(overall.locator('div').evaluate("el=>el.style.width"), '74%')
             self.assertEqual(row.locator('div').evaluate("el=>getComputedStyle(el,'::after').animationName"), 'progress-glint')
             self.assertEqual(page.locator('.prow.done .pic').first.evaluate("el=>getComputedStyle(el).animationName"), 'none')
             page.emulate_media(reduced_motion='reduce')
@@ -1339,6 +1347,34 @@ main()
             page.evaluate("CP.S.pubJob={state:'done'};CP.render()")
             self.assertEqual(page.locator('.send-dest.done').count(), 1)
             self.assertEqual(page.locator('.send-dest.uncertain').count(), 2)
+        finally:
+            close_page(page, self.id())
+
+    def test_live_publication_progress_uses_the_same_destinations_as_the_list(self):
+        page = self.new_page(viewport={'width': 1440, 'height': 960})
+        try:
+            page.goto(self.base, wait_until='networkidle')
+            page.evaluate("""() => {
+                CP.S.view='post'; CP.S.postMode='progress';
+                CP.S.pubState={pub_id:488,title:'Огни зимнего города',rating:'sfw',dests:[
+                    ...['Telegram · Art Studio','Telegram · Art Chat','Discord · #gallery','Bluesky · @art.example'].map((name,i)=>({
+                      key:['telegram:0','telegram:group','discord:0','bluesky'][i], name,
+                      state:'done', details:['JPEG · Русский + English'],link:'https://example.invalid/'})),
+                    {key:'deviantart',name:'DeviantArt · Art Studio',state:'running',progress:.10,
+                      details:['PNG · English'],message:'Загружаю на DeviantArt…',activity_at:Date.now()/1000-21}
+                ]};
+                CP.S.pubJob={state:'running',progress:.38}; CP.render();
+                const tile=document.createElement('div'); tile.dataset.act='publish';
+                tile.textContent='Duplicate'; document.getElementById('acts').append(tile);
+            }""")
+            self.assertEqual(page.locator('.send-number').inner_text(), '82%')
+            self.assertIn('DeviantArt',page.locator('.prow').first.inner_text())
+            self.assertFalse(page.locator('#acts [data-act=publish]').is_visible())
+            page.screenshot(path=str(ROOT/'test-artifacts'/'send-overview.png'),full_page=True)
+            page.set_viewport_size({'width':390,'height':844})
+            self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),390)
+            page.evaluate("document.querySelector('.send-page').remove()")
+            self.assertTrue(page.locator('#acts [data-act=publish]').is_visible())
         finally:
             close_page(page, self.id())
 
@@ -1360,7 +1396,7 @@ main()
                 route.fulfill(json={"ok":True,"result":{"pub_id":121,"at":111,"items":[
                     {"key":"discord:0","name":"Discord","check":{"total":1,"found":1,"confirmed":True}}]}})
             page.route("**/api/post_delivery_status", handle)
-            page.locator(".delivery-status summary").click()
+            self.assertEqual(page.locator('.prow.running [data-pa=delivery-one]').count(), 1)
             page.locator('[data-pa="delivery-one"][data-key="discord:0"]').click()
             page.get_by_text("Подтверждено на площадке", exact=False).wait_for(timeout=5000)
             def cancel(route):
@@ -1426,7 +1462,7 @@ main()
                     {key:'reddit:r',platform:'reddit',name:'Reddit',state:'running',details:[]}
                 ]}; CP.S.pubJob={state:'running',progress:.42}; CP.render();
             }""")
-            self.assertEqual(page.locator('.send-flight').get_attribute('style'), 'left:42%')
+            self.assertEqual(page.locator('.send-flight').get_attribute('style'), 'left:33%')
             self.assertEqual(page.locator('.send-dest.just-sent').count(), 0)
             page.evaluate("""() => {
                 CP.S.pubState.dests[0].state='done';

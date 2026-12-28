@@ -1387,3 +1387,34 @@ input[aria-invalid="true"] { border-color: var(--bad); }
 
 .booru-copy-controls { margin-top:10px; gap:10px; }
 .booru-copy-panel .field > label { display:block; margin-bottom:6px; }
+
+/* The full screen and the floating activity tile share the same progress data. */
+body:has(.send-page) #acts [data-act="publish"] { display:none; }
+.send-page { width:100%; max-width:1040px; margin:0 auto; display:grid; grid-template-columns:minmax(0,1fr); gap:16px; overflow-wrap:anywhere; }
+.send-summary h1 { margin:0 0 7px; }
+.send-caption { color:var(--ink-2); font-size:14px; }
+.send-number { color:var(--accent-ink); font-size:28px; font-variant-numeric:tabular-nums; }
+.send-summary .send-dests { gap:12px; margin:16px 0; }
+.send-summary .delivery-status { padding-top:12px; border-top:1px solid var(--line-soft); }
+.send-summary [role=status]:empty { display:none; }
+.send-summary [role=status]:not(:empty) { flex-basis:100%; }
+.send-list .prow { display:grid; grid-template-columns:26px minmax(0,1fr) auto; padding:16px; align-items:center; gap:12px; }
+.send-list .prow.running { background:var(--accent-soft); border-radius:var(--r-md); border-color:transparent; }
+.send-list .prow.uncertain .pic { color:var(--warn); background:var(--card-2); }
+.send-body { display:grid; gap:5px; grid-template-columns:minmax(0,1fr); }
+.send-body .progress { max-width:none; }
+.send-title, .send-actions { display:flex; align-items:center; gap:6px 10px; flex-wrap:wrap; }
+.send-actions .btn { text-decoration:none; }
+.send-label { font-size:12px; font-weight:600; color:var(--ink-2); }
+.done .send-label { color:var(--good); }
+.error .send-label { color:var(--bad); }
+.uncertain .send-label { color:var(--warn); }
+.running .send-label, .send-result { color:var(--accent-ink); }
+.send-page .publication-journal { margin:0; }
+@media (max-width:760px) {
+  .send-list .prow { grid-template-columns:26px minmax(0,1fr); padding:12px 6px; align-items:start; gap:10px; }
+  .send-list .send-actions { grid-column:2; }
+  .send-summary .send-number { font-size:22px; }
+}
+.update-package { display:flex; gap:6px 14px; flex-wrap:wrap; font-size:13px; margin:12px 0; align-items:baseline; }
+.update-package b { color:var(--accent-ink); }

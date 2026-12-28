@@ -118,8 +118,10 @@ class InstallEnvironment(unittest.TestCase):
             console.touch()
             windowed.touch()
             updates = root / 'updates'
-            updates.mkdir()
-            with patch.object(selfupdate, 'ready', return_value={'root': str(root), 'version': '0.2.12'}), \
+            staged = updates / 'new' / 'Crosspost'
+            staged.mkdir(parents=True)
+            ready = {'root': str(staged), 'version': '0.2.12', 'tree': selfupdate._tree_digest(staged)}
+            with patch.object(selfupdate, 'ready', return_value=ready), \
                  patch.object(selfupdate, 'can_update', return_value=(True, '')), \
                  patch.object(selfupdate, '_check_tree'), \
                  patch.object(selfupdate, '_upd', return_value=updates), \

@@ -3008,3 +3008,30 @@ Object.assign(window.EN_DICT, {
   "Изображение перемещено в начало": "Image moved to the start",
   "Изображение перемещено в конец": "Image moved to the end"
 });
+
+Object.assign(window.EN_DICT, {
+  "Какие обновления предлагать": "Updates to offer",
+  "Только исправления": "Fixes only",
+  "Исправления и минорные обновления": "Fixes and minor updates",
+  "Все обновления, включая мажорные": "All updates, including major releases",
+  "Если патч недоступен или не подходит, Crosspost скачает полный архив. Для мажорной версии потребуется подтверждение.": "If a patch is unavailable or incompatible, Crosspost downloads the full archive. Major upgrades require confirmation.",
+  "Исправление": "Fix",
+  "Минорное обновление": "Minor update",
+  "Мажорное обновление": "Major update",
+  "Только изменения": "Changes only",
+  "Полный архив": "Full archive",
+  "Патч не подошёл. Загружен полный архив.": "Patch unavailable. Full archive downloaded.",
+  "Возможны несовместимые изменения. Сохраните резервную копию данных.": "Breaking changes are possible. Back up your data.",
+  "Установить мажорное обновление ": "Install major update ",
+  "? Возможны несовместимые изменения. Сохраните резервную копию данных.": "? Breaking changes are possible. Back up your data.",
+  "Проверьте результат": "Check the result",
+  "Публикация прервалась": "Publishing interrupted",
+  "Обработано": "Processed",
+  "Есть ошибки": "Some deliveries failed",
+  "Отправляется": "Sending",
+  "Скачиваю изменения": "Downloading changes",
+  "Скачиваю полный архив": "Downloading full archive",
+  "Восстанавливаю файлы обновления…": "Rebuilding update files…",
+  "Завершаю проверку…": "Finishing checks…",
+  "Патч не подошёл. Скачиваю полный архив…": "Patch unavailable. Downloading the full archive…"
+});
