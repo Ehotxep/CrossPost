@@ -1710,37 +1710,38 @@ def history(limit: int = 50) -> list[dict]:
             entry = checks.get(r["id"], {}).get((d["key"], d.get("attempt", "")))
             if entry:
                 r.setdefault("checks", {})[d["key"]] = delivery.unpack(entry)
+                if entry["verified"]:
+                    d["verified"] = True
         r.pop("draft", None)
     return rows
+
+
+def _history_matches(dests, state):
+    errors = [d for d in dests if d.get("state") == "error" and not d.get("verified")]
+    sent = [d for d in dests if (d.get("state") == "done" or d.get("verified")) and d.get("outcome") != "prepared"]
+    pending = any(d.get("originals_pending") and not d.get("verified") for d in sent)
+    if state == "unknown":
+        return any(d.get("outcome") != "not_sent" for d in errors)
+    if state == "error":
+        return bool(errors)
+    if state == "partial":
+        return pending or bool(sent and errors)
+    return bool(sent) and len(sent) == len(dests) and not pending
 
 
 def search_history(q='', platform='', state='', date_from='', date_to='', offset=0, limit=30):
     from datetime import timedelta
     limit, offset = max(1, min(int(limit), 100)), max(0, int(offset))
     where, args = [], []
-    dests = "json_each(CASE WHEN json_valid(dests) THEN dests ELSE '[]' END)"
     if q.strip():
         where.append("instr(casefold(COALESCE(title,'') || ' ' || COALESCE(text,'') || ' ' || COALESCE(files,'') || ' ' || "
                      "COALESCE(json_extract(CASE WHEN json_valid(draft) THEN draft ELSE '{}' END,'$.hashtags'),'') || ' ' || "
                      "COALESCE(json_extract(CASE WHEN json_valid(draft) THEN draft ELSE '{}' END,'$.e6ai_tags'),'') || ' ' || "
                      "COALESCE(json_extract(CASE WHEN json_valid(draft) THEN draft ELSE '{}' END,'$.platform_texts'),'')), ?) > 0")
         args.append(q.strip().lstrip('#').casefold())
-    if platform:
-        if platform not in S.PLATFORM_MODULES:
-            raise ValueError('Неизвестная площадка')
-        where.append(f"EXISTS(SELECT 1 FROM {dests} d WHERE json_extract(d.value,'$.platform')=? OR json_extract(d.value,'$.key')=? OR json_extract(d.value,'$.key') LIKE ?)")
-        args.extend((platform, platform, platform + ':%'))
-    error = f"EXISTS(SELECT 1 FROM {dests} d WHERE json_extract(d.value,'$.state')='error')"
-    done = f"EXISTS(SELECT 1 FROM {dests} d WHERE json_extract(d.value,'$.state')='done')"
-    if state == 'error':
-        where.append(error)
-    elif state == 'unknown':
-        where.append(f"EXISTS(SELECT 1 FROM {dests} d WHERE json_extract(d.value,'$.state')='error' AND COALESCE(json_extract(d.value,'$.outcome'),'unknown')!='not_sent')")
-    elif state == 'partial':
-        where.extend((error, done))
-    elif state == 'done':
-        where.extend((done, f"NOT EXISTS(SELECT 1 FROM {dests} d WHERE COALESCE(json_extract(d.value,'$.state'),'')!='done')"))
-    elif state:
+    if platform and platform not in S.PLATFORM_MODULES:
+        raise ValueError('Неизвестная площадка')
+    if state and state not in ('done', 'error', 'unknown', 'partial'):
         raise ValueError('Неизвестный результат отправки')
     for value, op, upper in ((date_from, '>=', False), (date_to, '<', True)):
         if value:
@@ -1755,9 +1756,8 @@ def search_history(q='', platform='', state='', date_from='', date_to='', offset
             args.append(value)
     clause = ' WHERE ' + ' AND '.join(where) if where else ''
     from app.insights import calendar
-    matched = db.query('SELECT * FROM publications' + clause + ' ORDER BY id DESC', args)
-    matching_ids = {r["id"] for r in matched}
     raw = {r["id"]: r for r in history(limit=1000000)}
+    candidates = {r["id"] for r in db.query('SELECT id FROM publications' + clause, args)} if where else raw.keys()
     works = calendar.month(datetime.now().strftime("%Y-%m"), all_history=True)
     grouped = []
     for work in sorted((it for day in works["days"].values() for it in day), key=lambda it: -it["ts"]):
@@ -1766,22 +1766,30 @@ def search_history(q='', platform='', state='', date_from='', date_to='', offset
             not member.get("pub_id")
             and (not q.strip() or q.strip().casefold() in member["text"].casefold())
             and (not platform or member["platform"] in (platform, {"bluesky":"bsky", "deviantart":"da"}.get(platform)))
-            and (not state or state == "done")
             and (not date_from or member["day"] >= date_from[:10])
             and (not date_to or member["day"] <= date_to[:10])
             for member in work.get("search_members", [])
         )
-        if ids:
-            if not matching_ids.intersection(ids) and not imported_matches:
+        # A merged row has one outcome across all recipients on the selected
+        # platform, even when the search text matches only one of its posts.
+        scoped = [(pid, d) for pid in ids for d in raw.get(pid, {}).get("dests", [])
+                  if not platform or (d.get("platform") or d["key"].split(":")[0]) == platform]
+        local_matches = any(pid in candidates for pid, _ in scoped) if platform else any(pid in candidates for pid in ids)
+        if not local_matches and not imported_matches:
+            continue
+        if state:
+            outcomes = [d for _, d in scoped]
+            if imported_matches:
+                outcomes.append({"state": "done"})
+            if not _history_matches(outcomes, state):
                 continue
+        if ids:
             latest_id = max(ids, key=lambda pid: (raw.get(pid, {}).get("created", ""), pid))
             source = raw.get(latest_id, {})
             row = dict(source, id=latest_id, merge_ids=ids, atoms=work["atoms"])
             row["dests"] = [dict(d, source_pub_id=pid) for pid in ids for d in raw.get(pid, {}).get("dests", [])]
             row["files"] = [f for pid in ids for f in raw.get(pid, {}).get("files", [])]
         else:
-            if not imported_matches:
-                continue
             row = dict(id=work["key"], title=work["text"], text=work["text"], rating=work.get("rating"),
                        created=datetime.fromtimestamp(work["ts"], timezone.utc).isoformat(), files=[], dests=[], atoms=work["atoms"])
         row["work"] = work

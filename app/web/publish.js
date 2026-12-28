@@ -380,10 +380,32 @@
     s.historyPage=result;s.hist=result.items;
     try{const sum=await C().api('pub_stats_summary',{ids:result.items.map(r=>r.id)});if(requests.current(ticket))s.histSum=sum;}catch(e){if(requests.current(ticket))s.histSum={};}
   }
+  document.addEventListener('keydown', e => {
+    if (e.target.id === 'history-query' && e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      document.querySelector('[data-pa="history-search"]')?.click();
+    }
+  });
   function historySearchHtml() {
     const s=S(),f=s.historyFilters||{},r=s.historyPage;
-    return `<section class="card"><div class="row" style="flex-wrap:wrap"><input id="history-query" value="${esc(f.q||'')}" placeholder="Текст, название, имя файла или тег"><select id="history-platform"><option value="">Все площадки</option>${LANGP.map(([p,n])=>`<option value="${p}" ${f.platform===p?'selected':''}>${esc(n)}</option>`).join('')}</select><select id="history-state">${[['','Любой результат'],['done','Полностью отправлено'],['partial','Частично отправлено'],['error','Есть ошибки'],['unknown','Возможно, опубликовано']].map(([k,n])=>`<option value="${k}" ${f.state===k?'selected':''}>${n}</option>`).join('')}</select><label>С<input type="date" id="history-from" value="${esc(f.date_from||'')}"></label><label>По<input type="date" id="history-to" value="${esc(f.date_to||'')}"></label><button class="btn" data-pa="history-search">Найти</button><button class="btn small" data-pa="history-reset">Сбросить</button></div>
-      ${r?`<p class="muted small">Найдено: ${r.total} · на странице: ${r.items.length} <button class="btn small" data-pa="history-prev" ${r.offset?'':'disabled'}>Назад</button><button class="btn small" data-pa="history-next" ${r.next_offset!=null?'':'disabled'}>Дальше</button></p>`:''}</section>`;
+    const advanced = f.platform || f.state || f.date_from || f.date_to || s.hf === "hits" || s.hsort === "index";
+    return `<div class="history-search">
+      <div class="row">
+        <input type="search" id="history-query" aria-label="Поиск публикаций" value="${esc(f.q||'')}" placeholder="Текст, название, имя файла или тег">
+        <button class="btn" data-pa="history-search">Найти</button>
+        <button class="btn small ghost ${advanced?'on':''}" data-pa="history-filters" aria-expanded="${!!(s.filtersOpen ?? advanced)}" aria-controls="history-filters">Фильтры</button>
+        ${advanced || f.q ? '<button class="btn small ghost" data-pa="history-reset">Сбросить</button>':''}
+        ${r && (r.offset || r.next_offset!=null) ? `<div class="history-pages">
+          <button class="icon-btn" aria-label="Назад" data-pa="history-prev" ${r.offset?'':'disabled'}>←</button>
+          <span class="small muted">${r.offset+1}–${r.offset+r.items.length} / ${r.total}</span>
+          <button class="icon-btn" aria-label="Дальше" data-pa="history-next" ${r.next_offset!=null?'':'disabled'}>→</button>
+        </div>` : ''}
+      </div>
+      <div id="history-filters" ${(s.filtersOpen ?? advanced)?'':'hidden'}>
+        <div class="row"><select aria-label="Площадка" id="history-platform"><option value="">Все площадки</option>${LANGP.map(([p,n])=>`<option value="${p}" ${f.platform===p?'selected':''}>${esc(n)}</option>`).join('')}</select><select aria-label="Результат" id="history-state">${[['','Любой результат'],['done','Полностью отправлено'],['partial','Частично отправлено'],['error','Есть ошибки'],['unknown','Возможно, опубликовано']].map(([k,n])=>`<option value="${k}" ${f.state===k?'selected':''}>${n}</option>`).join('')}</select><label>С<input type="date" id="history-from" value="${esc(f.date_from||'')}"></label><label>По<input type="date" id="history-to" value="${esc(f.date_to||'')}"></label></div>
+        <div class="toolbar">${C().seg('hf',[['all','Все'],['hits','Хиты на странице']],s.hf==='hits'?'hits':'all')}<span class="spacer"></span><select class="sm" id="hsort" aria-label="Сортировка"><option value="date">Сначала новые</option><option value="index" ${s.hsort==='index'?'selected':''}>По индексу на странице</option></select></div>
+      </div>
+    </div>`;
   }
 
   function templateToolsHtml() {
@@ -453,9 +475,11 @@
   function deliveryRows(pubId) {
     const s = S(), live = s.pubState?.pub_id === +pubId ? s.pubState : null;
     const history = s.hist?.find?.(r => r.id === +pubId);
+    const detail = s.pstat?.["pub:"+pubId];
     const log = [s.journalPageLog,s.publicationLog].find(r => r?.pub_id === +pubId);
-    const saved = live?.checks || log?.checks || history?.checks || {};
-    const dests = live?.dests || log?.dests || history?.dests || [];
+    const current = (s.view==="settings" ? log : s.pstatOpen === 'pub:'+pubId ? detail : live) || history || log || detail;
+    const saved = current?.checks || {};
+    const dests = current?.recipients || current?.dests || [];
     const manual = s.deliveryChecks?.[pubId];
     const rows = new Map();
     for (const d of dests) {
@@ -465,29 +489,76 @@
     }
     for (const d of manual?.items || []) {
       if ((rows.get(d.key)?.at || 0) > d.at) continue;
-      const current = dests.find(x => x.key === d.key);
-      if (current?.attempt && d.attempt !== current.attempt) continue;
+      const target = dests.find(x => x.key === d.key && (!x.source_pub_id || x.source_pub_id===+pubId));
+      if (target && (d.attempt || "") !== (target.attempt || "")) continue;
       rows.set(d.key, d);
     }
     return [...rows.values()];
   }
-  function deliveryHtml(pubId, dests) {
+  const deliveryLabels = {check:"Проверка",created:"Создано",queued:"В очереди",running:"Выполняется",done:"Готово",error:"Ошибка"};
+  function recipientResult(d, item) {
+    if (item?.verified && d.state === "error") return "Подтверждено на площадке";
+    if (d.state === "error") return d.outcome === "not_sent" ? "Можно повторить" : "Проверьте результат на площадке";
+    if (d.state !== "done") return deliveryLabels[d.state] || d.state;
+    if (d.originals_pending) return item?.verified || (item?.check?.expected && item.check.matched === item.check.expected) ?
+      "Опубликовано, оригиналы найдены" : "Опубликовано, PNG ждут досылки";
+    return d.outcome === "prepared" ? "Черновики готовы" : "Опубликовано";
+  }
+  function drawerTargets(id) {
+    const s = S(), saved = s.hist?.find(r=>r.id===id || r.merge_ids?.includes(id));
+    const stats = s.pstat?.['pub:'+id];
+    const current = d => !d.source_pub_id || d.source_pub_id===id;
+    return stats?.recipients || (stats?.dests || saved?.dests || []).filter(current);
+  }
+  function deliveryProblem(d, item) {
+    return (d.state==="error" || d.originals_pending) && !item?.verified;
+  }
+  function deliveryHtml(pubId, dests, drawer=false) {
     if (!pubId) return "";
     const check = S().deliveryChecks?.[pubId], items = deliveryRows(pubId);
-    const targets = dests.filter(d => !d.source_pub_id || d.source_pub_id === +pubId);
-    const tg = targets.some(d => d.key?.startsWith("telegram:") && d.key !== "telegram:group");
+    const tg = dests.some(d => d.key?.startsWith("telegram:") && d.key !== "telegram:group");
     const disabled = check?.busy ? "disabled" : "";
-    return `<div class="delivery-status" style="margin:12px 0;max-width:900px">
-      <button class="btn small" data-pa="delivery" data-id="${+pubId}" ${disabled}>Проверить отправку</button>
-      ${targets.length > 1 ? `<details class="more"><summary>Проверить одного получателя</summary>
-        <div style="display:flex;flex-wrap:wrap;gap:6px;padding:8px 0">${targets.map(d=>`<button class="btn small" data-pa="delivery-one" data-id="${+pubId}" data-key="${esc(d.key)}" ${disabled}>${esc(d.name || d.key)}</button>`).join("")}</div></details>`:""}
-      ${tg?'<span class="small muted"> Telegram может загрузить до 64 МБ для сверки оригиналов.</span>':""}
-      <div role="status" class="small">${check?.busy ? "Проверяю отправку…" : check?.error ? esc(check.error) : ""}
-        ${items.map(d => `<p><time class="muted">${esc(new Date(d.at*1000).toLocaleString())}</time> · <b translate="no">${esc(d.name || d.key)}</b> · ${esc(deliveryText(d, d.at))}</p>`).join("")}</div>
+    const results = new Map(items.map(item=>[item.key,item]));
+    const problem = d => deliveryProblem(d, results.get(d.key));
+    const row = d => {
+      const item = results.get(d.key);
+      const note = [...new Set([d.message,d.note].filter(Boolean))].join(" · ");
+      const advice = problem(d) && /сесси.*занят/i.test(note) ? "Закройте другие копии Crosspost и проверьте отправку." : "";
+      const details = note.length > 155 || /Traceback|ConnectionPool/.test(note);
+      const link = drawer && /^https?:/.test(d.link || "");
+      const edit = drawer && d.editable;
+      return `<div class="delivery-row ${problem(d)?"attention":""}">
+        ${C().pbadge(d.platform || d.key?.split(":")[0])}
+        <div><b translate="no">${esc(d.name || d.key)}</b>
+          <div class="small ${problem(d) ? "delivery-warning" : "muted"}">${esc(recipientResult(d,item))}</div>
+          ${note && (problem(d) || d.state==="running" || (!item?.verified && note.includes("⚠"))) ?
+            (details ? `<details class="more small"><summary>Технические подробности</summary>${esc(note)}</details>` : `<div class="small">${esc(note)}</div>`) : ""}
+          ${advice ? `<div class="small">${advice}</div>` : ""}
+          ${item ? `<div class="small send-result"><time>${esc(new Date(item.at*1000).toLocaleString(LOC))}</time> · ${esc(deliveryText(item,item.at))}</div>` : ""}
+          ${drawer ? stashDraftLinks(d) : ""}
+        </div>
+        <div class="send-actions">
+          ${link ? `<a href="#" data-open="${esc(d.link)}" class="small">Открыть</a>` : ""}
+          ${edit ? `<button class="btn small ghost" data-pa="tg-edit" data-id="${pubId}" data-key="${esc(d.key)}">Редактировать в Telegram</button>` : ""}
+          ${dests.length>1 ? `<button class="btn small ghost" data-pa="delivery-one" data-id="${pubId}" data-key="${esc(d.key)}" ${disabled}>Проверить</button>` : ""}
+        </div>
+      </div>`;
+    };
+    return `<div class="delivery-status">
+      ${dests.slice().sort((a,b)=>Number(!!problem(b))-Number(!!problem(a))).map(row).join("")}
+      <div role="status" class="small">${check?.busy ? "Проверяю отправку…" : esc(check?.error || "")}
+        ${items.filter(x=>!dests.some(d=>d.key===x.key)).map(x=>esc(deliveryText(x,x.at))).join("")}</div>
+      <div class="send-actions">
+        <button class="btn small" data-pa="delivery" data-id="${pubId}" ${disabled}>Проверить отправку</button>
+        ${tg ? C().hint("Telegram может загрузить до 64 МБ для сверки оригиналов.") : ""}
+        ${drawer && dests.some(d=>d.originals_pending) && !resendBlocked(pubId) ? `<button class="btn small" data-pa="resend" data-id="${pubId}" ${disabled}>Дослать PNG</button>` : ""}
+        ${drawer && dests.some(d=>problem(d) && d.state==="error" && d.outcome!=="not_sent") ? `<button class="btn small" data-pa="retry-checked" data-id="${pubId}" ${disabled}>Повторить после проверки…</button>` : ""}
+      </div>
     </div>`;
   }
   function resendBlocked(pubId) {
-    const s = S(), pending = (s.pubState?.pub_id === +pubId ? s.pubState : s.hist?.find?.(r=>r.id === +pubId))?.dests?.filter(d=>d.originals_pending) || [];
+    const s = S(), active = !s.pstatOpen && s.pubState?.pub_id === +pubId;
+    const pending = (active ? s.pubState.dests : drawerTargets(+pubId)).filter(d=>d.originals_pending);
     const items = deliveryRows(pubId);
     return s.deliveryChecks?.[pubId]?.busy || (pending.length && pending.every(d => items.some(x =>
       (x.key === d.key || (!x.key && pending.length === 1)) && (x.verified || (x.check?.expected && x.check.matched === x.check.expected)))));
@@ -503,22 +574,17 @@
       ${s.pubErr?.journal?`<p class="err small" role="alert">${esc(s.pubErr.journal)}</p>`:''}
       ${current ? journalDetailsHtml(log) : ""}`:''}</div></section>`;
   }
-  function journalDetailsHtml(log) {
-    const labels = {check:"Проверка",created:"Создано",queued:"В очереди",running:"Выполняется",done:"Готово",error:"Ошибка"};
-    function result(d) {
-      if (d.state === "done") {
-        if (d.originals_pending) {
-          const check = deliveryRows(log.pub_id).find(item => item.key === d.key)?.check;
-          return check?.expected && check.matched === check.expected ? "Опубликовано, оригиналы найдены" : "Опубликовано, PNG ждут досылки";
-        }
-        return d.outcome === "prepared" ? "Черновики готовы" : "Опубликовано";
-      }
-      if (d.state === "error") return d.outcome === "not_sent" ? "Можно повторить" : "Проверьте результат на площадке";
-      return labels[d.state] || d.state;
-    }
-    return `<ul>${log.dests.map(d => `<li><b translate="no">${esc(d.name || d.key)}</b> · ${esc(result(d))}
-      ${[...new Set([d.message, d.note].filter(Boolean))].map(text => `<div>${esc(text)}</div>`).join("")}</li>`).join("")}</ul>
-      <h3>Этапы отправки</h3><ul>${log.events.map(e => `<li><time>${esc(new Date(e.at).toLocaleString())}</time> · ${esc(log.dests.find(d => d.key === e.dest)?.name || e.dest || "Публикация")} · <b>${esc(labels[e.state] || e.state)}</b>${e.message ? ": " + esc(labels[e.message] || e.message) : ""}</li>`).join("") || "<li>Подробные этапы не записаны.</li>"}</ul>`;
+  function journalDetailsHtml(log, collapsed=false) {
+    const labels = deliveryLabels;
+    const entries = log.events.map(e => {
+      const name = log.dests.find(d=>d.key===e.dest)?.name || e.dest || "Публикация";
+      const label = labels[e.state] || e.state;
+      const message = labels[e.message] || e.message;
+      return `<li><time class="muted">${esc(new Date(e.at).toLocaleString(LOC))}</time>
+        <div><b translate="no">${esc(name)}</b> · ${esc(label)}${message && message!==label ? " · "+esc(message) : ""}</div></li>`;
+    }).join("");
+    const timeline = `<ol class="journal-events">${entries || "<li>Подробные этапы не записаны.</li>"}</ol>`;
+    return collapsed ? `<details class="more journal-timeline"><summary>Этапы отправки</summary>${timeline}</details>` : timeline;
   }
   async function loadJournalPage(offset = 0, problemsOnly = false, pubId = null) {
     const s = S();
@@ -548,8 +614,8 @@
       ${s.journalPageError ? `<p class="err" role="alert">${esc(s.journalPageError)}</p>` : ""}
       ${s.journalPageBusy ? '<p class="muted" role="status">Загружаю журнал…</p>' : ""}
       ${page ? `<ul class="journal-entries">${page.items.map(item => `<li><button class="btn small ghost" aria-expanded="${log?.pub_id === item.id}" data-pa="journal-list-detail" data-id="${item.id}" ${disabled}>
-      <time>${esc(new Date(item.created).toLocaleString())}</time> · #${item.id}${item.title ? ` · <span translate="no">${esc(item.title)}</span>` : ""}${item.problems ? ` · <span class="err">Проблемы: ${item.problems}</span>` : ""}</button>
-      ${log?.pub_id === item.id ? `<div class="journal-body">${deliveryHtml(log.pub_id, log.dests)}${journalDetailsHtml(log)}</div>` : ""}</li>`).join("") || (page.problemsOnly ? "<li>Нет публикаций с проблемами.</li>" : "<li>Публикаций пока нет.</li>")}</ul>
+      <span translate="no">${esc(item.title || "#"+item.id)}</span>${item.problems ? `<span class="err">Проблемы: ${item.problems}</span>` : ""}<time class="muted">${esc(new Date(item.created).toLocaleString(LOC))}</time></button>
+      ${log?.pub_id === item.id ? `<div class="journal-body">${deliveryHtml(log.pub_id, log.dests)}${journalDetailsHtml(log,true)}</div>` : ""}</li>`).join("") || (page.problemsOnly ? "<li>Нет публикаций с проблемами.</li>" : "<li>Публикаций пока нет.</li>")}</ul>
       <div class="row">
       ${page.offset ? `<button class="btn small" data-pa="journal-list-prev" ${disabled}>Новее</button>` : ""}
       ${page.has_more ? `<button class="btn small" data-pa="journal-list-next" ${disabled}>Старее</button>` : ""}
@@ -603,7 +669,7 @@
       ${s.pubErr?.features && s.postPanel!=='checks' && s.postPanel!=='templates'?C().problemHtml(s.pubErr.features):''}
       <div class="postgrid"><div class="postmain">
         <section class="card"><div class="cardhead"><h2>Файлы</h2>
-            ${d.files.some((f) => f.kind !== "image") ? `<span class="optline">GIF и видео уходят как есть ${C().hint("Переделываются только там, где площадка иначе не примет: ужать под лимит Discord или Telegram, перекодировать в H.264 или в WebM для " + (BL()) + ". Подробности — «Настройки» → «Видео и GIF».")}</span>` :
+            ${!d.files.length ? "" : d.files.some((f) => f.kind !== "image") ? `<span class="optline">GIF и видео уходят как есть ${C().hint("Переделываются только там, где площадка иначе не примет: ужать под лимит Discord или Telegram, перекодировать в H.264 или в WebM для " + (BL()) + ". Подробности — «Настройки» → «Видео и GIF».")}</span>` :
             `<span class="optline">JPEG-превью для соцсетей, PNG-оригинал в Telegram и на ${BL()} ${C().hint("Оригиналы не меняются. Для постов делается JPEG-превью по рецепту из «Настроек» → «JPEG-превью»; он готовится сразу, пока вы пишете текст. PNG-оригиналы уходят файлами в Telegram и на выбранный booru-сайт.")}</span>`}
             ${featOn("targeting") ? `<label class="tgl multitgl"><input type="checkbox" data-dfield="multi" ${d.multi ? "checked" : ""}><span>Умное таргетирование ${C().hint("Для работ в нескольких вариантах: с русскими надписями, с английскими, без надписей. Отметьте версию у каждого файла — на каждую площадку уйдут только её версии. Какие версии куда — «Настройки» → «Файлы поста» → «Умное таргетирование». Обычные посты это не затрагивает.")}</span></label>` : ""}</div>
           ${d.files.length ? galleryHtml() : `<label class="drop" id="drop" tabindex="0">
@@ -614,7 +680,7 @@
           ${s.uploadErr ? `<p class="err small">${esc(s.uploadErr)}</p>` : ""}
           <div class="cardhead" style="padding-top:4px"><div class="rseg ${s.tried && !d.rating ? "need" : ""}" role="radiogroup" aria-label="Рейтинг">${RATINGS.map(([k, l]) =>
             `<button role="radio" aria-checked="${d.rating === k}" class="${d.rating === k ? "on" : ""}" data-pa="rating" data-val="${k}" ${X && d.rating !== k ? "disabled" : ""} data-tip="${RATING_TIP[k]}"><span class="dot ${k}"></span>${l}</button>`).join("")}</div>
-            ${d.rating ? "" : `<span class="${s.tried ? "err" : "muted"} small">Выберите рейтинг — от него зависит, куда уйдёт пост ${C().hint("18+ работы уходят только туда, где разрешено 18+, и под спойлер. ВК — только SFW.")}</span>`}</div>
+            ${d.rating || !d.files.length ? "" : `<span class="${s.tried ? "err" : "muted"} small">Рейтинг определяет получателей ${C().hint("18+ работы уходят только туда, где разрешено 18+, и под спойлер. ВК — только SFW.")}</span>`}</div>
           ${altsHtml()}
         </section>
         <section class="card"><h2>Текст</h2>
@@ -1049,15 +1115,13 @@
     const row = (x) => `<label class="drow ${x.will ? "" : isNeed(x) ? "needrow" : "dim"}">${C().pbadge(x.platform, { cls: x.will || isNeed(x) ? "" : "off" })}
         <span class="dn"><b translate="no">${esc(BOORUS.includes(x.platform) ? x.name : x.name.replace(/^[^·]+· /, ""))}</b><span>${x.will ? esc(x.details.join(", ")) : esc(x.reason)}${isNeed(x) ? ` · <a href="#" data-pa="e6need" data-site="${esc(x.platform)}">к тегам</a>` : ""}</span></span>
         <span class="tgl"><input type="checkbox" ${x.will || isNeed(x) ? "checked" : ""} ${x.can_toggle && !s.publishing && !s.selectingRecipients ? "" : "disabled"} data-pa="toggle" data-key="${esc(x.key)}" aria-label="${esc(x.name)}"></span></label>`;
-    // пока пост только собирается, «выберите рейтинг» и «добавьте картинки» — не ошибки, а подсказки:
-    // красным они становятся, только если нажать «Опубликовать» раньше времени
+    // Show one next step for an incomplete draft.
     const soft = (e) => /^(Выберите рейтинг поста|Добавьте картинки)/.test(e);
     const e6wait = (e) => needs.some(x => e.startsWith(x.name.split(" · ")[0] + ": теги не готовы"));
     const noPlat = Array.isArray(p.configured) && !p.configured.length;   // ни одной подключённой и включённой площадки
     const errs = (p.errors || []).filter((e) => (!soft(e) || s.tried) && !e6wait(e) && !(noPlat && /Ни одна площадка не настроена/.test(e)));
-    let h = `<div class="postside-actions side-sec"><div class="head"><h2>Публикация</h2>${will.length ? `<span class="muted small">${will.length} ${C().plural(will.length, "место", "места", "мест")}</span>` : ""}</div>`;
-    const hard = (p.errors || []).filter((e) => !soft(e));
-    const can = !hard.length && (will.length || !d.rating) && !s.publishing && !s.selectingRecipients && s.e6Change?.draft !== d;
+    let h = `<div class="postside-actions side-sec"><div class="head"><h2>Публикация</h2>${d.rating && !selectable.size && will.length ? `<span class="muted small">${will.length} ${C().plural(will.length, "место", "места", "мест")}</span>` : ""}</div>`;
+    const can = d.files?.length && d.rating && !(p.errors || []).length && will.length && !s.publishing && !s.selectingRecipients && s.e6Change?.draft !== d;
     if (d.editing_schedule) {
       h += `<button class="btn primary big" data-pa="schedule-save" ${can && will.length ? "" : "disabled"}>Сохранить изменения в очереди</button>`;
     } else if (d.extend) {
@@ -1076,16 +1140,15 @@
     h += `<div class="postside-check">${queueButton}<button class="btn small" data-pa="post-check" aria-expanded="${s.postPanel==='checks'}" aria-controls="post-tools" ${s.pubBusy==='features'?'disabled':''}>${s.pubBusy==='features'?'Проверяю…':window.I18N.key('post.check')}</button>
       ${s.readiness && !s.readiness.ready || s.composition?.errors?.length?'<p class="err small" role="alert">Есть замечания — откройте проверку поста.</p>':''}
       ${s.readiness?.ready?'<span class="ok small">Локальные проверки пройдены</span>':''}</div>`;
-    if (needs.length) h += `<div class="postside-check"><span class="small warnline">Нужно подтвердить теги</span>
+    if (d.rating && needs.length) h += `<div class="postside-check"><span class="small warnline">Нужно подтвердить теги</span>
         ${needs.map(x => `<button class="btn small" data-pa="review-tags" data-site="${esc(x.platform)}">${esc(x.name.split(" · ")[0])}</button>`).join("")}</div>`;
     if (s.schedMsg) h += `<p class="ok small">${esc(s.schedMsg)}. <a href="#" data-view-link="history">Открыть публикации</a></p>`;
     h += `</div><div class="postside-details side-sec">`;
     if (noPlat) h += `<div class="nohint" role="note"><b>Некуда публиковать</b><span>Ни одна площадка не подключена или не включена. Добавьте площадки в настройках — и здесь появится список мест.</span>
         <button class="btn primary small" data-view-link="settings" data-tab="features">Открыть настройки площадок</button></div>`;
-    if (noPlat) { /* подсказка выше; список мест пока пуст */ }
-    else if (!d.rating) h += `<p class="muted small">Выберите рейтинг — здесь появится список мест.</p>`;
-    else {
-      if (selectable.size) {
+    else if (!d.rating || !d.files.length) h += `<p class="muted small">${d.files.length ? "Выберите рейтинг" : "Добавьте файлы"}</p>`;
+    if (!noPlat && d.rating) {
+      if (selectable.size > 1) {
         const busy = s.publishing || s.selectingRecipients || s.e6Change?.draft === d;
         h += `<div class="head recipient-tools">
           <span class="muted small"><span>Выбрано получателей</span> ${chosen.length} / ${selectable.size}</span>
@@ -1103,7 +1166,7 @@
     const missing = (window.SetupGuide?.status(s.pub) || []).filter(({key}) =>
       s.pub.modules?.[key] !== false && !p.configured?.includes(key) &&
       (!d.profile?.platforms || d.profile.platforms.includes(key)));
-    if (missing.length) h += `<details class="more" data-detail-key="recipient-setup" ${(s.editorDetails?.["recipient-setup"] ?? noPlat) ? "open" : ""}>
+    if (missing.length && (d.rating || noPlat)) h += `<details class="more" data-detail-key="recipient-setup" ${(s.editorDetails?.["recipient-setup"] ?? noPlat) ? "open" : ""}>
       <summary><span>Настроить подключение</span> · ${missing.length}</summary>
       ${missing.map(({key, name, message}) => `<div class="head">
         <a href="#" data-view-link="platforms" data-tab="${key}">${esc(name)}</a><span class="small muted">${esc(message)}</span>
@@ -1231,7 +1294,7 @@
       ${job && job.state === "error" ? `<p class="err">Публикация прервалась: ${esc(job.error)}</p>` : ""}
       <div style="display:flex;gap:10px;flex-wrap:wrap">
         ${!running && bad > uncertain ? `<button class="btn primary" data-pa="retry">Повторить подтверждённые отказы</button>` : ""}
-        ${!running && uncertain ? `<button class="btn" data-pa="retry-checked">Проверить перед повтором (${uncertain})</button>` : ""}
+        ${!running && uncertain ? `<button class="btn" data-pa="retry-checked">Повторить после проверки… (${uncertain})</button>` : ""}
         ${!running && st.pub_id && st.dests.some((d) => d.originals_pending) ? `<button class="btn primary" data-pa="resend" ${resendBlocked(st.pub_id)?"disabled":""} data-id="${st.pub_id}" data-tip="Пост уже вышел — досылаем только PNG-оригиналы, нового поста не будет">Дослать PNG</button>` : ""}
         ${!running && st.pub_id ? `<button class="btn" data-pa="extend" data-id="${st.pub_id}" data-tip="Отправить этот же пост туда, куда он не ушёл — без второго поста в истории">Дослать на другие площадки</button>` : ""}
         ${!running ? `<button class="btn ${bad ? "" : "primary"}" data-pa="newpost">Новый пост</button><button class="btn" data-pa="backedit">Вернуться к посту</button>` : ""}
@@ -1260,10 +1323,16 @@
       <button class="btn small" data-pa="wk-start">Включить</button></div>`;
   }
   const MONS = ["янв", "фев", "мар", "апр", "мая", "июн", "июл", "авг", "сен", "окт", "ноя", "дек"];
+  function queueOptions(row, remove) {
+    const busy = row.send_now || S().sendingNow?.has(row.id);
+    return `<details class="queue-options" ${busy ? "open" : ""}>
+      <summary class="icon-btn" aria-label="Другие действия">···</summary>
+      <div>${sendNowButton(row)}${remove}</div></details>`;
+  }
   function sendNowButton(row) {
     if (!["pending", "queued", "missed"].includes(row.state)) return "";
     const busy = (row.state === "pending" && row.send_now) || S().sendingNow?.has(row.id);
-    return `<button class="btn small primary" data-pa="sched-now" data-id="${row.id}" ${busy ? "disabled" : ""}>
+    return `<button class="btn small" data-pa="sched-now" data-id="${row.id}" ${busy ? "disabled" : ""}>
       ${C().ICON.play} ${busy ? "Ожидает отправки" : "Опубликовать сейчас"}</button>`;
   }
 
@@ -1309,16 +1378,16 @@
     const EXPL = [[0, "Только лучшие окна"], [0.25, "Иногда пробовать новые"], [0.45, "Часто пробовать новые"]];
     const exSel = EXPL.reduce((b, x) => Math.abs(x[0] - c.explore) < Math.abs(b[0] - c.explore) ? x : b);
     const opt = (v, cur, l) => `<option value="${v}" ${String(v) === String(cur) ? "selected" : ""}>${l}</option>`;
-    const row = (r) => {
+    const row = (r, index) => {
       const img = (r.files || [])[0], at = r.state === "pending" || r.state === "running" || r.state === "missed" ? new Date(r.run_at) : null;
       const when = r.state === "running" ? `<span class="small" style="color:var(--accent)">публикуется…</span>`
         : r.state === "editing" ? `<span class="warnline small">Редактируется — отправка приостановлена</span>` : r.state === "failed" ? `<span class="err small">не вышел: ${esc(r.error || "ошибка")}</span>`
         : r.state === "missed" ? `<span class="err small">пропущен — получит новое время</span>`
         : r.send_now ? `<span class="muted small">Отправка при первой возможности</span>`
-        : at ? `<span class="muted small">${esc(r.human)}</span>` : `<span class="muted small">${c.enabled ? "ищу свободное время…" : "ждёт включения конвейера"}</span>`;
+        : at ? `<span class="muted small">${esc(r.human)}</span>` : `<span class="muted small">${c.enabled ? "ищу свободное время…" : ""}</span>`;
       const canMove = ["queued", "pending", "missed"].includes(r.state);
       const mv = canMove && s.pipeMove === r.id;
-      const box = at ? `<div class="datebox"><b>${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}</b><span>${at.getDate()} ${MONS[at.getMonth()]}</span></div>` : `<div class="datebox"><b>—</b><span>очередь</span></div>`;
+      const box = at ? `<div class="datebox"><b>${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}</b><span>${at.getDate()} ${MONS[at.getMonth()]}</span></div>` : `<div class="datebox"><b>${index+1}</b></div>`;
       return `<div class="sitem ${r.state === "missed" || r.state === "failed" ? "missed" : ""}">
         ${box}
         ${img ? `<img src="/uthumb/${esc(img)}?t=${tok()}" alt="" onerror="this.style.visibility='hidden'">` : `<div class="noimg"></div>`}
@@ -1329,11 +1398,10 @@
           ${mv ? `<div class="row" style="align-items:center;gap:8px;margin-top:4px"><input type="datetime-local" id="pmv-${r.id}" min="${localInput(new Date())}" value="${at ? localInput(at) : ""}"><button class="btn small primary" data-pa="pipe-pin" data-id="${r.id}">Закрепить</button>${r.pinned ? `<button class="btn small" data-pa="pipe-unpin" data-id="${r.id}">Снять закрепление</button>` : ""}<button class="btn small ghost" data-pa="pipe-pin-cancel">Отмена</button></div>` : ""}
         </div>
         ${r.state !== "running" ? `<div class="acts">${["pending","queued","missed","editing"].includes(r.state)?`<button class="btn small" data-pa="schedule-edit" data-id="${r.id}">Редактировать</button>`:""}
-          ${sendNowButton(r)}
-          <button class="icon-btn" data-pa="pipe-up" data-id="${r.id}" data-tip="Выше в очереди" aria-label="Выше">↑</button>
-          <button class="icon-btn" data-pa="pipe-down" data-id="${r.id}" data-tip="Ниже в очереди" aria-label="Ниже">↓</button>
+          <button class="icon-btn" data-pa="pipe-up" ${index===0?"disabled":""} data-id="${r.id}" data-tip="Выше в очереди" aria-label="Выше">↑</button>
+          <button class="icon-btn" data-pa="pipe-down" ${index===items.length-1?"disabled":""} data-id="${r.id}" data-tip="Ниже в очереди" aria-label="Ниже">↓</button>
           ${canMove ? `<button class="btn small" data-pa="pipe-move" data-id="${r.id}">${ICON.cal} Время</button>` : ""}
-          <button class="icon-btn danger" data-pa="pipe-remove" data-id="${r.id}" data-tip="Убрать из конвейера" aria-label="Убрать">${ICON.trash}</button></div>` : ""}
+          ${queueOptions(r, `<button class="icon-btn danger" data-pa="pipe-remove" data-id="${r.id}" data-tip="Убрать из конвейера" aria-label="Убрать">${ICON.trash}</button>`)}</div>` : ""}
       </div>`;
     };
     return `<section class="card pipecard"><div class="head"><h2>Автоматическая очередь ${hint("Кладёте готовые посты в очередь кнопкой «В конвейер» на экране нового поста — Crosspost сам выбирает время по вашей статистике (окна «день недели × 3 часа») и публикует в фоновой отправке. Время можно закрепить вручную. Если пост сорвался — повторит через 20 минут, до двух раз.")}</h2>
@@ -1366,15 +1434,14 @@
           ${s.moving === r.id ? `<div class="row" style="align-items:center;gap:8px;margin-top:4px"><input type="datetime-local" id="mv-${r.id}" min="${localInput(new Date())}" value="${localInput(at)}"><button class="btn small primary" data-pa="sched-move" data-id="${r.id}">Сохранить</button><button class="btn small ghost" data-pa="sched-move-cancel">Отмена</button></div>` : ""}
         </div>
         ${r.state !== "running" ? `<div class="acts">${["pending","queued","missed","editing"].includes(r.state)?`<button class="btn small" data-pa="schedule-edit" data-id="${r.id}">Редактировать</button>`:""}
-          ${sendNowButton(r)}
           ${s.moving === r.id ? "" : `<button class="btn small" data-pa="sched-move" data-id="${r.id}">${ICON.cal} Перенести</button>`}
-          <button class="icon-btn danger" data-pa="sched-cancel" data-id="${r.id}" data-tip="Отменить публикацию" aria-label="Отменить публикацию">${ICON.trash}</button></div>` : ""}
+          ${queueOptions(r, `<button class="icon-btn danger" data-pa="sched-cancel" data-id="${r.id}" data-tip="Отменить публикацию" aria-label="Отменить публикацию">${ICON.trash}</button>`)}</div>` : ""}
       </div>`;
     }).join("")}</div>`;
   }
   const destBadges = (dests) => `<div class="pbs">${dests.map((x) => {
-    const st = x.state === "error" ? "err" : x.state === "done" ? "" : "wait";
-    const tip = `${x.name}: ${x.state === "done" ? (x.outcome === "prepared" ? "черновики готовы" : "опубликовано") : x.state === "error" ? (x.outcome !== "not_sent" ? "возможно, опубликовано — " : "ошибка — ") + (x.message || "") : "не дошло"}`;
+    const st = x.state === "error" ? "err" : x.state !== "done" ? "wait" : x.originals_pending ? "pending-png" : "";
+    const tip = `${x.name}: ${x.state === "done" ? (x.originals_pending ? "PNG ждут досылки" : x.outcome === "prepared" ? "черновики готовы" : "опубликовано") : x.state === "error" ? (x.outcome !== "not_sent" ? "возможно, опубликовано — " : "ошибка — ") + (x.message || "") : "не дошло"}`;
     return C().pbadge(x.platform || (x.key || "").split(":")[0], { cls: st, tip, link: x.state === "done" && /^https?:/.test(x.link || "") ? x.link : "" });
   }).join("")}</div>`;
   // единая шкала успеха: ×3+ супер-хит, ×2–3 хит, ×1,3–2 выше нормы, ниже ×0,77 — слабее
@@ -1470,7 +1537,6 @@
         <button class="icon-btn" data-pa="cal-prev" aria-label="Предыдущий месяц" style="transform:scaleX(-1)">${ICON.chev}</button>
         <button class="calm" data-pa="cal-today" data-tip="Вернуться к текущему месяцу">${MONTHS[m - 1]} ${y}</button>
         <button class="icon-btn" data-pa="cal-next" aria-label="Следующий месяц">${ICON.chev}</button></div>
-        <button class="btn small ghost ${s.calSelMode ? "on" : ""}" data-pa="cal-sel" data-tip="Выберите несколько работ (или Ctrl+клик), чтобы объединить их в одну — например, один арт на разных площадках">Объединять</button>
         ${c && c.summary ? `<span class="muted small">${c.summary.posts} ${C().plural(c.summary.posts, "работа", "работы", "работ")}${c.summary.hits ? `, хитов: ${c.summary.hits}` : ""}${c.summary.typical ? `, обычно ${mult(c.summary.typical)}` : ""}</span>` : ""}</div>`;
     if (!c) return h + `<p class="muted">Загрузка…</p></section>`;
     if (c.error) return h + `<p class="err">${esc(c.error)}</p></section>`;
@@ -1594,12 +1660,11 @@
     const mode=s.histMode=['published','list'].includes(previous)?'published':'calendar';
     const nSched=(s.sched||[]).filter(r=>['pending','running','missed','editing','queued','failed'].includes(r.state)).length;
     let h=`<div class="toolbar"><h1>Публикации</h1><button class="btn ${s.calSelMode ? "on" : ""}" data-pa="cal-sel" aria-pressed="${!!s.calSelMode}">Объединить посты</button><span class="spacer"></span><button class="btn small ${s.queueOpen?'on':''}" data-pa="history-queue" aria-expanded="${!!s.queueOpen}" aria-controls="history-queue">Очередь${nSched?' · '+nSched:''}</button><div class="seg" role="tablist" aria-label="Вид публикаций">${[['calendar','history.calendar'],['published','history.list']].map(([key,label])=>`<button role="tab" aria-selected="${mode===key}" class="${mode===key?'on':''}" data-pa="history-tab" data-tab="${key}">${window.I18N.key(label)}</button>`).join('')}</div></div>`;
-    h+=`<div id="history-queue" ${s.queueOpen?'':'hidden'}>${s.queueOpen?`<section class="card"><div class="head"><h2>Очередь</h2><button class="btn small ghost" data-pa="history-queue">Свернуть очередь</button></div>${workerHtml()}${schedHtml()}${pipelineHtml()}${nSched?'':'<p class="muted">Очередь пуста. Подготовьте пост и выберите время публикации.</p>'}</section>`:''}</div>`;
+    h+=`<div id="history-queue" ${s.queueOpen?'':'hidden'}>${s.queueOpen?`<section class="card"><div class="head"><h2>Очередь</h2><button class="btn small ghost" data-pa="history-queue">Свернуть очередь</button></div>${s.worker?.running || s.worker?.idle ? "" : workerHtml()}${schedHtml()}${pipelineHtml()}${nSched?'':'<p class="muted">Очередь пуста. Подготовьте пост и выберите время публикации.</p>'}</section>`:''}</div>`;
     if(mode==='calendar'){
       h+=calendarHtml()+dayListHtml();
     }else{
       h+=selBarHtml()+historySearchHtml();
-      h+=`<div class="toolbar">${C().seg('hf',[['all','Все'],['hits','Хиты на странице']],s.hf==='hits'?'hits':'all')}<span class="spacer"></span><select class="sm" id="hsort" aria-label="Сортировка"><option value="date">Сначала новые</option><option value="index" ${s.hsort==='index'?'selected':''}>По индексу на странице</option></select></div>`;
       if (!rows) { C().$main.innerHTML = h + `<p class="muted">Загрузка…</p>`; return; }
       if (!rows.length) {
         const filtered=Object.values(s.historyFilters||{}).some(Boolean);
@@ -1609,24 +1674,55 @@
       let list = rows.slice();
       if (s.hf === "hits") list = list.filter((r) => (r.work?.index ?? (sum[String(r.id)] || {}).index) >= C().LV().hit);
       if (s.hsort === "index") list.sort((a, b) => (b.work?.index ?? (sum[String(b.id)] || {}).index ?? 0) - (a.work?.index ?? (sum[String(a.id)] || {}).index ?? 0));
-      h += list.length ? `<div class="hlist">${list.map((r) => {
+      const compact = s.hf !== "hits" && s.hsort !== "index";
+      h += list.length ? `<div class="hlist ${compact ? "compact-list" : ""}">${list.map((r) => {
         const title = r.title || (r.text || "").split("\n")[0].slice(0, 80) || "Без названия";
+        const dests = r.dests.map(d => {
+          const checked = s.deliveryChecks?.[d.source_pub_id || r.id]?.items?.find(x=>x.key===d.key && x.attempt===d.attempt);
+          return d.verified || checked?.verified ? {...d,state:"done",originals_pending:false} : d;
+        });
+        const warning = [dests.some(d=>d.originals_pending) && "PNG ждут досылки",
+          dests.some(d=>d.state==="error" && d.outcome!=="not_sent") && "Проверьте результат",
+          dests.some(d=>d.state==="error" && d.outcome==="not_sent") && "Есть ошибки"].filter(Boolean);
         const workKey=r.work?.key||"u"+r.id;
         const dt = new Date(r.created), x = sum[String(r.id)] || {index:r.work?.index};
-        return `<div class="hitem ${x.index >= C().LV().super ? "lead" : ""}" role="button" tabindex="0" ${r.work ? `data-cw="${esc(workKey)}"` : `data-pa="pstat" data-id="${r.id}"`} data-user-attrs="aria-label" aria-label="Статистика поста ${esc(title)}">
+        return `<div class="hitem ${x.index >= C().LV().super ? "lead" : ""}" role="button" tabindex="0" ${r.work ? `data-cw="${esc(workKey)}"` : `data-pa="pstat" data-id="${r.id}"`} data-user-attrs="aria-label" aria-label="Статистика поста ${esc(title)} ${esc(warning.join(", "))}">
           ${s.calSelMode ? `<input type="checkbox" data-history-select="${esc(workKey)}" aria-label="Выбрать ${esc(title)}" ${(s.calSel||[]).includes(workKey)?"checked":""}>` : ""}
           <span class="hthumb">${r.preview?`<img src="/mthumb/${encodeURIComponent(r.preview)}?t=${tok()}" alt="">`:pubThumb(r)}${C().badges({ kind: pubKind(r), n: (r.files || []).length, rank: x.rank, scope: "за месяц", index: x.index, est: x.fresh, sm: true })}</span>
-          <div class="ht"><b translate="no">${esc(title)}</b>${r.work?.manual?`<span class="pill">Объединено вручную</span>`:""}<span>${dt.toLocaleDateString(LOC, { day: "numeric", month: "short" })}, ${dt.toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit" })} ${ratingPill(r.rating)}</span></div>
-          ${r.dests.length?destBadges(r.dests):`<span class="small">${esc((r.work?.channels||[]).join(", "))}</span>`}${r.dests.length?metricsHtml(r):`<span class="small">${r.work?.views==null?"нет замеров":C().num(r.work.views)+" просмотров"}</span>`}<span class="chev">${C().ICON.chev}</span></div>`;
+          <div class="ht"><b translate="no">${esc(title)}</b>${r.work?.manual?`<span class="pill">Объединено вручную</span>`:""}<span>${dt.toLocaleDateString(LOC, { day: "numeric", month: "short" })}, ${dt.toLocaleTimeString(LOC, { hour: "2-digit", minute: "2-digit" })} ${ratingPill(r.rating)}</span>
+            ${warning.length ? `<span class="history-warning">${warning.map(text=>`<span>${text}</span>`).join("")}</span>` : ""}</div>
+          ${dests.length?destBadges(dests):`<span class="small">${esc((r.work?.channels||[]).join(", "))}</span>`}
+          ${compact ? "" : r.dests.length?metricsHtml(r):`<span class="small">${r.work?.views==null?"нет замеров":C().num(r.work.views)+" просмотров"}</span>`}<span class="chev">${C().ICON.chev}</span></div>`;
       }).join("")}</div>` : `<p class="muted">Хитов пока нет — здесь будут посты лучше 90% постов канала (сейчас это ${String(C().LV().hit.toFixed(2)).replace(".", DEC)} к норме и выше).</p>`;
     }
     if (s.pubErr?.features) h += C().problemHtml(s.pubErr.features);
     if (s.pstatOpen) h += drawerHtml(s.pstatOpen);
     C().$main.innerHTML = h;
   }
+  function publicationBody(key, id) {
+    const s = S();
+    const targets = drawerTargets(id);
+    let h = deliveryHtml(id, targets, true);
+    for (const x of targets) {
+      const edit=s.tgEdit;
+      if(edit && edit.pub_id===id && edit.key===x.key){
+        h+=`<div class="card"><h3>Изменить ${edit.kind==="text"?"текст":"подпись"} в Telegram</h3>
+          ${!edit.exact?'<p class="warnline">Старый пост: точная отправленная подпись не сохранена. Ниже текст из истории; проверьте подпись и ссылки перед заменой. Отдельное длинное сообщение этим действием не меняется.</p>':""}
+          <label for="tg-edit-text">Текст (поддерживается HTML Telegram)</label><textarea id="tg-edit-text" rows="7" ${edit.busy?"disabled":""}>${esc(edit.text)}</textarea>
+          <p class="muted small">Изменится только это сообщение в канале. Изображения и остальные площадки сохранятся.</p>
+          ${edit.error?`<p class="err">${esc(edit.error)}</p>`:""}
+          <button class="btn primary" data-pa="tg-edit-save" ${edit.busy?"disabled":""}>${edit.busy?"Сохраняю…":"Сохранить в Telegram"}</button>
+          <button class="btn" data-pa="tg-edit-cancel" ${edit.busy?"disabled":""}>Отмена</button></div>`;
+      }
+    }
+    h += `<button class="btn small ghost extend-post" data-pa="extend" data-id="${id}">Дослать на другие площадки</button>`;
+    h += `<details class="more post-statistics" data-detail-key="stats-${id}" ${s.editorDetails?.['stats-'+id]?'open':''}>
+      <summary>Статистика</summary><div class="stats-body">${pstatHtml(key)}</div></details>`;
+    return h + journalHtml(id,'history');
+  }
   function drawerHtml(key) {
     const s = S(), [kind, idStr] = String(key).split(":"), id = +idStr;
-    let img = "", title = "", sub = "", badges = "", big = "", delivery = "";
+    let img = "", title = "", sub = "", badges = "", big = "";
     if (kind === "cal") {   // пост с площадки (ВК, Bluesky, e6ai…) или склейка копий — данные берём из самого календаря
       const it = calItems()[String(key).slice(4)] || {};
       title = (it.text || "").split("\n")[0].slice(0, 80);
@@ -1636,15 +1732,15 @@
       sub = it.day ? `${it.day.slice(8)}.${it.day.slice(5, 7)}.${it.day.slice(0, 4)} ${it.time}` : "";
       badges = (it.pub_ids||[]).map(pid=>`<button class="btn small" data-pa="pstat" data-id="${pid}">Публикация #${pid} · статистика и редактирование</button>`).join("");
     } else if (kind === "pub") {
-      const r = (s.hist || []).find((x) => x.id === id);
-      delivery = deliveryHtml(id, r?.dests || []);
       const d = (s.pstat || {})[key];
+      const r = (s.hist || []).find((x) => x.id === id) || d?.selected;
       title = r ? (r.title || (r.text || "").split("\n")[0].slice(0, 80)) : (d && d.title) || "Публикация";
       const x = (s.histSum || {})[String(id)] || {};
       img = `<span class="hthumb">${pubThumb(r || { id, files: [] })}${r ? C().badges({ kind: pubKind(r), n: (r.files || []).length, rank: x.rank, scope: "за месяц", index: x.index, est: x.fresh, sm: true }) : ""}</span>`;
       big = `/pbig/${id}?t=${tok()}`;
       sub = r ? `${new Date(r.created).toLocaleString(LOC)} ${ratingPill(r.rating)}` : "";
-      badges = r ? destBadges(r.dests) + (r.dests.some((d) => d.state === "error" && d.outcome !== "not_sent") ? `<button class="btn small" data-pa="retry-checked" data-id="${id}">Проверить перед повтором</button>` : "") + (r.dests.some((d) => d.originals_pending) ? `<button class="btn small" style="align-self:flex-start" data-pa="resend" ${resendBlocked(id)?"disabled":""} data-id="${id}" data-tip="Пост уже вышел — досылаем только PNG-оригиналы, нового поста не будет">Дослать PNG</button>` : "") + `<button class="btn small" style="align-self:flex-start" data-pa="extend" data-id="${id}" data-tip="Отправить этот пост на площадки, куда он не ушёл">Дослать на другие площадки</button>` : "";
+      badges = (r?.merge_ids || d?.merge_ids || []).filter(pid=>pid!==id).map(pid=>
+        `<button class="btn small ghost" data-pa="pstat" data-id="${pid}">Публикация #${pid}</button>`).join("");
     } else {
       const d = (s.pstat || {})[key] || {};
       title = d.title || "Пост";
@@ -1661,7 +1757,7 @@
             ${s.calendarDrawerItem?.atoms?.length ? `<button class="btn small ghost" data-pa="cal-hide" ${s.calendarVisibilityBusy ? "disabled" : ""}>Удалить из календаря</button>` : ""}
             ${(() => { const d = (s.pstat || {})[key] || {}; if (kind === "pub" || kind === "cal") return ""; const t = d.text && d.text.length > (title || "").length ? esc(d.text.slice(0, 140)) : ""; const hint = !d.preview && d.media !== "text" ? "Превью нет: файла не было в выгрузке. Сделайте экспорт канала с включёнными фото и видео и импортируйте снова — превью добавятся." : ""; return t || hint ? `<span class="muted small"><span translate="no">${t}</span>${t && hint ? "<br>" : ""}${hint}</span>` : ""; })()}</div>
           <button class="icon-btn" data-pa="pstat-close" aria-label="Закрыть">${C().ICON.close}</button></div>
-        <div class="db">${String(key).startsWith("cal:") ? calStatHtml(String(key).slice(4)) : pstatHtml(key)}${kind === "pub" ? delivery + journalHtml(id,'history') : ""}</div></aside>`;
+        <div class="db">${kind==="cal" ? calStatHtml(String(key).slice(4)) : kind==="pub" ? publicationBody(key,id) : pstatHtml(key)}</div></aside>`;
   }
   function calStatHtml(ik) {
     const it = calItems()[ik];
@@ -1861,18 +1957,7 @@
     for (const x of shown) {
       const plat = x.platform || (x.key || "").split(":")[0];
       h += `<div class="pdest"><div class="pdhead">${C().pbadge(plat)}<b translate="no">${esc(x.name)}</b>${x.link && /^https?:/.test(x.link) ? `<a href="#" data-open="${esc(x.link)}" class="small">открыть</a>` : ""}${x.stats_url ? `<a href="#" data-open="${esc(x.stats_url)}" class="small">Статистика Reddit</a>` : ""}</div>`;
-      h += stashDraftLinks(x);
-      if(x.editable) h+=`<button class="btn small" data-pa="tg-edit" data-id="${x.source_pub_id||d.id}" data-key="${esc(x.key)}">Редактировать в Telegram</button>`;
-      const edit=s.tgEdit;
-      if(edit&&edit.pub_id===(x.source_pub_id||d.id)&&edit.key===x.key){
-        h+=`<div class="card"><h3>Изменить ${edit.kind==="text"?"текст":"подпись"} в Telegram</h3>
-          ${!edit.exact?'<p class="warnline">Старый пост: точная отправленная подпись не сохранена. Ниже текст из истории; проверьте подпись и ссылки перед заменой. Отдельное длинное сообщение этим действием не меняется.</p>':""}
-          <label for="tg-edit-text">Текст (поддерживается HTML Telegram)</label><textarea id="tg-edit-text" rows="7" ${edit.busy?"disabled":""}>${esc(edit.text)}</textarea>
-          <p class="muted small">Изменится только это сообщение в канале. Изображения и остальные площадки сохранятся.</p>
-          ${edit.error?`<p class="err">${esc(edit.error)}</p>`:""}
-          <button class="btn primary" data-pa="tg-edit-save" ${edit.busy?"disabled":""}>${edit.busy?"Сохраняю…":"Сохранить в Telegram"}</button>
-          <button class="btn" data-pa="tg-edit-cancel" ${edit.busy?"disabled":""}>Отмена</button></div>`;
-      }
+      if (!String(id).startsWith("pub:")) h += stashDraftLinks(x);
       if (x.stats && x.stats.ok) {
         const st = x.stats, fc = x.forecast;
         if (x.verdict) h += `<p class="verdict">${esc(x.verdict)}</p>`;
@@ -1986,10 +2071,10 @@
     if(sec==="reddit"||sec==="joyreactor"||sec==="x")h+=window.BrowserTargets.settingsHtml(sec);
 
     if (sec === "telegram") {
-      h += `<section class="card setc"><div class="head"><h2>${C().pbadge("telegram")} Telegram</h2></div>${err("tg")}${ok("tg")}`;
-      h += `<p class="muted small">Подсказки каналов берутся из сохранённого списка. <button class="btn small ghost" data-pa="tg-known-refresh" ${busy("tg")}>Обновить список из Telegram</button></p>`;
+      h += `<section class="card setc"><div class="head"><h2>${C().pbadge("telegram")} Telegram</h2>
+        <button class="btn small ghost" data-pa="tg-known-refresh" ${busy("tg")}>Обновить список из Telegram</button></div>${err("tg")}${ok("tg")}`;
       if (!tg.has_token || s.tgNewToken) {
-        h += `<details class="how" ${tg.has_token ? "" : "open"}><summary>Как подключить бота</summary><ol class="steps">
+        h += `<details class="how"><summary>Как подключить бота</summary><ol class="steps">
             <li>Если бота ещё нет: напишите <a href="#" data-open="https://t.me/BotFather">@BotFather</a> и отправьте /newbot.</li>
             <li>Добавьте бота админом в каналы и в группу, с правом публиковать сообщения.</li>
             <li>Вставьте сюда токен бота вида <code>123456789:AA…</code>. Никому его не показывайте: с ним можно постить от имени бота.</li></ol></details>
@@ -2032,7 +2117,7 @@
               <button class="btn small primary" data-pa="tg-topicsave">Сохранить темы</button></div>`}`;
         }
         h += `</section>
-          <section class="card setc"><div class="head"><h2>Как публиковать</h2></div><div class="tgls">
+          <details class="card setc platform-options" data-detail-key="tg-options" ${s.editorDetails?.["tg-options"]?"open":""}><summary>Как публиковать</summary><div class="tgls">
             ${tgl(`data-pa="tg-flag" data-k="spoiler_nsfw"`, tg.spoiler_nsfw, "18+ под спойлер")}
             ${tgl(`data-pa="tg-flag" data-k="silent_originals"`, tg.silent_originals, "Оригиналы без уведомления")}
             ${tg.transport === "mtproto" ? tgl(`data-pa="tg-flag" data-k="preupload"`, tg.preupload !== false, `Заливать PNG заранее ${hint("Пока вы пишете пост, PNG-оригиналы уже уходят на сервер Telegram (никуда не публикуясь). После «Опубликовать» они ложатся под пост почти сразу. Если картинку заменить или убрать — залитый файл просто не пригодится, Telegram сам удалит его.")}`) : ""}
@@ -2040,7 +2125,7 @@
             <div class="field" style="margin-top:10px"><label>Когда публиковать, если есть PNG-оригиналы ${hint("«Сразу» — пост выходит, как только готовы сжатые картинки, а PNG догружаются следом (под пост или в комментарии). «После загрузки оригиналов» — пока PNG не окажутся на сервере Telegram, не выходит ничего: ни Telegram, ни другие площадки. Дольше ждать, зато оригиналы появятся под постом сразу. Работает при связи MTProto: через Bot API файл нельзя загрузить, не отправив его.")}</label>
               ${tg.transport === "mtproto"
                 ? segP(`data-pa="tg-pubmode"`, [["now", "Сразу, оригиналы догружаются"], ["first", "После загрузки оригиналов"]], tg.originals_first ? "first" : "now")
-                : `<p class="muted small">Доступно при связи MTProto (Bot API не умеет загружать файл заранее): сейчас пост выходит сразу, оригиналы догружаются.</p>`}</div></section>`;
+                : `<p class="muted small">Доступно при связи MTProto (Bot API не умеет загружать файл заранее): сейчас пост выходит сразу, оригиналы догружаются.</p>`}</div></details>`;
       }
     }
 
@@ -2055,12 +2140,12 @@
         <div class="row" style="align-items:flex-end"><div class="field" style="flex:2 1 320px"><label for="dcurl">Ссылка вебхука</label><input id="dcurl" placeholder="https://discord.com/api/webhooks/…"></div>
           <div class="field" style="flex:1 1 160px"><label for="dcname">Название</label><input id="dcname" placeholder="#арт-18"></div>
           <button class="btn" data-pa="dc-add" ${busy("dc")}>Проверить и добавить</button></div></section>`;
-      if (dc.webhooks.length) h += `<section class="card setc"><div class="head"><h2>Как публиковать</h2></div><div class="tgls">
+      if (dc.webhooks.length) h += `<details class="card setc platform-options" data-detail-key="dc-options" ${s.editorDetails?.["dc-options"]?"open":""}><summary>Как публиковать</summary><div class="tgls">
           ${tgl(`data-pa="dc-flag" data-k="blur_nsfw"`, dc.blur_nsfw, "18+ под спойлер", "Картинки размыты до клика.")}
           ${tgl(`data-pa="dc-flag" data-k="no_previews"`, dc.no_previews !== false, "Без превью ссылок", "Discord не будет строить карточки из ссылок в подписи.")}
           ${tgl(`data-pa="dc-flag" data-k="include_title"`, dc.include_title, "Заголовок жирным")}
           ${tgl(`data-pa="dc-flag" data-k="short_links"`, dc.short_links !== false, "Короткие ссылки", "«Больше артов: https://…» превращается в кликабельное «Больше артов».")}</div>
-        <div class="field"><span class="lbl">Лимит файла на сервере ${hint("10 МБ — сервер без бустов. С бустами Discord разрешает больше.")}</span>${segP(`data-pa="dc-mb"`, [["10", "10 МБ"], ["50", "50 МБ, буст 2"], ["100", "100 МБ, буст 3"]], String(dc.max_file_mb))}</div></section>`;
+        <div class="field"><span class="lbl">Лимит файла на сервере ${hint("10 МБ — сервер без бустов. С бустами Discord разрешает больше.")}</span>${segP(`data-pa="dc-mb"`, [["10", "10 МБ"], ["50", "50 МБ, буст 2"], ["100", "100 МБ, буст 3"]], String(dc.max_file_mb))}</div></details>`;
     }
 
     if (sec === "vk") {
@@ -2285,10 +2370,10 @@
     if (sec === "bluesky") h += blueskyHtml(err, ok, busy);
     if (sec === "deviantart") h += daHtml(err, ok, busy, segP);
     if (LANGP.some(([key])=>key===sec)) {
-      h += `<section class="card setc"><h2>Текст публикации</h2><div class="field"><label>Язык публикации</label><div class="seg" role="group" aria-label="Язык публикации">
+      h += `<section class="card setc"><h2>Текст публикации</h2><div class="field"><label>Язык публикации ${hint("Для двух языков включите функцию перевода и заполните английский вариант поста. Заголовки объединяются через « / », описания — через пустую строку. Подпись и хэштеги добавляются один раз. Отдельный текст площадки заменяет итоговый текст. Пустой перевод не добавляется.")}</label><div class="seg" role="group" aria-label="Язык публикации">
           ${[["main","Русский"],["both","Оба"],["en","Английский"]].map(([value,label])=>`<button type="button" data-platform-language="${sec}" data-language="${value}" class="${(p.text_lang?.[sec]||"main")===value?"on":""}" aria-pressed="${(p.text_lang?.[sec]||"main")===value}">${label}</button>`).join("")}</div></div>
-        <p class="muted small">Для двух языков включите функцию перевода и заполните английский вариант поста. Заголовки объединяются через « / », описания — через пустую строку. Подпись и хэштеги добавляются один раз. Отдельный текст площадки заменяет итоговый текст. Пустой перевод не добавляется.</p>${tgl(`data-platform-texts-setting="${sec}"`, p.platform_texts_enabled?.[sec]===true, "Отдельные заголовок и текст для этой площадки")}
-        <p class="muted small">Добавляет поля в редактор поста. Если выключено, используется основной или английский вариант, в том числе для постов в очереди. Сохранённые отдельные тексты не удаляются.</p></section>`;
+        ${tgl(`data-platform-texts-setting="${sec}"`, p.platform_texts_enabled?.[sec]===true, `Отдельные заголовок и текст для этой площадки ${hint("Добавляет поля в редактор поста. Если выключено, используется основной или английский вариант, в том числе для постов в очереди. Сохранённые отдельные тексты не удаляются.")}`)}
+        </section>`;
     }
     return h;
   }
@@ -2680,7 +2765,7 @@
     const backupFile = document.getElementById("backup-file")?.files[0];
     switch (act) {
       case 'history-queue': s.queueOpen=!s.queueOpen;C().render();return true;
-      case 'history-tab': s.histMode=a.dataset.tab;C().store.set('histMode',s.histMode);C().render();return true;
+      case 'history-tab': s.queueOpen=false;s.histMode=a.dataset.tab;C().store.set('histMode',s.histMode);C().render();return true;
       case 'onboarding-dismiss': C().store.set('onboardingDone',true);C().render();return true;
       case 'post-panel':
         s.postPanel=s.postPanel===a.dataset.panel?null:a.dataset.panel;C().render();return true;
@@ -2751,7 +2836,15 @@
           closeExtend();s.view='history';await load('history');
         });return true;
       case 'duplicates': await guard('features',async()=>{const key=draftKey(),ticket=requests.begin('duplicates',key);const result=await api('post_duplicates',{draft:apiDraft()});if(requests.current(ticket,draftKey()))s.duplicateResult=result;});return true;
+      case 'history-filters': {
+        const filters = document.getElementById('history-filters');
+        s.filtersOpen = filters.hidden;
+        filters.hidden = !s.filtersOpen;
+        a.setAttribute('aria-expanded', String(s.filtersOpen));
+        return true;
+      }
       case 'history-search': case 'history-reset': await guard('features',async()=>{
+        if (act==='history-reset') {s.hf='all';s.hsort='date';s.filtersOpen=false;}
         s.historyFilters=act==='history-reset'?{}:{q:val('history-query'),platform:val('history-platform'),state:val('history-state'),date_from:val('history-from'),date_to:val('history-to')};
         await loadHistoryPage(0);
       });return true;
@@ -2794,11 +2887,9 @@
           // softRender skips open drawers. Preserve the scroll position and any edits.
           const current = button.closest(".delivery-status");
           const content = document.createElement("template");
-          content.innerHTML = deliveryHtml(id, (s.hist || []).find(x => x.id === id)?.dests || []);
+          content.innerHTML = deliveryHtml(id, drawerTargets(id), true);
           window.I18N.dom(content.content);
           current.replaceWith(content.content);
-          const resend = drawer.querySelector('[data-pa="resend"]');
-          if (resend) resend.disabled = !!resendBlocked(id);
         };
         const previous = checks[id]?.items || [];
         checks[id] = {busy:true,items:previous};
@@ -2808,6 +2899,11 @@
           const res = await api("post_delivery_status", key ? {pub_id:id,key} : {pub_id:id});
           const updated = res.items.map(item=>({...item,at:res.at}));
           checks[id] = {items:key ? [...previous.filter(d=>d.key !== key),...updated] : updated};
+          const entry = s.journalPage?.items.find(item=>item.id===id);
+          if (entry && s.view==="settings" && s.journalPageLog?.pub_id===id) {
+            const results = new Map(deliveryRows(id).map(item=>[item.key,item]));
+            entry.problems = s.journalPageLog.dests.filter(d=>deliveryProblem(d,results.get(d.key))).length;
+          }
         } catch (err) { checks[id] = {error:err.message,items:previous}; }
         paint();
         return true;

@@ -177,6 +177,45 @@ class EditorExtensions(unittest.TestCase):
         images = post.call_args.kwargs['json']['record']['embed']['images']
         self.assertEqual([i['alt'] for i in images], ['First picture', 'Second picture'])
 
+    def test_history_filters_match_the_same_platform_and_incomplete_originals(self):
+        dests = [
+            dict(key="telegram:0", state="done", originals_pending=True, attempt="current"),
+            dict(key="discord:0", state="done"),
+            dict(key="floofgens", state="error", outcome="unknown"),
+        ]
+        with self.db.tx() as c:
+            for i, entries in enumerate((dests, dests[:2], [dict(key="deviantart", state="done", outcome="prepared")])):
+                c.execute('INSERT INTO publications(created,title,text,files,dests,draft) VALUES (?,?,?,?,?,?)',
+                          (f'2026-06-0{i + 1}T12:00:00+00:00', f'Post {i}', '', '[]', json.dumps(entries), '{}'))
+
+        def count(state, platform=""):
+            return self.runner.search_history(state=state, platform=platform)["total"]
+
+        self.assertEqual(count("done"), 0)
+        self.assertEqual(count("done", "discord"), 2)
+        self.assertEqual(count("partial"), 2)
+        self.assertEqual(count("partial", "telegram"), 2)
+        self.assertEqual(count("error", "discord"), 0)
+        self.assertEqual(count("unknown", "telegram"), 0)
+        self.assertEqual(count("unknown", "floofgens"), 1)
+        self.assertEqual(count("error", "floofgens"), 1)
+
+    def test_only_proof_for_current_attempt_clears_pending_png(self):
+        from app.publish import delivery, journal
+        dest = dict(key="telegram:0", state="done", originals_pending=True, attempt="now")
+        with self.db.tx() as c:
+            pid = c.execute("INSERT INTO publications(created,title,text,files,dests,draft) VALUES (?,?,?,?,?,?)",
+                            ("2026-06-01T12:00:00+00:00", "PNG", "", "[]", json.dumps([dest]), "{}")).lastrowid
+        proof = dict(post=True, matched=2, expected=2)
+        delivery.save(pid, dest["key"], "old", 1, proof)
+        delivery.save(pid, dest["key"], "now", 2, dict(post=True, matched=1, expected=2))
+        self.assertEqual(self.runner.search_history(state="done")["total"], 0)
+        self.assertEqual(journal.publications(problems_only=True)["items"][0]["problems"], 1)
+        delivery.save(pid, dest["key"], "now", 3, proof)
+        self.assertEqual(self.runner.search_history(state="done")["total"], 1)
+        self.assertEqual(self.runner.search_history(state="partial")["total"], 0)
+        self.assertEqual(journal.publications(problems_only=True)["items"], [])
+
     def test_search_covers_old_posts_unicode_filters_and_pagination(self):
         with self.db.tx() as c:
             for i in range(65):

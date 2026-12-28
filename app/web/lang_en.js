@@ -3035,3 +3035,17 @@ Object.assign(window.EN_DICT, {
   "Завершаю проверку…": "Finishing checks…",
   "Патч не подошёл. Скачиваю полный архив…": "Patch unavailable. Downloading the full archive…"
 });
+
+Object.assign(window.EN_DICT, {
+  "Фильтры": "Filters",
+  "Другие действия": "More actions",
+  "Выберите рейтинг": "Choose a rating",
+  "Поиск публикаций": "Search publications",
+  "PNG ждут досылки": "PNG delivery pending",
+  "Добавьте файлы": "Add files",
+  "Результат": "Result",
+  "Закройте другие копии Crosspost и проверьте отправку.": "Close other instances of Crosspost and check delivery.",
+  "Повторить после проверки…": "Retry after checking…",
+  "Повторить после проверки… ({n})": "Retry after checking… ({n})",
+  "Рейтинг определяет получателей": "The rating determines the recipients"
+});

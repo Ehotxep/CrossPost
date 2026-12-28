@@ -72,6 +72,15 @@ class MergeAndEdit(unittest.TestCase):
         self.assertEqual([result[str(pid)]['value'] for pid in ids], list(range(100,120)))
         self.assertTrue(all('index' in result[str(pid)] for pid in ids))
 
+    def test_merged_outcome_covers_all_selected_recipients(self):
+        a = self.pub('2025-01-03T12:00:00+00:00', 'First', [{'key':'discord:1','state':'done'}])
+        b = self.pub('2026-09-11T12:00:00+00:00', 'Second', [{'key':'vk:2','state':'error'}])
+        self.calendar.merge([f'u{a}', f'u{b}'])
+        self.assertEqual(self.runner.search_history(state='done')['total'], 0)
+        self.assertEqual(self.runner.search_history(state='partial')['total'], 1)
+        self.assertEqual(self.runner.search_history(state='done', platform='discord')['total'], 1)
+        self.assertEqual(self.runner.search_history(state='error', platform='discord')['total'], 0)
+
     def test_arbitrary_dates_and_platforms_merge_in_calendar_list_and_stats(self):
         from app.insights import post_stats
         a = self.pub('2025-01-03T12:00:00+00:00', 'First', [{'key':'discord:1','platform':'discord','state':'done','name':'DS'}])
@@ -89,6 +98,8 @@ class MergeAndEdit(unittest.TestCase):
         with patch('app.publish.vk_stats.nums_for', return_value={}):
             stats = post_stats.for_publication(a)
         self.assertEqual({d['source_pub_id'] for d in stats['dests']}, {a,b})
+        self.assertEqual([d['key'] for d in stats['recipients']], ['discord:1'])
+        self.assertEqual(stats['selected']['title'], 'First')
         self.calendar.split([f'u{a}', f'u{b}'])
         with self.assertRaisesRegex(ValueError, 'принудительное'):
             self.calendar.merge([f'u{a}', f'u{b}'])

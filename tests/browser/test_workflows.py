@@ -136,11 +136,21 @@ main()
             row.click()
             page.get_by_text("Файл сессии бота Telegram занят", exact=True).wait_for()
             self.assertTrue(page.get_by_text("Опубликовано, PNG ждут досылки").is_visible())
+            self.assertFalse(page.get_by_text("Догружаю PNG", exact=False).is_visible())
+            page.locator('.journal-timeline summary').click()
             self.assertTrue(page.get_by_text("Догружаю PNG", exact=False).is_visible())
             page.get_by_role("button", name="Проверить отправку", exact=True).click()
             page.locator(".delivery-status").get_by_text("для проверки в Telegram", exact=False).wait_for(timeout=5000)
             self.assertFalse(page.get_by_text("hidden post body").count())
             self.assertEqual(page.locator('[data-pa="journal-list-detail"]').count(), 1)
+            self.assertIn("Проблемы: 1", row.inner_text())
+            page.route("**/api/post_delivery_status", lambda route: route.fulfill(json={
+                "ok": True, "result": {"pub_id": pub_id, "at": 2200000000, "items": [
+                    {**dest, "verified": True, "receipt": True, "check": {"post": True, "matched": 1, "expected": 1}}
+                ]}}))
+            page.get_by_role("button", name="Проверить отправку", exact=True).click()
+            page.get_by_text("Опубликовано, оригиналы найдены", exact=True).wait_for(timeout=5000)
+            self.assertNotIn("Проблемы:", row.inner_text())
             page.evaluate("() => CP.store.flush()")
             page.reload()
             page.locator('#nav [data-view="settings"]').click()
@@ -153,6 +163,43 @@ main()
                 conn.execute("DELETE FROM publication_events WHERE pub_id=?", (pub_id,))
                 conn.execute("DELETE FROM publications WHERE id=?", (pub_id,))
 
+    def test_compact_history_and_empty_editor(self):
+        page = self.new_page(viewport={"width": 1366, "height": 768})
+        try:
+            page.goto(self.base, wait_until="networkidle")
+            page.evaluate("""async()=>{
+                CP.S.view='post';CP.S.postMode='edit';
+                CP.S.draft={...CP.S.draft,files:[],rating:null};
+                await Pub.load('post');CP.render();
+            }""")
+            self.assertTrue(page.locator('#pubside [data-pa=publish]').is_disabled())
+            self.assertNotIn("1 место", page.locator('#pubside').inner_text())
+            page.evaluate("""async()=>{
+                CP.S.view='history';CP.S.histMode='published';CP.S.historyFilters={};
+                await Pub.load('history');CP.render();
+            }""")
+            filters = page.locator("#history-filters")
+            self.assertTrue(filters.is_hidden())
+            page.locator('[data-pa=history-filters]').click()
+            page.locator('#history-platform').select_option('discord')
+            page.locator('#history-state').select_option('error')
+            page.locator('#history-query').press('Enter')
+            page.wait_for_function("CP.S.historyPage.total===0 && !CP.S.pubBusy")
+            self.assertTrue(filters.is_visible())
+            page.locator('[data-pa=history-reset]').click()
+            page.wait_for_function("CP.S.historyPage.total>0 && !CP.S.pubBusy")
+            self.assertTrue(filters.is_hidden())
+            page.evaluate("""()=>{
+                CP.S.hist[0].dests[0].originals_pending=true;
+                CP.render();
+            }""")
+            self.assertIn('PNG ждут досылки',page.locator('.hitem').first.inner_text())
+            page.set_viewport_size({"width":390, "height":844})
+            self.assertTrue(page.locator('.hitem .pbs').first.is_visible())
+            self.assertLessEqual(page.evaluate('document.documentElement.scrollWidth'),390)
+        finally:
+            close_page(page, self.id())
+
     def test_history_fetches_summary_only_once_per_open(self):
         page = self.new_page()
         calls = []
@@ -162,6 +209,7 @@ main()
             page.evaluate("async()=>{CP.S.view='history';await Pub.load('history');CP.render()}")
             self.assertEqual(len(calls), 1)
             page.evaluate("async()=>{await Pub.openDrawer('pub:1')}")
+            self.assertTrue(page.locator('.drawer .stats-body').is_hidden())
             page.locator('.drawer [data-pa="delivery"]').click()
             page.locator('.drawer .delivery-status').get_by_text("По журналу", exact=False).wait_for(timeout=5000)
         finally:
@@ -961,6 +1009,7 @@ main()
                     dests:[{key:'floofgens',name:'floofgens.net',platform:'floofgens',state:'done',link:'https://floofgens.net/posts/42',why:'Сбор статистики выключен',booru_metrics:checkpointData}]}};
                 CP.render();
             }""")
+            page.locator('.drawer .post-statistics summary').first.click()
             box=page.locator('.drawer .booru-checkpoints')
             box.get_by_role('heading',name='Избранное в одинаковом возрасте').wait_for()
             self.assertIn('В избранном: 12',box.inner_text())
@@ -1030,7 +1079,10 @@ main()
                 CP.S.view='history'; CP.S.queueOpen=true;
                 await Pub.load('history'); CP.render();
             }""")
-            page.locator('.sitem').filter(has_text='Queued artwork').get_by_role(
+            row_ui = page.locator('.sitem').filter(has_text='Queued artwork')
+            self.assertFalse(row_ui.locator('[data-pa="sched-now"]').is_visible())
+            row_ui.locator('.queue-options summary').click()
+            row_ui.get_by_role(
                 'button', name='Опубликовать сейчас', exact=True).click()
             page.wait_for_function('!CP.S.sendingNow?.has(901)')
             self.assertEqual(calls, [{'sid':901}])

@@ -30,9 +30,13 @@ def publications(offset=0, problems_only=False):
     """Return a page of local sends, without post text or draft data."""
     offset = max(0, int(offset))
     problem_dests = """
-        FROM json_each(CASE WHEN json_valid(p.dests) THEN p.dests ELSE '[]' END)
-        WHERE json_extract(value, '$.state') = 'error'
-           OR json_extract(value, '$.originals_pending') = 1
+        FROM json_each(CASE WHEN json_valid(p.dests) THEN p.dests ELSE '[]' END) AS d
+        WHERE (json_extract(d.value, '$.state') = 'error' OR json_extract(d.value, '$.originals_pending') = 1)
+          AND NOT EXISTS (
+              SELECT 1 FROM publication_checks c WHERE c.pub_id = p.id AND c.verified = 1
+              AND c.dest = json_extract(d.value, '$.key')
+              AND c.attempt = COALESCE(json_extract(d.value, '$.attempt'), '')
+          )
     """
     where = f"WHERE EXISTS (SELECT 1 {problem_dests})" if problems_only else ""
     rows = db.query(f"""
@@ -48,7 +52,7 @@ def detail(pub_id):
     if not rows:
         raise ValueError("Публикация не найдена")
     dests = json.loads(rows[0]["dests"] or "[]")
-    fields = ("key", "name", "state", "outcome", "originals_pending", "message", "note")
+    fields = ("key", "name", "attempt", "state", "outcome", "originals_pending", "message", "note")
     shown = [{key: d[key] for key in fields if key in d} for d in dests]
     for d in shown:
         for key in ("message", "note"):

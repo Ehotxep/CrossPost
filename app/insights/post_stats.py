@@ -15,7 +15,8 @@ import numpy as np
 from app import db, stats
 from app.insights import model as M
 from app.paths import sub
-from app.publish import booru
+from app.publish import booru, delivery
+from app.jobs import mask_secrets
 
 TRACK_DAYS = 8
 _e6_cache: dict = {}
@@ -252,7 +253,12 @@ def for_publication(pub_id: int) -> dict:
     result["merge_ids"] = ids
     latest = {}
     for pid in ordered:
-        part = _for_single_publication(pid)
+        part = result if pid == result["id"] else _for_single_publication(pid)
+        if pid == pub_id:
+            # Delivery actions belong to one publication, even for a merged work.
+            result["selected"] = {field: part.get(field) for field in ("id", "title", "created", "rating", "files")}
+            result["recipients"] = part["dests"]
+            result["checks"] = delivery.saved(pub_id, part["dests"])
         for dest in part.get("dests", []):
             latest[dest.get("key")] = dict(dest, source_pub_id=pid)
     result["dests"] = list(latest.values())
@@ -270,6 +276,12 @@ def _for_single_publication(pub_id: int) -> dict:
     for d in booru.destinations(pub["dests"]):
         item = {"key": d.get("key"), "name": d.get("name"), "platform": d.get("platform"), "state": d.get("state"),
                 "link": d.get("link") or ""}
+        for field in ("outcome", "originals_pending", "attempt"):
+            if field in d:
+                item[field] = d[field]
+        for field in ("message", "note"):
+            if d.get(field):
+                item[field] = mask_secrets(str(d[field]))
         from app.insights import booru_metrics as BM
         refs = BM.register(pub,d) if d.get('platform') in booru.PLATFORMS else []
         item["editable"] = d.get("platform") == "telegram" and d.get("key") != "telegram:group" and bool(d.get("chat_id") and d.get("message_ids"))
